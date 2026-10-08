@@ -52,6 +52,15 @@ export interface BuildVoteTransactionOptions {
    * an empty string) when the question has no hash committed.
    */
   metadataHash?: string
+  /**
+   * The metadata hash (hex) of the question's parent election, the
+   * metadata-only election holding the process-level text and media — the
+   * process's own `metadataHash` from the same read the ballot was rendered
+   * from. A chain with parent elections (vocdoni/vocdoni-sequencer#172)
+   * rejects the vote unless it byte-equals the parent's current hash at
+   * inclusion time. Omit (or pass an empty string) when the process has none.
+   */
+  parentMetadataHash?: string
 }
 
 /**
@@ -59,6 +68,30 @@ export interface BuildVoteTransactionOptions {
  * length can never match the one committed on chain.
  */
 export const METADATA_HASH_BYTES = 32
+
+/** Decodes an optional hex metadata hash, rejecting any length but {@link METADATA_HASH_BYTES}. */
+function metadataHashToBytes(label: string, hash: string | undefined): Uint8Array | undefined {
+  if (!hash) return undefined
+  const bytes = fromHex(hash)
+  if (bytes.length !== METADATA_HASH_BYTES) {
+    throw new Error(`${label} is ${bytes.length} bytes; an election metadata hash is ${METADATA_HASH_BYTES}`)
+  }
+  return bytes
+}
+
+// VoteEnvelope.parentMetadataHash (vocdoni/dvote-protobuf#86) is in no published @vocdoni/proto
+// yet, so it is appended as a raw length-delimited field with the chain's field number.
+const ENVELOPE_PARENT_METADATA_HASH_FIELD = 9
+// Tag of `Tx.vote` (field 1, length-delimited): `Tx.encode` would re-encode the envelope and
+// drop the raw field, so the encoded envelope is embedded by hand.
+const TX_VOTE_TAG = (1 << 3) | 2
+
+type ProtoWriter = ReturnType<typeof VoteEnvelope.encode>
+
+/** Appends a length-delimited field; absent bytes write nothing, as for a proto3 optional. */
+function appendBytesField(writer: ProtoWriter, field: number, bytes: Uint8Array | undefined): void {
+  if (bytes) writer.uint32((field << 3) | 2).bytes(bytes)
+}
 
 /** Chain-level cap on `VoteEnvelope.memo`, in UTF-8 bytes (not characters). */
 export const MAX_MEMO_BYTES = 256
@@ -114,6 +147,7 @@ export function buildVoteTransaction(opts: BuildVoteTransactionOptions): string 
     proofType = ProofCA_Type.ECDSA_PIDSALTED,
     memo,
     metadataHash,
+    parentMetadataHash,
   } = opts
 
   let memoBytes: Uint8Array | undefined
@@ -124,15 +158,8 @@ export function buildVoteTransaction(opts: BuildVoteTransactionOptions): string 
     }
   }
 
-  let metadataHashBytes: Uint8Array | undefined
-  if (metadataHash) {
-    metadataHashBytes = fromHex(metadataHash)
-    if (metadataHashBytes.length !== METADATA_HASH_BYTES) {
-      throw new Error(
-        `Metadata hash is ${metadataHashBytes.length} bytes; an election metadata hash is ${METADATA_HASH_BYTES}`,
-      )
-    }
-  }
+  const metadataHashBytes = metadataHashToBytes('Metadata hash', metadataHash)
+  const parentMetadataHashBytes = metadataHashToBytes('Parent metadata hash', parentMetadataHash)
 
   const processIdBytes = fromHex(processId)
   const { votePackage, keyIndexes } = buildVotePackage({ choices, encryptionKeys })
@@ -157,8 +184,10 @@ export function buildVoteTransaction(opts: BuildVoteTransactionOptions): string 
     memo: memoBytes,
     metadataHash: metadataHashBytes,
   })
+  const envelope = VoteEnvelope.encode(vote)
+  appendBytesField(envelope, ENVELOPE_PARENT_METADATA_HASH_FIELD, parentMetadataHashBytes)
 
-  const tx = asLocalBytes(Tx.encode({ payload: { $case: 'vote', vote } }).finish())
+  const tx = asLocalBytes(Tx.encode(Tx.fromPartial({})).uint32(TX_VOTE_TAG).bytes(envelope.finish()).finish())
 
   // EIP-191 personal_sign over the human-readable VOTE message, exactly as the
   // Vochain validates it (keccak256 of the raw tx fills the {hash} field).
