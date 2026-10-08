@@ -22,7 +22,9 @@ auth, vote envelopes, ballot encryption), and a set of headless React providers
 and UI components.
 
 > The SDK talks **only** to the Vocdoni SaaS API. It never reaches the
-> blockchain directly.
+> blockchain directly, except `@vocdoni/metadata-verify`, which reads the
+> Vochain API on purpose to check the SaaS API's content against what the chain
+> committed.
 
 ## Packages
 
@@ -32,6 +34,7 @@ and UI components.
 | [`@vocdoni/api-types`](./packages/api-types) | [![npm](https://img.shields.io/npm/v/@vocdoni/api-types?label=)](https://www.npmjs.com/package/@vocdoni/api-types) | Shared TypeScript types for the SaaS API. |
 | [`@vocdoni/ballot`](./packages/ballot) | [![npm](https://img.shields.io/npm/v/@vocdoni/ballot?label=)](https://www.npmjs.com/package/@vocdoni/ballot) | Framework-agnostic ballot semantics: type inference, choice encoding, results decoding. |
 | [`@vocdoni/api-voting`](./packages/api-voting) | [![npm](https://img.shields.io/npm/v/@vocdoni/api-voting?label=)](https://www.npmjs.com/package/@vocdoni/api-voting) | Client-side voting: CSP auth, vote envelope, encrypted ballots. |
+| [`@vocdoni/metadata-verify`](./packages/metadata-verify) | [![npm](https://img.shields.io/npm/v/@vocdoni/metadata-verify?label=)](https://www.npmjs.com/package/@vocdoni/metadata-verify) | Election metadata verification and history audit against the Vochain. |
 | [`@vocdoni/react-providers`](./packages/react-providers) | [![npm](https://img.shields.io/npm/v/@vocdoni/react-providers?label=)](https://www.npmjs.com/package/@vocdoni/react-providers) | Headless React providers and hooks. |
 | [`@vocdoni/react-components`](./packages/react-components) | [![npm](https://img.shields.io/npm/v/@vocdoni/react-components?label=)](https://www.npmjs.com/package/@vocdoni/react-components) | React UI components for voting. |
 
@@ -42,6 +45,7 @@ and UI components.
 - **No React:** `@vocdoni/api-client`, plus `@vocdoni/api-voting` to cast votes.
 - **Types only:** `@vocdoni/api-types`.
 - **Encoding ballots or decoding results:** `@vocdoni/ballot`.
+- **Checking shown election content against the chain:** `@vocdoni/metadata-verify`.
 
 ## AI coding agents
 
