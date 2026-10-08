@@ -120,4 +120,21 @@ describe('buildVoteTransaction', () => {
     // 256 single-byte characters is exactly at the cap.
     expect(() => buildVoteTransaction({ ...base, memo: 'a'.repeat(256) })).not.toThrow()
   })
+
+  it('carries the metadata hash on the envelope, absent by default', () => {
+    const base = { processId: PROCESS_ID, choices: [1], chainId: CHAIN_ID, signer, cspSignature: CSP_SIG }
+    const hash = 'c0ffee'.repeat(10) + 'beef'
+
+    expect(decodeVote(buildVoteTransaction(base)).vote.metadataHash).toBeUndefined()
+    expect(decodeVote(buildVoteTransaction({ ...base, metadataHash: '' })).vote.metadataHash).toBeUndefined()
+    expect(toHex(decodeVote(buildVoteTransaction({ ...base, metadataHash: hash })).vote.metadataHash!)).toBe(hash)
+    expect(toHex(decodeVote(buildVoteTransaction({ ...base, metadataHash: `0x${hash}` })).vote.metadataHash!)).toBe(
+      hash,
+    )
+  })
+
+  it('rejects a metadata hash that is not 32 bytes', () => {
+    const base = { processId: PROCESS_ID, choices: [1], chainId: CHAIN_ID, signer, cspSignature: CSP_SIG }
+    expect(() => buildVoteTransaction({ ...base, metadataHash: 'ab'.repeat(31) })).toThrow('is 32')
+  })
 })
