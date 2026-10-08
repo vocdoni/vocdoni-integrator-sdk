@@ -951,6 +951,27 @@ export interface QuestionJobResult {
   noOp?: boolean
 }
 
+/**
+ * One election's outcome in a `set_process_metadata` job: the metadata version
+ * its SET_PROCESS_METADATA transaction commits. Once `completed` it is what the
+ * election serves and every vote must attest; once `failed` the election kept
+ * its previous version.
+ */
+export interface MetadataJobElectionResult {
+  /** On-chain election id (hex). */
+  processId: string
+  metadataURL: string
+  /** SHA-256 (lowercase hex) of the document at `metadataURL`. */
+  metadataHash: string
+  status: JobStatus
+  error?: string
+}
+
+/** A question's entry in {@link JobResult.questions}. */
+export interface QuestionMetadataJobResult extends MetadataJobElectionResult {
+  questionId: string
+}
+
 /** Unified job result — each field is only populated by the job types that produce it. */
 export interface JobResult {
   address?: string
@@ -972,17 +993,23 @@ export interface JobResult {
    */
   votes?: VoteJobResult[]
   /**
-   * Per-question outcomes of status-change and census-update jobs, in target
-   * order. A census-update job fails if any resize failed; the others still
-   * apply and the job error names each failed question.
+   * Per-question outcomes of status, census and metadata jobs, in target order. A
+   * census update fails if any resize failed, the others still applied; a
+   * `set_process_metadata` job lists only the questions whose metadata changed.
    */
-  questions?: QuestionJobResult[]
+  questions?: (QuestionJobResult | QuestionMetadataJobResult)[]
   /** Members/census rows imported so far — produced by member/census import jobs. */
   added?: number
   /** Total rows to import — produced by member/census import jobs. */
   total?: number
   /** added / total * 100 — produced by member/census import jobs. */
   progress?: number
+  /**
+   * The process parent election's outcome in a `set_process_metadata` job,
+   * when its metadata changed. Its shape is still being settled by the
+   * backend, so every field is optional.
+   */
+  parent?: Partial<MetadataJobElectionResult>
 }
 
 export interface JobStatusResponse {
