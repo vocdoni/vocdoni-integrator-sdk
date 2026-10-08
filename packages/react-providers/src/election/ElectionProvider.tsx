@@ -173,8 +173,9 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * fail, throws {@link PartialVoteError} naming both sets; if nothing is left to
    * sign or re-send, throws {@link UnconfirmedVoteError}.
    *
-   * Each vote attests the `metadataHash` of the question as read here, and the
-   * chain refuses it if the ballot text changed since. When that happens the
+   * Each vote attests the `metadataHash` of the question and the process's own
+   * `metadataHash` (its parent election's) as read here, and the chain refuses
+   * it if either text changed since. When that happens the
    * provider refetches the process; the thrown error (or, for a
    * {@link PartialVoteError}, the error of a `failed` entry) satisfies
    * `isStaleMetadataError` from `@vocdoni/api-client`, so the UI can show the
@@ -1306,6 +1307,9 @@ export function ElectionProvider({
             encryptionKeys: question.secretUntilTheEnd ? question.encryptionKeys : undefined,
             memo: memos?.[i],
             metadataHash: question.metadataHash,
+            // The process-level hash is the parent election's: every question
+            // election links to it, so every vote attests it.
+            parentMetadataHash: election.metadataHash,
           })
           const nullifier = voteNullifier(signers[k].address, question.upstreamId!)
           // Stored BEFORE the relay: a relay whose answer never comes back can
