@@ -68,9 +68,11 @@ export class StaleMetadataError extends VocdoniApiError {
   }
 }
 
-/** A 409 from the API whose message is about the election metadata. */
-const isStaleMetadataResponse = (status: number, message: string) =>
-  status === 409 && /metadata/i.test(message)
+/**
+ * API error code of `ErrVoteMetadataChanged` (HTTP 409): the vote relay found
+ * an envelope `metadataHash` that differs from the question's stored one.
+ */
+export const VOTE_METADATA_CHANGED_CODE = 40906
 
 export function handleError(err: unknown): never {
   if (isResponseError(err)) {
@@ -83,7 +85,7 @@ export function handleError(err: unknown): never {
     const code =
       data && typeof data.code === 'number' ? (data.code as number) : undefined
     const errData = data && typeof data === 'object' ? data.data : undefined
-    const apiErr = isStaleMetadataResponse(err.status, message)
+    const apiErr = err.status === 409 && code === VOTE_METADATA_CHANGED_CODE
       ? new StaleMetadataError(err.status, err.data, message, code, errData)
       : new VocdoniApiError(err.status, err.data, message, code, errData)
     apiErr.retryAfterMs = parseRetryAfter((err as RejectedResponseError).retryAfter)

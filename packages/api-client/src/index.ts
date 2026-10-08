@@ -18,7 +18,7 @@ export {
 export { ApiErrorCode } from '@vocdoni/api-types'
 export { VocdoniApiClient } from './client'
 export { ElectionsClient, ProcessesCspClient } from './elections'
-export { StaleMetadataError, VocdoniApiError, isApiError, isCensusGrowthQuote } from './errors'
+export { StaleMetadataError, VOTE_METADATA_CHANGED_CODE, VocdoniApiError, isApiError, isCensusGrowthQuote } from './errors'
 export {
   isOrganizationAddress,
   isProcessId,
