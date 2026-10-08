@@ -20,6 +20,7 @@ export { VocdoniApiClient } from './client'
 export { ElectionsClient, ProcessesCspClient } from './elections'
 export {
   StaleMetadataError,
+  VOTE_METADATA_CHANGED_CODE,
   VocdoniApiError,
   isApiError,
   isCensusGrowthQuote,
