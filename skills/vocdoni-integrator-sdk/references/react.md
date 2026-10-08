@@ -653,6 +653,33 @@ value and the chain discards the whole ballot while still counting the envelope.
 Note that `<ElectionResults />` shows the **Borda score** for such a question, not a
 voter count — same as it already does for budget/quadratic amounts.
 
+**Media URL resolver** — `<ComponentsProvider resolveMediaUrl={fn}>` passes every
+election media URL (the `ElectionHeader` image, each choice's `image.default` and
+`image.thumbnail`, result choice images) through `fn: MediaUrlResolver =
+(url: string) => string | null | undefined` before rendering. `url` is exactly what
+the election metadata carries (`ipfs://…`, `https://…`); return the URL to render (e.g.
+a `blob:` URL of bytes you downloaded and hash-checked against the metadata), the URL
+unchanged for media you do not manage, `undefined` while it is not ready, or `null`
+when it must not be shown (e.g. it failed verification): that size then renders as no
+media, and a choice with no size left gets no image (`hasImage` false). Any other
+non-string answer is treated as pending. A
+pending image reaches slots as `pending` (`ElectionHeader`), `image.pending`
+(`QuestionChoice` / `QuestionRankChoice`, with `hasImage` still true so the layout
+does not shift) or `imagePending` (`ElectionResultChoice`); the default slots render
+a `<span data-media-pending role="img" aria-busy="true">` placeholder. Defaults to the
+identity. Components only re-render when the function changes, so pass a new one
+(e.g. `useCallback` keyed on your cache) whenever a resolution changes.
+`useResolveMediaUrl()` returns the current resolver for custom components.
+
+```tsx
+// verifiedBlobs: Map<url, blob URL | null> (null: failed check); isManaged(url): media you verify.
+const resolveMediaUrl = useCallback(
+  (url: string) => (verifiedBlobs.has(url) ? verifiedBlobs.get(url) : isManaged(url) ? undefined : url),
+  [verifiedBlobs],
+)
+<ComponentsProvider resolveMediaUrl={resolveMediaUrl}>…</ComponentsProvider>
+```
+
 **Slot customization** — every component accepts a slot override for rendering:
 
 Pass overrides to `<ComponentsProvider components={…}>`; slots you leave out keep their default.
