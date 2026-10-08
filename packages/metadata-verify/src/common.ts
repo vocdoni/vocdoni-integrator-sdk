@@ -13,7 +13,7 @@ export type HashCheck = 'verified' | 'mismatch' | 'unverifiable' | 'no-hash'
 
 /** Why a document or image could not be checked (or, for `not-listed`, why it failed). */
 export type UnverifiableReason =
-  /** The Vochain API could not be read. */
+  /** The Vochain API could not be read (independent mode and audits only). */
   | 'chain-unavailable'
   /** The URL is not http(s), so it cannot be fetched (e.g. `ipfs://`). */
   | 'unsupported-url'
@@ -29,6 +29,8 @@ export type UnverifiableReason =
   | 'document-unverified'
   /** The election the image belongs to committed no metadata hash, so nothing covers it. */
   | 'not-committed'
+  /** WebCrypto is unavailable (e.g. a browser page on a plain-http origin), so nothing can be hashed. */
+  | 'webcrypto-unavailable'
 
 /** The subset of a `fetch` response this package reads. */
 export interface FetchResponse {
@@ -101,6 +103,15 @@ export const sha256Hex = async (bytes: ArrayBuffer | Uint8Array): Promise<string
   return toHex(new Uint8Array(await subtle.digest('SHA-256', new Uint8Array(bytes))))
 }
 
+/** {@link sha256Hex}, or `undefined` when WebCrypto cannot hash (see `webcrypto-unavailable`). */
+export const trySha256Hex = async (bytes: ArrayBuffer | Uint8Array): Promise<string | undefined> => {
+  try {
+    return await sha256Hex(bytes)
+  } catch {
+    return undefined
+  }
+}
+
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -139,12 +150,6 @@ export const readMediaHashes = (metadata: unknown): Record<string, string> => {
     if (normalized) hashes[url] = normalized
   }
   return hashes
-}
-
-/** `meta.questionElections` as normalized ids, or null when the document has no such list. */
-export const readQuestionElections = (metadata: unknown): string[] | null => {
-  const list = asRecord(asRecord(metadata).meta).questionElections
-  return Array.isArray(list) ? list.map((id) => (typeof id === 'string' ? (normalizeHex(id) ?? '') : '')) : null
 }
 
 export const defaultFetch: FetchLike = (url, init) => globalThis.fetch(url, init)

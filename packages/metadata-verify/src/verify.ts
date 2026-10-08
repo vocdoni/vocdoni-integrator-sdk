@@ -2,20 +2,25 @@
  * Check of what a page shows (the voter view, the organizer view) against what the Vochain
  * committed.
  *
- * A SaaS process is published as a parent election, whose metadata document carries the
- * process title, description and media plus the ordered list of its question elections, and
- * one election per question, whose document carries that question and its choices. Images
+ * A SaaS process is published as a metadata-only parent election, whose document carries the
+ * process title, description and media, and one election per question, linked on chain to that
+ * parent (`parentElectionId`), whose document carries that question and its choices. Images
  * are covered by `meta.mediaHashes`: the header by the parent document's, each choice image
  * (default and thumbnail) by its question document's. The backend imports and hashes every
  * image, so an image a verified document does not list is a mismatch. A video is never
  * hashed, nor is an image embedded in a description's markdown or HTML: only their URLs are
  * covered, as part of the hashed text (`urlOnly` in the result).
+ *
+ * By default the committed hashes and URLs are the ones the SaaS API serves, and the Vochain
+ * API is not read at all: every vote carries both the question's and the parent's metadata
+ * hash and the chain rejects it unless they are the committed ones, so a SaaS API serving other
+ * hashes cannot get a vote counted for content the organizer did not commit. The `independent`
+ * mode reads the hashes, URLs and parent links from the Vochain API instead.
  */
 import {
   type FetchOptions,
   type HashCheck,
   type UnverifiableReason,
-  type VochainOptions,
   asArray,
   asRecord,
   compareHash,
@@ -29,10 +34,9 @@ import {
   normalizeHex,
   parseJson,
   readMediaHashes,
-  readQuestionElections,
   sameHex,
-  sha256Hex,
   toLanguageMap,
+  trySha256Hex,
 } from './common'
 
 /** A piece of the content the page shows, compared with the verified metadata document. */
@@ -50,10 +54,11 @@ export type ContentField =
   | 'choice-image'
   | 'header'
   | 'stream'
-  /** The parent election belongs to the same organization as the question elections. */
-  | 'organization'
-  /** The parent document lists exactly the question elections the page shows, in order. */
-  | 'question-list'
+  /**
+   * Independent mode only: every question election links on chain to the process's parent
+   * election (`parentElectionId`).
+   */
+  | 'parent-link'
 
 export interface FieldCheck {
   field: ContentField
@@ -129,7 +134,7 @@ export interface UrlOnlyMedium {
 export interface ProcessVerification {
   /** Headline: see {@link summarize}. */
   status: HashCheck
-  /** The parent election's document: process title, description, media and question list. */
+  /** The parent election's document: process title, description and media. */
   process: DocumentVerification
   /** One per published question, in the order shown. */
   documents: DocumentVerification[]
@@ -151,6 +156,10 @@ export interface DisplayedChoice {
 export interface DisplayedQuestion {
   /** On-chain election id; questions without one are not published and are skipped. */
   upstreamId?: string
+  /** URL of the question election's metadata document, as the SaaS API serves it. */
+  metadataURL?: string
+  /** SHA-256 the question election committed for that document, as the SaaS API serves it. */
+  metadataHash?: string
   title?: LocalizedValue
   description?: LocalizedValue
   choices?: DisplayedChoice[]
@@ -163,6 +172,10 @@ export interface DisplayedQuestion {
 export interface DisplayedProcess {
   /** On-chain id of the parent election; absent for processes published without one. */
   upstreamId?: string
+  /** URL of the parent election's metadata document, as the SaaS API serves it. */
+  metadataURL?: string
+  /** SHA-256 the parent election committed for that document, as the SaaS API serves it. */
+  metadataHash?: string
   title?: LocalizedValue
   description?: LocalizedValue
   header?: string
@@ -170,34 +183,56 @@ export interface DisplayedProcess {
   questions?: DisplayedQuestion[]
 }
 
-/** The Vochain API election fields this check reads. */
+/** Options of {@link verifyProcessMetadata}. */
+export type VerifyOptions = FetchOptions &
+  (
+    | {
+        /** Reads the committed hashes from the SaaS-provided content (default); the Vochain API is not used. */
+        independent?: false
+        vochainApiUrl?: string
+      }
+    | {
+        /** Reads the committed hashes, URLs and parent links from the Vochain API instead of the SaaS API. */
+        independent: true
+        vochainApiUrl: string
+      }
+  )
+
+/** An election's commitment: the metadata document's URL and hash, and its parent link. */
 export interface ChainElectionInfo {
   organizationId?: string
   metadataURL?: string
   metadataHash?: string
+  /** The metadata-only election this one links to as its parent. */
+  parentElectionId?: string
+  metadataOnly?: boolean
 }
 
-/** Reads an election's organization and committed metadata URL and hash from the Vochain API. */
-export const getChainElection = async (electionId: string, options: VochainOptions): Promise<ChainElectionInfo> => {
+/** Reads an election's commitment from the Vochain API (`GET /elections/{electionId}`). */
+export const getChainElection = async (
+  electionId: string,
+  options: FetchOptions & { vochainApiUrl: string }
+): Promise<ChainElectionInfo> => {
   const body = asRecord(await getVochainJson(`elections/${electionPath(electionId)}`, options))
-  const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
+  const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
   return {
     organizationId: text(body.organizationId),
     metadataURL: text(body.metadataURL),
     metadataHash: text(body.metadataHash),
+    parentElectionId: text(body.parentElectionId),
+    metadataOnly: body.metadataOnly === true,
   }
 }
 
 /**
- * True when the shown text matches the document's in every language the document has. A
- * document without the text matches only a page that shows none either.
+ * True when the shown text matches the document's in every language either side has, so a
+ * language only the page shows is a mismatch too.
  */
 export const localizedMatches = (shown: unknown, documented: unknown): boolean => {
   const doc = toLanguageMap(documented)
   const page = toLanguageMap(shown)
-  const languages = Object.keys(doc)
-  if (languages.length === 0) return Object.keys(page).length === 0
-  return languages.every((language) => page[language] === doc[language])
+  const languages = new Set([...Object.keys(doc), ...Object.keys(page)])
+  return [...languages].every((language) => page[language] === doc[language])
 }
 
 const sameText = (shown: unknown, documented: unknown) =>
@@ -217,27 +252,16 @@ const check = (field: ContentField, matches: boolean, choice?: number): FieldChe
 })
 
 /** Process-level fields: what the parent election's document vouches for. */
-const PROCESS_FIELDS: ContentField[] = ['question-list', 'process-title', 'process-description', 'header', 'stream']
+const PROCESS_FIELDS: ContentField[] = ['process-title', 'process-description', 'header', 'stream']
 
 /**
  * Compares the process-level content the page shows (title, description, header, stream)
- * with the parent election's hash-verified metadata document, and the page's question
- * elections, in order, with the `meta.questionElections` list that document commits.
+ * with the parent election's hash-verified metadata document.
  */
-export const compareProcessContent = (
-  process: DisplayedProcess,
-  metadata: unknown,
-  questionElectionIds: string[]
-): FieldCheck[] => {
+export const compareProcessContent = (process: DisplayedProcess, metadata: unknown): FieldCheck[] => {
   const doc = asRecord(metadata)
   const media = asRecord(doc.media)
-  const listed = readQuestionElections(doc)
-  const listMatches =
-    !!listed &&
-    listed.length === questionElectionIds.length &&
-    listed.every((id, index) => sameHex(id, questionElectionIds[index]))
   return [
-    check('question-list', listMatches),
     check('process-title', localizedMatches(process.title, doc.title)),
     check('process-description', localizedMatches(process.description, doc.description)),
     check('header', sameText(process.header, media.header)),
@@ -307,31 +331,53 @@ interface FetchedDocument {
   verification: DocumentVerification
   /** The election commits a metadata hash, and with it the images its document lists. */
   committed: boolean
-  organizationId?: string
+  /** Independent mode: the parent the chain links the election to; null when the chain could not be read. */
+  parentElectionId?: string | null
   /** Parsed document (null when not JSON), only when its bytes match the committed hash. */
   metadata?: unknown
 }
 
-/** Reads an election from the chain and hash-checks the metadata document it commits. */
-const fetchDocument = async (electionId: string, options: VochainOptions): Promise<FetchedDocument> => {
-  let info: ChainElectionInfo
-  try {
-    info = await getChainElection(electionId, options)
-  } catch {
-    // Unknown whether it commits anything: treat it as committing, so nothing passes unchecked.
-    return { verification: { electionId, status: 'unverifiable', reason: 'chain-unavailable' }, committed: true }
+/**
+ * Resolves an election's commitment (from the SaaS-provided `shown` fields, or from the chain in
+ * independent mode) and hash-checks the metadata document it commits.
+ */
+const fetchDocument = async (
+  electionId: string,
+  shown: { metadataURL?: string; metadataHash?: string },
+  options: VerifyOptions
+): Promise<FetchedDocument> => {
+  let info: ChainElectionInfo = shown
+  if (options.independent) {
+    try {
+      info = await getChainElection(electionId, options)
+    } catch {
+      // Unknown whether it commits anything: treat it as committing, so nothing passes unchecked.
+      return {
+        verification: { electionId, status: 'unverifiable', reason: 'chain-unavailable' },
+        committed: true,
+        parentElectionId: null,
+      }
+    }
   }
+  return checkDocument(electionId, info, options)
+}
 
-  const { metadataURL, organizationId } = info
+const checkDocument = async (
+  electionId: string,
+  info: ChainElectionInfo,
+  options: FetchOptions
+): Promise<FetchedDocument> => {
+  const { metadataURL } = info
+  const linked = { parentElectionId: normalizeHex(info.parentElectionId) }
   const expectedHash = normalizeHex(info.metadataHash)
   const base = { electionId, metadataURL, expectedHash }
 
-  if (!expectedHash) return { verification: { ...base, status: 'no-hash' }, committed: false, organizationId }
+  if (!expectedHash) return { verification: { ...base, status: 'no-hash' }, committed: false, ...linked }
   if (!isFetchableUrl(metadataURL)) {
     return {
       verification: { ...base, status: 'unverifiable', reason: 'unsupported-url' },
       committed: true,
-      organizationId,
+      ...linked,
     }
   }
 
@@ -342,18 +388,25 @@ const fetchDocument = async (electionId: string, options: VochainOptions): Promi
     return {
       verification: { ...base, status: 'unverifiable', reason: fetchFailureReason(error) },
       committed: true,
-      organizationId,
+      ...linked,
     }
   }
 
-  const actualHash = await sha256Hex(bytes)
+  const actualHash = await trySha256Hex(bytes)
+  if (actualHash === undefined) {
+    return {
+      verification: { ...base, status: 'unverifiable', reason: 'webcrypto-unavailable' },
+      committed: true,
+      ...linked,
+    }
+  }
   const status = compareHash(actualHash, expectedHash)
   // Content and media hashes are only as trustworthy as the document carrying them: read
   // them from a document the chain vouches for, never from one that failed the check.
   return {
     verification: { ...base, actualHash, status },
     committed: true,
-    organizationId,
+    ...linked,
     // A verified document that is not valid JSON still gets compared (as an empty one), so
     // the page cannot pass as verified against content nobody can read.
     metadata: status === 'verified' ? (parseJson(bytes) ?? null) : undefined,
@@ -371,17 +424,34 @@ const withFields = (verification: DocumentVerification, fields: FieldCheck[]): D
   fields,
 })
 
-/** Checks one image against the document that commits it (`source`, absent when there is none). */
+/** An image's bytes and their hash (`undefined` without WebCrypto), fetched once per URL. */
+type ImageContent = () => Promise<{ bytes: ArrayBuffer; actualHash?: string }>
+
+/**
+ * Checks one image against every document that shows it (`sources`; `undefined` stands for a
+ * missing parent). Any mismatch wins, then any verified check, then a committed one.
+ */
 const verifyImage = async (
   url: string,
-  source: FetchedDocument | undefined,
+  sources: Array<FetchedDocument | undefined>,
   options: FetchOptions
-): Promise<MediaVerification> => ({ coverage: 'content', ...(await checkImage(url, source, options)) })
+): Promise<MediaVerification> => {
+  let content: ReturnType<ImageContent> | undefined
+  const load: ImageContent = () =>
+    (content ??= fetchBytes(url, options).then(async (bytes) => ({ bytes, actualHash: await trySha256Hex(bytes) })))
+  const checks = await Promise.all(sources.map((source) => checkImage(url, source, load)))
+  const result =
+    checks.find((c) => c.status === 'mismatch') ??
+    checks.find((c) => c.status === 'verified') ??
+    checks.find((c) => c.committed) ??
+    checks[0]
+  return { coverage: 'content', ...result }
+}
 
 const checkImage = async (
   url: string,
   source: FetchedDocument | undefined,
-  options: FetchOptions
+  load: ImageContent
 ): Promise<Omit<MediaVerification, 'coverage'>> => {
   if (!source) return { url, committed: false, status: 'unverifiable', reason: 'no-parent' }
   if (!source.committed) return { url, committed: false, status: 'unverifiable', reason: 'not-committed' }
@@ -397,34 +467,45 @@ const checkImage = async (
     return { url, committed: true, expectedHash, status: 'unverifiable', reason: 'unsupported-url' }
   }
 
-  let bytes: ArrayBuffer
+  let loaded: Awaited<ReturnType<ImageContent>>
   try {
-    bytes = await fetchBytes(url, options)
+    loaded = await load()
   } catch (error) {
     // CORS failures land here too: the browser hides the bytes, so the image can't be checked.
     return { url, committed: true, expectedHash, status: 'unverifiable', reason: fetchFailureReason(error) }
   }
+  const { bytes, actualHash } = loaded
+  if (actualHash === undefined) {
+    return { url, committed: true, expectedHash, status: 'unverifiable', reason: 'webcrypto-unavailable' }
+  }
 
-  const actualHash = await sha256Hex(bytes)
   return compareHash(actualHash, expectedHash) === 'verified'
     ? { url, committed: true, expectedHash, actualHash, status: 'verified', bytes }
     : { url, committed: true, expectedHash, actualHash, status: 'mismatch' }
 }
 
+/** A displayed image and every place showing it, each checked against its own document. */
+export interface DisplayedImage {
+  url: string
+  /** The process header shows it: the parent document commits it. */
+  header: boolean
+  /** The published questions whose choices show it: each one's document commits it. */
+  questions: DisplayedQuestion[]
+}
+
 /**
- * The images the page shows, with the published question committing each (none for the
- * header, which the parent commits): the header and every choice image, default and
- * thumbnail, as written (results are keyed by the same string). The video is not one: its
- * content is never hashed. A URL shown more than once is checked once, against its first
- * occurrence.
+ * The images the page shows: the header and every choice image, default and thumbnail, as
+ * written (results are keyed by the same string), once per URL. The video is not one: its
+ * content is never hashed.
  */
-export const displayedImages = (process: DisplayedProcess): Array<{ url: string; question?: DisplayedQuestion }> => {
-  const images: Array<{ url: string; question?: DisplayedQuestion }> = []
-  const seen = new Set<string>()
+export const displayedImages = (process: DisplayedProcess): DisplayedImage[] => {
+  const images = new Map<string, DisplayedImage>()
   const push = (value: unknown, question?: DisplayedQuestion) => {
-    if (typeof value !== 'string' || !value.trim() || seen.has(value)) return
-    seen.add(value)
-    images.push({ url: value, question })
+    if (typeof value !== 'string' || !value.trim()) return
+    let image = images.get(value)
+    if (!image) images.set(value, (image = { url: value, header: false, questions: [] }))
+    if (!question) image.header = true
+    else if (!image.questions.includes(question)) image.questions.push(question)
   }
 
   push(process.header)
@@ -438,20 +519,65 @@ export const displayedImages = (process: DisplayedProcess): Array<{ url: string;
     }
   }
 
-  return images
+  return [...images.values()]
 }
 
-// Markdown `![alt](url "title")` and HTML `<img src="url">`.
-const EMBEDDED_IMAGE = /!\[[^\]]*\]\(\s*<?([^)\s>]+)|<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi
+const MARKDOWN_IMAGE_URL = /\(\s*<?([^)\s>]+)/y
+const IMG_OPEN = /<img/gi
+const IMG_SRC = /\bsrc\s*=\s*["']([^"']+)["']/gi
+
+/**
+ * Markdown `![alt](url "title")` and HTML `<img src="url">` URLs, by position. Scanned in linear
+ * time, as the text is SaaS-served: each search resumes where the previous one ended.
+ */
+const scanEmbeddedImages = (text: string): Array<[number, string]> => {
+  const found: Array<[number, string]> = []
+
+  // Every `![` up to a `]` shares that `]`, and so its URL; a match is skipped as a whole.
+  let close = -1
+  let match: RegExpExecArray | null = null
+  for (let at = text.indexOf('!['); at !== -1; ) {
+    if (close < at + 2) {
+      close = text.indexOf(']', at + 2)
+      if (close === -1) break
+      MARKDOWN_IMAGE_URL.lastIndex = close + 1
+      match = MARKDOWN_IMAGE_URL.exec(text)
+    }
+    if (match) {
+      found.push([at, match[1]])
+      at = text.indexOf('![', match.index + match[0].length)
+    } else {
+      at = text.indexOf('![', at + 1)
+    }
+  }
+
+  // A tag's `src` must start before its first `>`; the next `>` and `src=` only move forward.
+  let end = -1
+  let src: RegExpExecArray | null | undefined
+  IMG_OPEN.lastIndex = 0
+  for (let open = IMG_OPEN.exec(text); open; open = IMG_OPEN.exec(text)) {
+    const at = open.index
+    if (/\w/.test(text.charAt(at + 4))) continue
+    if (end !== Infinity && end < at) {
+      const next = text.indexOf('>', at)
+      end = next === -1 ? Infinity : next
+    }
+    if (src === undefined || (src !== null && src.index < at + 4)) {
+      IMG_SRC.lastIndex = at + 4
+      src = IMG_SRC.exec(text)
+    }
+    if (src === null) break
+    if (src.index < end) found.push([at, src[1]])
+  }
+
+  return found.sort((a, b) => a[0] - b[0])
+}
 
 /** URLs of the images embedded in a text's markdown or HTML, in any language, once each. */
 export const embeddedImageUrls = (text: unknown): string[] => {
   const urls = new Set<string>()
   for (const value of Object.values(toLanguageMap(text))) {
-    for (const match of value.matchAll(EMBEDDED_IMAGE)) {
-      const url = match[1] ?? match[2]
-      if (url) urls.add(url)
-    }
+    for (const [, url] of scanEmbeddedImages(value)) urls.add(url)
   }
   return [...urls]
 }
@@ -496,13 +622,11 @@ const urlOnlyMedia = (
 }
 
 /**
- * Verifies a process as the page shows it against the chain:
+ * Verifies a process as the page shows it against what its elections committed:
  *
  * - the parent election (the process's own `upstreamId`) commits the process-level document:
- *   title, description, header, stream, the header's hash and the ordered list of question
- *   elections. It must belong to the same organization as the question elections, or anyone
- *   could point a process at their own parent. A process published without one leaves those
- *   fields not verifiable;
+ *   title, description, header, stream and the header's hash. A process published without one
+ *   leaves those fields not verifiable;
  * - each published question's election commits that question's document: title,
  *   description and choices (title, value, description, image URLs);
  * - each displayed image is hashed against the `meta.mediaHashes` of the document that
@@ -510,61 +634,68 @@ const urlOnlyMedia = (
  * - the video and images embedded in descriptions are covered by URL only, as part of the
  *   document carrying them, and listed in `urlOnly`; they are never fetched.
  *
+ * The committed URLs and hashes are the SaaS-provided `metadataURL` / `metadataHash` of the
+ * process and of each question, and the Vochain API is not read. With `independent: true` they
+ * are read from the Vochain API instead, which also checks that every question election links
+ * to the parent (`parent-link`); a process without `upstreamId` is then checked against the
+ * parent its question elections link to.
+ *
  * Never rejects: chain and network failures come back as `unverifiable` with a reason.
  */
 export const verifyProcessMetadata = async (
   process: DisplayedProcess,
-  options: VochainOptions
+  options: VerifyOptions = {}
 ): Promise<ProcessVerification> => {
   const published = (process.questions ?? []).filter(
     (question): question is DisplayedQuestion & { upstreamId: string } => !!question.upstreamId
   )
 
-  const [parent, questions] = await Promise.all([
-    process.upstreamId ? fetchDocument(process.upstreamId, options) : Promise.resolve(undefined),
-    Promise.all(published.map((question) => fetchDocument(question.upstreamId, options))),
+  const [knownParent, questions] = await Promise.all([
+    process.upstreamId ? fetchDocument(process.upstreamId, process, options) : Promise.resolve(undefined),
+    Promise.all(published.map((question) => fetchDocument(question.upstreamId, question, options))),
   ])
+  // Independent mode: a process served without a parent is checked against the one its question
+  // elections link to on chain, so hiding the parent cannot skip the process-level fields.
+  const linkedParent =
+    !process.upstreamId && options.independent
+      ? questions.map((question) => question.parentElectionId).find((id): id is string => !!id)
+      : undefined
+  const parentId = process.upstreamId || linkedParent
+  const parent = knownParent ?? (linkedParent ? await fetchDocument(linkedParent, process, options) : undefined)
 
   const documents = questions.map(({ verification, metadata }, index) =>
     metadata === undefined ? verification : withFields(verification, compareQuestionContent(published[index], metadata))
   )
 
   let processVerification: DocumentVerification
-  if (!parent) {
+  if (!parent || !parentId) {
     processVerification = {
       status: 'unverifiable',
       reason: 'no-parent',
       fields: PROCESS_FIELDS.map((field): FieldCheck => ({ field, status: 'unverifiable' })),
     }
   } else {
-    const questionOrganizations = questions.map((q) => q.organizationId).filter((id): id is string => !!id)
-    const organization: FieldCheck =
-      !parent.organizationId || questionOrganizations.length === 0
-        ? { field: 'organization', status: 'unverifiable' }
-        : check(
-            'organization',
-            questionOrganizations.every((id) => sameHex(id, parent.organizationId))
-          )
-    const fields =
-      parent.metadata === undefined
-        ? [organization]
-        : [
-            organization,
-            ...compareProcessContent(
-              process,
-              parent.metadata,
-              published.map((question) => question.upstreamId)
-            ),
-          ]
-    processVerification = withFields(parent.verification, fields)
+    const links = questions.map((question) => question.parentElectionId)
+    // The chain refuses a vote whose parent hash is not the linked parent's, so in the default
+    // mode the link is enforced through the vote; only the independent mode reads it.
+    const linkFields: FieldCheck[] = !options.independent
+      ? []
+      : links.length === 0 || links.some((link) => link === null)
+        ? [{ field: 'parent-link', status: 'unverifiable' }]
+        : [check('parent-link', links.every((link) => sameHex(link, parentId)))]
+    const fields = [
+      ...linkFields,
+      ...(parent.metadata === undefined ? [] : compareProcessContent(process, parent.metadata)),
+    ]
+    processVerification = fields.length ? withFields(parent.verification, fields) : parent.verification
   }
 
   const sourceOf = new Map<DisplayedQuestion, FetchedDocument>(
     published.map((question, index) => [question, questions[index]])
   )
   const media = await Promise.all(
-    displayedImages(process).map(({ url, question }) =>
-      verifyImage(url, question ? sourceOf.get(question) : parent, options)
+    displayedImages(process).map(({ url, header, questions: shownBy }) =>
+      verifyImage(url, [...(header ? [parent] : []), ...shownBy.map((question) => sourceOf.get(question))], options)
     )
   )
 
