@@ -6,6 +6,7 @@ import { concatBytes, utf8ToBytes } from '@noble/hashes/utils'
 import { BallotEncryptor } from './ballot-encryptor'
 import { EphemeralSigner } from './ephemeral-signer'
 import { fromHex, strip0x, toHex } from './hex'
+import { voteEnvelopeField } from './vote-envelope.testkit'
 import { buildVoteTransaction } from './vote-transaction'
 
 const PROCESS_ID = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2'
@@ -136,5 +137,22 @@ describe('buildVoteTransaction', () => {
   it('rejects a metadata hash that is not 32 bytes', () => {
     const base = { processId: PROCESS_ID, choices: [1], chainId: CHAIN_ID, signer, cspSignature: CSP_SIG }
     expect(() => buildVoteTransaction({ ...base, metadataHash: 'ab'.repeat(31) })).toThrow('is 32')
+    expect(() => buildVoteTransaction({ ...base, parentMetadataHash: 'ab'.repeat(33) })).toThrow(
+      'Parent metadata hash is 33 bytes',
+    )
+  })
+
+  it('carries the parent metadata hash as envelope field 9, absent by default', () => {
+    const base = { processId: PROCESS_ID, choices: [1], chainId: CHAIN_ID, signer, cspSignature: CSP_SIG }
+    const hash = 'aa'.repeat(32)
+    const parent = 'bb'.repeat(32)
+
+    expect(voteEnvelopeField(buildVoteTransaction({ ...base, metadataHash: hash }), 9)).toBeUndefined()
+    expect(voteEnvelopeField(buildVoteTransaction({ ...base, parentMetadataHash: '' }), 9)).toBeUndefined()
+
+    const both = buildVoteTransaction({ ...base, metadataHash: hash, parentMetadataHash: `0x${parent}` })
+    expect(voteEnvelopeField(both, 9)).toBe(parent)
+    // The generated fields still decode next to the raw one.
+    expect(toHex(decodeVote(both).vote.metadataHash!)).toBe(hash)
   })
 })

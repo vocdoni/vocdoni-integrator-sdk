@@ -35,7 +35,9 @@ import {
   normalizeVotingProcess,
   resolveEndDate,
   signRefusal,
+  StaleMetadataError,
   VocdoniApiError,
+  VOTE_METADATA_CHANGED_CODE,
   type VocdoniApiClient,
 } from '@vocdoni/api-client'
 import { useClient } from '../client/ClientProvider'
@@ -186,8 +188,10 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * result is a named question's vote id, and it throws, re-sending nothing, when no named one can be sent
    * ({@link QuestionsAlreadyVotedError} when every named one is already on chain).
    *
-   * Each vote attests the `metadataHash` of the question as read here, and the
-   * chain refuses it if the ballot text changed since. When that happens the
+   * Each vote attests the `metadataHash` of the question and the process's own
+   * `metadataHash` (its parent election's) as read here, and the chain refuses
+   * it if either text changed since; a change already visible in a fresh read
+   * before signing is refused the same way, with nothing signed. Either way the
    * provider refetches the process; the thrown error (or, for a
    * {@link PartialVoteError}, the error of a `failed` entry) satisfies
    * `isStaleMetadataError` from `@vocdoni/api-client`, so the UI can show the
@@ -411,6 +415,11 @@ export class EligibilityChangedError extends Error {
 const END_DATE_SKEW_MS = 5 * 60_000
 
 const COULD_NOT_VERIFY = 'Could not verify your voting status; try again'
+const STALE_METADATA = 'The ballot changed since it was shown; reload it and vote again'
+
+/** A hex SHA-256, the only metadata hash `buildVoteTransaction` accepts; empty means none. */
+const METADATA_HASH_RE = /^(0x)?[0-9a-fA-F]{64}$/
+const sameHash = (a?: string, b?: string) => strip0x(a ?? '').toLowerCase() === strip0x(b ?? '').toLowerCase()
 /** Error message of a question whose outcome is unknown (the verification failed). */
 const COULD_NOT_CONFIRM = 'could not confirm the vote on chain yet'
 
@@ -1149,6 +1158,15 @@ export function ElectionProvider({
           throw new Error(`Question ${i} has no upstreamId; process may not be published yet`)
         }
       }
+      // buildVoteTransaction refuses a malformed hash only after signBatch spent the signatures.
+      for (const [label, hash] of [
+        ['Process', election.metadataHash],
+        ...election.questions.map((q, i) => [`Question ${i}`, q.metadataHash]),
+      ]) {
+        if (hash && !METADATA_HASH_RE.test(hash)) {
+          throw new Error(`${label} metadata hash is not a 32-byte hex string; cannot cast a vote`)
+        }
+      }
 
       // A fresh voter state decides every question. Never sign or relay on a
       // guess: if the check (or the verification it needs) fails, stop here.
@@ -1306,6 +1324,18 @@ export function ElectionProvider({
       }
       let signed: Awaited<ReturnType<typeof signSet>> | null = null
       if (open.length > 0) {
+        // A hash that changed since `election` was read gets every vote refused after its one-shot
+        // signature is spent: compare against a fresh read before signing.
+        let current: VotingProcessResponse
+        try {
+          current = await client.elections.get(election.id)
+        } catch (err) {
+          throw new Error(COULD_NOT_VERIFY, { cause: err })
+        }
+        const changed =
+          !sameHash(current.metadataHash, election.metadataHash) ||
+          open.some(({ question }) => !sameHash(current.questions.find((q) => q.id === question.id)?.metadataHash, question.metadataHash))
+        if (changed) throw new StaleMetadataError(409, undefined, STALE_METADATA, VOTE_METADATA_CHANGED_CODE)
         try {
           signed = await signSet(open)
         } catch (err) {
@@ -1426,6 +1456,9 @@ export function ElectionProvider({
             encryptionKeys: question.secretUntilTheEnd ? question.encryptionKeys : undefined,
             memo: memos?.[i],
             metadataHash: question.metadataHash,
+            // The process-level hash is the parent election's: every question
+            // election links to it, so every vote attests it.
+            parentMetadataHash: election.metadataHash,
           })
           const nullifier = voteNullifier(signers[k].address, question.upstreamId!)
           // Stored BEFORE the relay: a relay whose answer never comes back can
