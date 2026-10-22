@@ -8,9 +8,11 @@ import type {
 } from '@vocdoni/api-types'
 import {
   buildVoteTransaction,
+  cspProofOptions,
   EphemeralSigner,
   MAX_MEMO_BYTES,
   ProofCA_Type,
+  type CspProofOptions,
   strip0x,
   voteNullifier,
 } from '@vocdoni/api-voting'
@@ -1186,6 +1188,12 @@ export function ElectionProvider({
         const changed = [...turned.map(({ question }) => question), ...lost]
         throw new EligibilityChangedError(changed.map((question) => ({ questionId: question.id })))
       }
+      // The CSP names the proof type of each signature (it depends on the
+      // census origin of each question's election). A CSP that names none signs
+      // the salted types: blind for an anonymous census, ECDSA otherwise.
+      const fallbackProofType = election.census?.anonymous
+        ? ProofCA_Type.ECDSA_BLIND_PIDSALTED
+        : ProofCA_Type.ECDSA_PIDSALTED
 
       // Only the questions this call handles: a skipped one (not open) would
       // otherwise sit at 'signing'/'submitting' with nothing to settle it.
@@ -1265,11 +1273,6 @@ export function ElectionProvider({
       }
       if (signed) {
         const { set, signers, signatures } = signed
-        // An anonymous census gets a blind CSP signature, which the chain
-        // verifies against the blind-salted census key rather than as a plain
-        // ECDSA signature over the bundle.
-        const proofType = election.census?.anonymous ? ProofCA_Type.ECDSA_BLIND_PIDSALTED : undefined
-
         // A CSP signature is one-shot: signBatch() has already consumed every
         // authorization it granted. Throwing here would discard the successful
         // ones unrelayed, so relay what did sign and report the rest as a
@@ -1286,6 +1289,16 @@ export function ElectionProvider({
             if (!staleCast()) setVoteStatus((st) => ({ ...st, [question.id]: 'failed' }))
             return
           }
+          // a result whose proof fields are inconsistent cannot become a valid
+          // vote; it fails this question like a refused signature does.
+          let proof: CspProofOptions
+          try {
+            proof = cspProofOptions(result, fallbackProofType)
+          } catch (error) {
+            signFailures.push({ questionId: question.id, error })
+            if (!staleCast()) setVoteStatus((st) => ({ ...st, [question.id]: 'failed' }))
+            return
+          }
           const txPayload = buildVoteTransaction({
             processId: question.upstreamId!,
             choices: encodedBallots[i],
@@ -1293,7 +1306,7 @@ export function ElectionProvider({
             signer: signers[k],
             cspSignature: result.signature,
             cspWeight: result.weight,
-            proofType,
+            ...proof,
             encryptionKeys: question.secretUntilTheEnd ? question.encryptionKeys : undefined,
             memo: memos?.[i],
           })
