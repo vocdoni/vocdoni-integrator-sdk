@@ -1600,6 +1600,7 @@ export const ApiErrorCode = {
   QuestionChangePending: 40905, // 409, a status or end-date change of the question is being confirmed; retry in a few seconds
   InvalidBallot: 40187, // 400, the relay refuses a plaintext ballot that breaks its question's rules
   Maintenance: 50304, // 503, writes refused during scheduled maintenance window
+  NotSupported: 40025, // 400, feature off on this backend: no SMS/email provider for a CSP challenge, or no certificate gateway keys
 } as const
 
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode]
