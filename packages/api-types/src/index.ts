@@ -1599,6 +1599,7 @@ export const ApiErrorCode = {
   ZeroWeightVoter: 40801, // 401, the voter's census weight is zero
   QuestionChangePending: 40905, // 409, a status or end-date change of the question is being confirmed; retry in a few seconds
   InvalidBallot: 40187, // 400, the relay refuses a plaintext ballot that breaks its question's rules
+  Maintenance: 50304, // 503, writes refused during scheduled maintenance window
 } as const
 
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode]
@@ -1946,6 +1947,8 @@ export interface InfoResponse {
   chainId: string
   version: string
   goVersion: string
+  /** Scheduled downtime window, present until it ends (RFC 3339 strings). */
+  maintenance?: { from: string; until: string }
 }
 
 // ─── Client config ────────────────────────────────────────────────────────────
