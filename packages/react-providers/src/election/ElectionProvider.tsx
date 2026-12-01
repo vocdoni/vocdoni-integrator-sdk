@@ -84,6 +84,9 @@ export type QuestionVoteStatus =
 /** Hard cap of `POST /votes` — the backend rejects larger batches. */
 const MAX_VOTE_BATCH = 100
 
+/** A question the last `vote()` call skipped because the check reads it as not votable now. */
+export type DroppedQuestion = { questionId: string; reason?: ProcessQuestionStatus['reason'] }
+
 /**
  * Election data, results and the vote flow, plus the voter's CSP auth session
  * (inherited from {@link ElectionAuthContextValue} — `auth0`/`auth1`/`resend`
@@ -113,8 +116,8 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
   /** Whether the voter belongs to this process's census. */
   isInCensus: boolean
   /**
-   * Per-question voter state (`canVote`/`hasVoted`/`hasSigned`) from the CSP
-   * check. `hasVoted` means on chain: an anonymous-census question confirmed
+   * Per-question voter state (`canVote`/`hasVoted`/`hasSigned`/`votableNow`/`reason`)
+   * from the CSP check. `hasVoted` means on chain: an anonymous-census question confirmed
    * through `POST /votes/verify` reads `hasVoted: true` here even though the
    * backend reports `false`. A `canVote: false` question is `ineligible` in
    * {@link voteStatus} while the process runs. Empty until the voter is
@@ -134,6 +137,12 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * them read-only.
    */
   pendingVotes: Record<string, true>
+  /**
+   * Questions the last `vote()` call skipped because the fresh check read them as not
+   * votable now (`votableNow: false`) although the call passed a non-empty ballot for them.
+   * Reset by the next `vote()` and by {@link clearVoter}.
+   */
+  droppedQuestions: DroppedQuestion[]
 
   /**
    * Cast votes for all questions in the process. Accepts per-question encoded
@@ -151,7 +160,9 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * the backend accepts or rejects as a unit. Questions already on chain are
    * skipped. Questions in {@link pendingVotes} re-send their stored tx — their
    * entry in `encodedBallots` is ignored. Only `ONGOING` questions the voter is
-   * eligible for are signed or re-sent; the rest are skipped. When none is left,
+   * eligible for and votable now are signed or re-sent; the rest are skipped, and
+   * listed in {@link droppedQuestions} when given a ballot. A whole-batch 401 gets
+   * one re-check. When none is left,
    * throws {@link NoOpenQuestionError}, or {@link NoEligibleQuestionError} when
    * nothing is on chain and only ineligible ones remain, without signing. Eligibility that changed since the
    * form was shown throws {@link EligibilityChangedError}, before signing. A question is
@@ -317,9 +328,16 @@ export class UnconfirmedVoteError extends Error {
  * Thrown by `vote()` when the voter still has questions to vote but none of
  * them is open (`PAUSED`, `UPCOMING`, `ENDED`…), e.g. a question-by-question
  * vote between two questions. Nothing was signed; retry once one opens.
+ * `reason` is the check's `votableNow: false` reason, when it gave one.
  */
 export class NoOpenQuestionError extends Error {
-  constructor(readonly questions: Array<{ questionId: string; status: QuestionStatus }>) {
+  constructor(
+    readonly questions: Array<{
+      questionId: string
+      status: QuestionStatus
+      reason?: ProcessQuestionStatus['reason']
+    }>,
+  ) {
     super(
       `No question open for voting: ${questions.map((q) => `${q.questionId} (${q.status})`).join(', ')}`,
     )
@@ -398,6 +416,8 @@ interface VoterState {
   consumed: Record<string, string>
   /** sign-info or `/votes/verify` failed where it was needed: the states are a best guess. */
   unverified: boolean
+  /** Open questions the check reads as not votable now, with its reason. */
+  notVotable: Record<string, { reason?: ProcessQuestionStatus['reason'] }>
 }
 
 /** One envelope of a relay: a fresh tx, or a stored one re-sent. */
@@ -416,7 +436,7 @@ interface RelayItem {
  * - signed, nothing of ours stored → `unconfirmed` (plain census: the backend
  *   checked the chain) or `signed` (anonymous: it cannot);
  * - not signed, `canVote` false while the process runs → ineligible (never signed);
- * - not signed → open.
+ * - not signed → open (`votableNow` false: also listed in `notVotable`, which `vote()` skips).
  * An entry is the voter's own only when its owner is this session's, the CSP
  * signed the question, and (plain census) its nullifier is the one sign-info
  * reports. Others' entries are never relayed, verified or deleted. A backend
@@ -481,6 +501,7 @@ async function resolveVoterState(
   }
 
   const states: Record<string, QuestionState> = {}
+  const notVotable: VoterState['notVotable'] = {}
   for (const question of election.questions) {
     const q = byId.get(question.id)
     const entry = own[question.id]
@@ -496,9 +517,11 @@ async function resolveVoterState(
       states[question.id] = 'ineligible'
     } else {
       states[question.id] = 'open'
+      // Only an explicit false: a backend without votableNow leaves every question open.
+      if (q?.votableNow === false) notVotable[question.id] = { reason: q.reason }
     }
   }
-  return { checked, states, own, consumed, unverified }
+  return { checked, states, own, consumed, unverified, notVotable }
 }
 
 /**
@@ -522,6 +545,26 @@ const initialStatus: Record<QuestionState, QuestionVoteStatus> = {
   ineligible: 'ineligible',
   open: 'signing',
 }
+
+/** The status a `votableNow: false` reason implies, for a NoOpenQuestionError entry. */
+const NOT_VOTABLE_STATUS: Record<string, QuestionStatus> = {
+  closed: 'ENDED',
+  canceled: 'CANCELED',
+  paused: 'PAUSED',
+  not_started: 'UPCOMING',
+  not_published: 'UPCOMING',
+}
+
+/** The NoOpenQuestionError for `questions`, the ones still waiting in `state`. */
+const noOpenQuestionError = (questions: Question[], state: VoterState) =>
+  new NoOpenQuestionError(
+    questions.map((q) => {
+      const reason = state.notVotable[q.id]?.reason
+      // A live question reads ONGOING on the wire before the start date.
+      const status = (reason && NOT_VOTABLE_STATUS[reason]) || (q.status === 'ONGOING' ? 'UPCOMING' : q.status)
+      return reason === undefined ? { questionId: q.id, status } : { questionId: q.id, status, reason }
+    }),
+  )
 
 /**
  * Fetches the election and provides its data, results and the vote flow via
@@ -607,6 +650,7 @@ export function ElectionProvider({
   const [isInCensus, setIsInCensus] = useState(false)
   const [voterQuestions, setVoterQuestions] = useState<ProcessQuestionStatus[]>([])
   const [pendingVotes, setPendingVotes] = useState<Record<string, true>>({})
+  const [droppedQuestions, setDroppedQuestions] = useState<DroppedQuestion[]>([])
 
   // Hard-guards overlapping relays — a vote() call, or the re-send on connect.
   // A second vote() while the first is still relaying would re-sign the same
@@ -944,6 +988,7 @@ export function ElectionProvider({
       setVoteIds({})
       setVoteStatus({})
       setPendingVotes({})
+      setDroppedQuestions([])
       shownIneligibleRef.current.clear()
       stateScopeRef.current = ''
       return
@@ -1000,6 +1045,7 @@ export function ElectionProvider({
       // The session this cast belongs to: once it changes, the result is not written.
       const scope = `${session.connected}|${session.authToken}|${session.owner}|${election.id}`
       const staleCast = () => relayConfirmedRef.current.scope !== scope
+      if (!staleCast()) setDroppedQuestions([])
       if (!chainId) {
         throw new Error('Missing chainId — the process read did not provide one; cannot cast a vote')
       }
@@ -1050,13 +1096,24 @@ export function ElectionProvider({
         stateScopeRef.current = scope
       }
 
+      // Open, and not reported not votable now: what this call signs.
+      const signableIn = (state: VoterState, question: Question) =>
+        state.states[question.id] === 'open' && isOpen(question) && !state.notVotable[question.id]
+      // Reads `vs` when called: a re-check after a refused batch replaces it.
+      const signable = (question: Question) => signableIn(vs, question)
+      const droppedOf = (state: VoterState): DroppedQuestion[] =>
+        election.questions.flatMap((question, i) => {
+          const entry = state.notVotable[question.id]
+          if (!entry || state.states[question.id] !== 'open' || !isOpen(question) || !encodedBallots[i]?.length) return []
+          return [{ questionId: question.id, ...(entry.reason !== undefined && { reason: entry.reason }) }]
+        })
+
       // Secret questions must never go out in cleartext, and only the ones this
       // call signs need their keys. Keys may legitimately be absent for a while
       // (the keykeepers publish them asynchronously): refuse, never cast unencrypted.
       for (const [i, question] of election.questions.entries()) {
         if (
-          vs.states[question.id] === 'open' &&
-          isOpen(question) &&
+          signable(question) &&
           question.secretUntilTheEnd &&
           !question.encryptionKeys?.length
         ) {
@@ -1078,18 +1135,12 @@ export function ElectionProvider({
         if (!staleCast()) setHasVoted(true)
         throw new Error('Every question of this process has already been voted')
       }
-      const reused = pendingItems(vs)
-      const open = election.questions
-        .map((question, i) => ({ question, i }))
-        .filter(({ question }) => stateOf(question) === 'open' && isOpen(question))
+      let reused = pendingItems(vs)
+      let open = election.questions.map((question, i) => ({ question, i })).filter(({ question }) => signable(question))
+      if (!staleCast()) setDroppedQuestions(droppedOf(vs))
       if (reused.length + open.length === 0) {
         const waiting = election.questions.filter((q) => stateOf(q) === 'open' || stateOf(q) === 'pending')
-        if (waiting.length > 0) {
-          throw new NoOpenQuestionError(
-            // A live question reads ONGOING on the wire before the start date.
-            waiting.map((q) => ({ questionId: q.id, status: q.status === 'ONGOING' ? 'UPCOMING' : q.status })),
-          )
-        }
+        if (waiting.length > 0) throw noOpenQuestionError(waiting, vs)
         const unconfirmed = election.questions.flatMap((q) => {
           const st = stateOf(q)
           return st === 'unconfirmed' || st === 'signed' ? [{ questionId: q.id, status: st }] : []
@@ -1136,7 +1187,7 @@ export function ElectionProvider({
         setVoteStatus(
           Object.fromEntries(
             election.questions
-              .filter((q) => (stateOf(q) !== 'open' && stateOf(q) !== 'pending') || isOpen(q))
+              .filter((q) => (stateOf(q) === 'open' ? signable(q) : stateOf(q) !== 'pending' || isOpen(q)))
               .map((q) => [q.id, initialStatus[stateOf(q)]]),
           ),
         )
@@ -1147,14 +1198,64 @@ export function ElectionProvider({
       // relaying anything. Pending questions reuse their stored tx.
       const fresh: RelayItem[] = []
       const signFailures: Array<{ questionId: string; error: unknown }> = []
-      if (open.length > 0) {
-        const signers = open.map(() => new EphemeralSigner())
+      const signSet = async (set: typeof open) => {
+        const signers = set.map(() => new EphemeralSigner())
         const signatures = await session.signBatch(
-          open.map(({ question }, k) => ({
+          set.map(({ question }, k) => ({
             electionId: question.upstreamId!,
             address: signers[k].address,
           })),
         )
+        return { set, signers, signatures }
+      }
+      let signed: Awaited<ReturnType<typeof signSet>> | null = null
+      if (open.length > 0) {
+        try {
+          signed = await signSet(open)
+        } catch (err) {
+          // A refused batch spent no signature: re-check once and sign what is still votable.
+          if (!(err instanceof VocdoniApiError && err.status === 401)) throw err
+          let next: VoterState
+          try {
+            next = await resolveVoterState(client, election, await session.check(), session.owner, session.authToken!)
+          } catch {
+            throw err
+          }
+          const nextOpen = election.questions
+            .map((question, i) => ({ question, i }))
+            .filter(({ question }) => signableIn(next, question))
+          const removed = open.filter(({ question }) => !nextOpen.some((n) => n.question.id === question.id))
+          // Only a strict subset, and each question dropped is still waiting as not votable:
+          // anything else (ineligible now, a new question) is not this retry's to skip.
+          const narrowed =
+            nextOpen.length < open.length &&
+            nextOpen.every((n) => open.some((o) => o.question.id === n.question.id)) &&
+            removed.every(({ question }) => next.states[question.id] === 'open' && !!next.notVotable[question.id])
+          if (next.unverified || staleCast() || !narrowed) throw err
+
+          vs = next
+          open = nextOpen
+          // The adopted state decides what is relayed: a stored tx can now be open or pending.
+          reused = pendingItems(next)
+          if (!staleCast()) {
+            applyVoterState(next)
+            setDroppedQuestions(droppedOf(next))
+            setVoteStatus((prev) => {
+              const st = { ...prev }
+              for (const { question } of removed) delete st[question.id]
+              return st
+            })
+          }
+          if (open.length > 0) {
+            signed = await signSet(open)
+          } else if (reused.length === 0) {
+            const waiting = election.questions.filter((q) => next.states[q.id] === 'open' || next.states[q.id] === 'pending')
+            throw noOpenQuestionError(waiting, next)
+          }
+        }
+      }
+      if (signed) {
+        const { set, signers, signatures } = signed
         // An anonymous census gets a blind CSP signature, which the chain
         // verifies against the blind-salted census key rather than as a plain
         // ECDSA signature over the bundle.
@@ -1164,7 +1265,7 @@ export function ElectionProvider({
         // authorization it granted. Throwing here would discard the successful
         // ones unrelayed, so relay what did sign and report the rest as a
         // partial failure.
-        open.forEach(({ question, i }, k) => {
+        set.forEach(({ question, i }, k) => {
           const result = signatures[k]
           if (!result?.signature) {
             signFailures.push({
@@ -1263,6 +1364,7 @@ export function ElectionProvider({
     setIsInCensus(false)
     setVoterQuestions([])
     setPendingVotes({})
+    setDroppedQuestions([])
     shownIneligibleRef.current.clear()
     stateScopeRef.current = ''
     session.clear()
@@ -1306,6 +1408,7 @@ export function ElectionProvider({
       voterQuestions,
       hasVoted,
       pendingVotes,
+      droppedQuestions,
       vote,
       voting,
       voteStatus,
@@ -1314,7 +1417,7 @@ export function ElectionProvider({
       isAbleToVote,
       clearVoter,
     }),
-    [election, status, chainId, explorer, results, loading, error, session, isInCensus, voterQuestions, hasVoted, pendingVotes, vote, voting, voteStatus, voteIds, voteId, isAbleToVote, clearVoter],
+    [election, status, chainId, explorer, results, loading, error, session, isInCensus, voterQuestions, hasVoted, pendingVotes, droppedQuestions, vote, voting, voteStatus, voteIds, voteId, isAbleToVote, clearVoter],
   )
 
   return (

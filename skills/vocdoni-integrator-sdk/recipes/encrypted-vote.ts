@@ -75,6 +75,7 @@ const { questionId, processId } = found
 
 const status = check.questions.find((q) => q.questionId === questionId)
 if (!status?.canVote) throw new Error('Voter is not eligible for this question')
+if (status.votableNow === false) throw new Error(`Question is not votable now: ${status.reason ?? 'unknown reason'}`)
 if (status.hasVoted || status.hasSigned) throw new Error('Voter has already voted in this election')
 
 // ─── 3. Encryption keys — poll the public question read until published ──────
