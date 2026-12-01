@@ -62,9 +62,12 @@ before calling `up`.
 €100,000). Each run spends €330 of it and nothing refunds it, so a reused stack
 lasts about 300 runs.
 
-The backend account is funded at genesis (`VOCONED_FUNDEDACCOUNTS`), which
-voconed applies only when it creates the chain. A `vocone_run` volume from an
-older stack keeps its old chain and settings, so run `down` once to start fresh.
+The backend account is funded at genesis (`VOCONED_CHAIN_FUNDEDACCOUNTS`), which
+voconed applies only when it creates the chain. The chain lives in Postgres, in the
+`vocone_chain` volume, which keeps its chain and settings across `up` cycles, so run
+`down` to start fresh. The two volumes of the removed on-disk chain are no longer part
+of the stack, so `down` leaves them. Remove them with
+`docker volume rm integrator-sdk-integration_vocone_run integrator-sdk-integration_vocone_pg`.
 
 ## Pinning upstream commits
 
@@ -87,6 +90,9 @@ Comment on a pull request to run the suite against `vocdoni-sequencer` and/or
   is when the run starts. The SDK SHA it tested is in the result comment.
 - Each comment starts its own run; earlier ones are not cancelled.
 - Images are built from source, so allow ~10+ extra minutes.
+- A `vocdoni-sequencer` pin must include commit `2f724eeb` (the grouped `VOCONED_*`
+  setting names) or be later. An older build does not read the names the stack
+  sets, so `vocone-migrate` finds no DSN and `up` fails.
 - The result is posted back to the PR as a comment with the SHAs and the run link.
 - The comment trigger runs the workflow file from `main`, so changes to it only
   take effect once merged.
