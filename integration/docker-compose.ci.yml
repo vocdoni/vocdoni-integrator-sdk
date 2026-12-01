@@ -23,11 +23,11 @@ services:
     image: postgres:17-alpine
     environment:
       POSTGRES_PASSWORD: vocone
-      POSTGRES_DB: indexer
+      POSTGRES_DB: vocone
     volumes:
       - vocone_chain:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD', 'pg_isready', '-U', 'postgres', '-d', 'indexer']
+      test: ['CMD', 'pg_isready', '-U', 'postgres', '-d', 'vocone']
       interval: 2s
       retries: 30
 
@@ -39,7 +39,7 @@ services:
     entrypoint: /app/voconed
     command: ['migrate']
     environment:
-      VOCONED_PG_DSN: postgres://postgres:vocone@postgres:5432/indexer?sslmode=disable
+      VOCONED_PG_DSN: postgres://postgres:vocone@postgres:5432/vocone?sslmode=disable
     depends_on:
       postgres:
         condition: service_healthy
@@ -73,7 +73,7 @@ services:
       VOCONED_CHAIN_ID: dev
       VOCONED_CHAIN_TXCOSTS: 2
       VOCONED_CHAIN_SETTXCOSTS: 'true'
-      VOCONED_PG_DSN: postgres://postgres:vocone@postgres:5432/indexer?sslmode=disable
+      VOCONED_PG_DSN: postgres://postgres:vocone@postgres:5432/vocone?sslmode=disable
     depends_on:
       vocone-migrate:
         condition: service_completed_successfully

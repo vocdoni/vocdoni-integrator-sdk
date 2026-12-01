@@ -51,6 +51,10 @@ or `SAAS_BACKEND_IMAGE` to run against an unmerged build. Neither upstream
 publishes per-commit images, so build one from source; see
 [Pinning upstream commits](#pinning-upstream-commits).
 
+The stack does not pull: it runs the `:main` images already on the machine. Pull both
+before a local run. A `vocdoni-sequencer:main` from before 2026-11-30 does not read
+the settings the stack sets, and `vocone-migrate` fails with a connection error.
+
 To drive the stack and the suite as separate steps (e.g. to reuse the same
 stack across repeated test runs), use `scripts/integration-stack.sh up` to
 start it — it prints `INTEGRATION_API_URL`, `INTEGRATION_API_KEY` and
@@ -65,8 +69,9 @@ lasts about 300 runs.
 The backend account is funded at genesis (`VOCONED_CHAIN_FUNDEDACCOUNTS`), which
 voconed applies only when it creates the chain. The chain lives in Postgres, in the
 `vocone_chain` volume, which keeps its chain and settings across `up` cycles, so run
-`down` to start fresh. The two volumes of the removed on-disk chain are no longer part
-of the stack, so `down` leaves them. Remove them with
+`down` to start fresh. The old stack's two volumes (`vocone_run`, the on-disk chain,
+and `vocone_pg`, its indexer) are no longer part of the stack, so `down` leaves them.
+Remove them with
 `docker volume rm integrator-sdk-integration_vocone_run integrator-sdk-integration_vocone_pg`.
 
 ## Pinning upstream commits
