@@ -48,14 +48,13 @@ const distinctReasons = (failed: FailedQuestion[], t: VoteErrorTranslate): strin
 const CLOSED_STATUSES: string[] = ['ENDED', 'RESULTS', 'CANCELED']
 
 /** Check reasons for a question that will not open again, or one that is not open yet. */
-const CLOSED_REASONS: string[] = ['closed', 'canceled']
+export const CLOSED_REASONS: string[] = ['closed', 'canceled']
 const NOT_OPEN_REASONS: string[] = ['paused', 'not_started', 'not_published']
 
 /**
- * The sentence for a `NoOpenQuestionError`, from the questions it lists. Closed
- * ones will never open, so they read as closed. A question that may be running,
- * or is not votable for a reason other than its timing, reads as not votable;
- * only the rest read as not open yet.
+ * The sentence for a `NoOpenQuestionError`. Closed questions read as closed; a
+ * question that may be running, or is not votable for a reason other than its
+ * timing, reads as not votable; the rest read as not open yet.
  */
 const noOpenQuestionMessage = (
   questions: Array<{ status: string; reason?: string }>,

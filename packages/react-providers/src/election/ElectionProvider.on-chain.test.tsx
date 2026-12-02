@@ -2063,6 +2063,64 @@ describe('ElectionProvider — questions not votable now (votableNow)', () => {
     ])
   })
 
+  it('a 401 on a question-by-question vote whose re-check moves on to the next question throws NoOpenQuestionError', async () => {
+    useTwoQuestions(false, ['READY', 'PAUSED'], FUTURE_END)
+    let moved = false
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, moved ? { votableNow: false, reason: 'closed' } : {}),
+      q('q-1', UPSTREAM_B, moved ? {} : { votableNow: false, reason: 'paused' }),
+    ])
+    const { batches, signCalls } = mockSignAndRelay()
+    const refusals = refuseSigns('sign-batch', 1, () => {
+      moved = true
+    })
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const err = await voteOrError(result, [[0], [1]])
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect(err.questions).toEqual([
+      { questionId: 'q-0', status: 'ENDED', reason: 'closed' },
+      { questionId: 'q-1', status: 'PAUSED' },
+    ])
+    expect(refusals.count + signCalls.count).toBe(1)
+    expect(batches).toHaveLength(0)
+    expect(result.current.droppedQuestions).toEqual([{ questionId: 'q-0', reason: 'closed' }])
+  })
+
+  it('a question not votable with no mapped reason reads UPCOMING in NoOpenQuestionError before the start date', async () => {
+    const FUTURE_START = '2098-01-01T00:00:00Z'
+    server.use(
+      http.get('http://localhost/processes/:id', ({ params }) =>
+        HttpResponse.json({
+          ...mockProcess,
+          id: params.id as string,
+          startDate: FUTURE_START,
+          endDate: FUTURE_END,
+          questions: [
+            { ...mockProcess.questions[0], id: 'q-0', upstreamId: UPSTREAM_A, status: 'READY' },
+            { ...mockProcess.questions[0], id: 'q-1', upstreamId: UPSTREAM_B, status: 'READY' },
+          ],
+        }),
+      ),
+    )
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { votableNow: false, reason: 'zero_weight' }),
+      q('q-1', UPSTREAM_B, { votableNow: false }),
+    ])
+    const { signCalls } = mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const err = await voteOrError(result, [[0], [1]])
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect(err.questions).toEqual([
+      { questionId: 'q-0', status: 'UPCOMING', reason: 'zero_weight' },
+      { questionId: 'q-1', status: 'UPCOMING' },
+    ])
+    expect(signCalls.count).toBe(0)
+  })
+
   it('a 401 whose re-check leaves only a pending stored tx relays it alone', async () => {
     useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
     let closed = false

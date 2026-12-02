@@ -28,6 +28,7 @@ import {
 import {
   computeProcessStatus,
   explorerUrl as explorerBaseUrl,
+  isBeforeStart,
   JobFailedError,
   normalizeVotingProcess,
   resolveEndDate,
@@ -559,15 +560,14 @@ const NOT_VOTABLE_STATUS = new Map<string, QuestionStatus>([
 ])
 
 /** The NoOpenQuestionError for `questions`, the ones still waiting in `state`. */
-const noOpenQuestionError = (questions: Question[], state: VoterState) =>
+const noOpenQuestionError = (questions: Question[], state: VoterState, beforeStart: boolean) =>
   new NoOpenQuestionError(
     questions.map((q) => {
-      const entry = state.notVotable[q.id]
-      const reason = entry?.reason
-      // A live question reads ONGOING on the wire before the start date. One the check reads
-      // not votable with no mapped reason keeps its wire status: it may be running.
+      const reason = state.notVotable[q.id]?.reason
+      // Before the start date a live question reads ONGOING on the wire but is UPCOMING.
+      // Once running, a reason with no mapped status keeps the wire status.
       const status =
-        (reason !== undefined && NOT_VOTABLE_STATUS.get(reason)) || (q.status === 'ONGOING' && !entry ? 'UPCOMING' : q.status)
+        (reason !== undefined && NOT_VOTABLE_STATUS.get(reason)) || (beforeStart && q.status === 'ONGOING' ? 'UPCOMING' : q.status)
       return reason === undefined ? { questionId: q.id, status } : { questionId: q.id, status, reason }
     }),
   )
@@ -1146,7 +1146,7 @@ export function ElectionProvider({
       if (!staleCast()) setDroppedQuestions(droppedOf(vs))
       if (reused.length + open.length === 0) {
         const waiting = election.questions.filter((q) => stateOf(q) === 'open' || stateOf(q) === 'pending')
-        if (waiting.length > 0) throw noOpenQuestionError(waiting, vs)
+        if (waiting.length > 0) throw noOpenQuestionError(waiting, vs, isBeforeStart(election.startDate))
         const unconfirmed = election.questions.flatMap((q) => {
           const st = stateOf(q)
           return st === 'unconfirmed' || st === 'signed' ? [{ questionId: q.id, status: st }] : []
@@ -1231,22 +1231,20 @@ export function ElectionProvider({
             .map((question, i) => ({ question, i }))
             .filter(({ question }) => signableIn(next, question))
           const removed = open.filter(({ question }) => !nextOpen.some((n) => n.question.id === question.id))
-          // Only a re-check that changed nothing but questions newly not votable is this retry's:
-          // any other state change, or a question no longer waiting as not votable, keeps the 401.
-          const onlyNewlyNotVotable =
-            election.questions.every((question) => next.states[question.id] === vs.states[question.id]) &&
-            Object.keys(vs.notVotable).every((id) => !!next.notVotable[id])
-          // Only a strict subset, and each question dropped is still waiting as not votable:
-          // anything else (ineligible now, a new question) is not this retry's to skip.
+          // Only a re-check that leaves every question's state as it was is this retry's:
+          // any state change keeps the 401.
+          const statesUnchanged = election.questions.every((question) => next.states[question.id] === vs.states[question.id])
+          // Only a strict subset, each question dropped still not votable: a question that became
+          // votable is not this retry's to sign.
           const narrowed =
             nextOpen.length < open.length &&
             nextOpen.every((n) => open.some((o) => o.question.id === n.question.id)) &&
-            removed.every(({ question }) => next.states[question.id] === 'open' && !!next.notVotable[question.id])
-          if (next.unverified || staleCast() || !onlyNewlyNotVotable || !narrowed) throw err
+            removed.every(({ question }) => !!next.notVotable[question.id])
+          if (next.unverified || staleCast() || !statesUnchanged || !narrowed) throw err
 
           vs = next
           open = nextOpen
-          // The adopted state decides what is relayed: a stored tx can now be open or pending.
+          // Same states as before, so the stored txs to re-send are the same ones.
           reused = pendingItems(next)
           if (!staleCast()) {
             applyVoterState(next)
@@ -1261,7 +1259,7 @@ export function ElectionProvider({
             signed = await signSet(open)
           } else if (reused.length === 0) {
             const waiting = election.questions.filter((q) => next.states[q.id] === 'open' || next.states[q.id] === 'pending')
-            throw noOpenQuestionError(waiting, next)
+            throw noOpenQuestionError(waiting, next, isBeforeStart(election.startDate))
           }
         }
       }

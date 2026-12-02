@@ -505,11 +505,38 @@ describe('an answer the last vote did not count (not votable now)', () => {
     ]
     renderWithComponents(<ElectionQuestions />)
 
-    const notices = screen.getAllByText(/was not counted: it can no longer be voted/)
+    const notices = screen.getAllByText(/was not counted/)
     expect(notices.map((n) => n.textContent)).toEqual([
       'Your answer to question 1 was not counted: it can no longer be voted.',
-      'Your answer to question 2 was not counted: it can no longer be voted.',
+      'Your answer to question 2 was not counted: it cannot be voted right now.',
     ])
+  })
+
+  it.each([
+    ['closed', 'Your answer to question 2 was not counted: it can no longer be voted.'],
+    ['canceled', 'Your answer to question 2 was not counted: it can no longer be voted.'],
+    ['paused', 'Your answer to question 2 was not counted: it cannot be voted right now.'],
+    ['zero_weight', 'Your answer to question 2 was not counted: it cannot be voted right now.'],
+    [undefined, 'Your answer to question 2 was not counted: it cannot be voted right now.'],
+  ])('words a dropped question with reason %s', (reason, text) => {
+    state.election = makeProcess({ questions: twoQuestions })
+    state.droppedQuestions = [{ questionId: state.election.questions[1].id, reason }]
+    renderWithComponents(<ElectionQuestions />)
+
+    expect(screen.getByText(text)).toHaveAttribute('data-question-id', state.election.questions[1].id)
+  })
+
+  it('shows no dropped notice while the vote error is shown', async () => {
+    state.election = makeProcess({ questions: twoQuestions })
+    state.droppedQuestions = [{ questionId: state.election.questions[1].id, reason: 'closed' }]
+    state.vote = vi.fn().mockRejectedValue(new Error(NOT_STARTED))
+    const { container } = renderWithComponents(<ElectionQuestions />)
+    expect(screen.getByText(/was not counted/)).toBeInTheDocument()
+
+    submit(container, ['A', 'C'])
+
+    expect(await screen.findByText(/could not be cast/)).toBeInTheDocument()
+    expect(screen.queryByText(/was not counted/)).toBeNull()
   })
 
   it('renders no notice when nothing was dropped', () => {

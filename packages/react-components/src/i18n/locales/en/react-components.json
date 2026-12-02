@@ -41,6 +41,7 @@
     "vote_not_votable_question": "This question cannot be voted right now.",
     "vote_not_votable_questions": "These questions cannot be voted right now.",
     "vote_dropped_question": "Your answer to question {{ number }} was not counted: it can no longer be voted.",
+    "vote_dropped_question_not_votable": "Your answer to question {{ number }} was not counted: it cannot be voted right now.",
     "vote_partial": "Only part of your vote was cast: {{ cast }} of {{ total }} questions were recorded. {{ detail }} Submit again to retry the ones that failed.",
     "vote_unconfirmed": "Your vote could not be confirmed yet. It may still be recorded: submit again in a moment to check.",
     "wrong_data_description": "The specified data is not correct",

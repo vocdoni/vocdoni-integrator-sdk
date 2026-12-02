@@ -191,7 +191,7 @@ const {
                  //   or relayed, so their ballot can be []. Questions the check reads votableNow false
                  //   are skipped the same way (listed in droppedQuestions). A whole-batch 401 from the
                  //   CSP gets one re-check and a re-sign of what is still votable, only if the re-check
-                 //   changed nothing but questions newly not votable (else the 401 is thrown). Throws NoOpenQuestionError
+                 //   leaves every question's state unchanged (else the 401 is thrown). Throws NoOpenQuestionError
                  //   (`questions: {questionId, status, reason?}[]`) when unvoted questions remain but none is
                  //   open (e.g. between questions of a question-by-question vote), and
                  //   NoEligibleQuestionError (`questions: {questionId}[]`) before signing anything when
@@ -521,12 +521,14 @@ reads `errors.vote_unconfirmed`, and a `NoOpenQuestionError` reads by the questi
 lists (`questions: {questionId, status}[]`): `errors.vote_no_open_question` for one question
 not open yet, `errors.vote_no_open_questions` for several, and `errors.vote_closed_question` /
 `errors.vote_closed_questions` when every listed one has ended or been canceled, since those never
-open again. A question with a `reason` the check gives for a running one (`zero_weight`, `unavailable`…) keeps its
-wire status and reads `errors.vote_not_votable_question` / `errors.vote_not_votable_questions` ("cannot be voted right now"), not the not-open wording.
+open again. A question the check reads not votable for a reason other than those (`zero_weight`, `unavailable`…), or with no reason,
+while its process runs keeps its wire status and reads `errors.vote_not_votable_question` / `errors.vote_not_votable_questions` ("cannot be voted right now"), not the not-open wording.
+Before the start date it reads `UPCOMING` instead; a reason that maps to a status (`paused` → `PAUSED`) keeps that status.
 A `NoEligibleQuestionError` reads `errors.vote_ineligible_question` for one question
 and `errors.vote_ineligible_questions` for several, and an `EligibilityChangedError` reads `errors.vote_eligibility_changed`.
-An answer the last `vote()` skipped as not votable now (`droppedQuestions`) gets one form-level notice per question,
-`errors.vote_dropped_question` ("Your answer to question {{ number }} was not counted: it can no longer be voted."), where the number is the
+An answer the last `vote()` skipped as not votable now (`droppedQuestions`) gets one form-level notice per question, hidden while a vote error shows:
+`errors.vote_dropped_question` ("Your answer to question {{ number }} was not counted: it can no longer be voted.") for a `closed` or `canceled` reason,
+`errors.vote_dropped_question_not_votable` ("... it cannot be voted right now.") for any other reason or none. The number is the
 question's 1-based position. `<ElectionQuestions />` replaces the fields of a
 question already voted (`voteStatus` `confirmed`, or `voterQuestions` `hasVoted` for a vote cast in an earlier session) with `vote.disabled.question_voted`,
 — while the process is `ONGOING`, or `PROCESS_UNKNOWN` between two questions (one `ENDED`, the next `PAUSED`) — of a question that is not open itself (question by

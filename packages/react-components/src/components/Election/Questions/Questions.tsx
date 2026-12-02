@@ -6,6 +6,7 @@ import { useElection } from '@vocdoni/react-providers'
 import { ElectionQuestion } from './Fields'
 import { lockedQuestionNotice, QuestionsFormProvider, QuestionsFormProviderProps, useQuestionsForm } from './Form'
 import { Voted } from './Voted'
+import { CLOSED_REASONS } from './vote-error'
 
 export type ElectionQuestionsFormProps = ComponentPropsWithoutRef<'div'> & {
   onInvalid?: (errors: unknown) => void
@@ -49,20 +50,25 @@ const QuestionsFormContents = ({ onInvalid }: { onInvalid?: (errors: unknown) =>
   // `root` errors when the form is submitted again, so a retry starts clean.
   const voteError = fmethods.formState.errors.root?.vote?.message
   // Answers the last cast skipped as not votable now: not counted, so the voter is told which.
+  // Hidden while the vote error shows, which already says the vote failed.
   // A loose useElection mock may omit the field, hence the fallback.
-  const dropped = new Set((droppedQuestions ?? []).map((d) => d.questionId))
-  const droppedNotices = questions.flatMap((question, index) =>
-    dropped.has(question.id)
-      ? [
+  const dropped = new Map((droppedQuestions ?? []).map((d) => [d.questionId, d.reason]))
+  const droppedNotices = voteError
+    ? []
+    : questions.flatMap((question, index) => {
+        if (!dropped.has(question.id)) return []
+        const reason = dropped.get(question.id)
+        const closed = reason !== undefined && CLOSED_REASONS.includes(reason)
+        const key = closed ? 'errors.vote_dropped_question' : 'errors.vote_dropped_question_not_votable'
+        return [
           <QuestionsError
             key={`dropped-${index}`}
-            error={t('errors.vote_dropped_question', { number: index + 1 })}
+            error={t(key, { number: index + 1 })}
             variant='form'
             data-question-id={question.id}
           />,
         ]
-      : [],
-  )
+      })
 
   return (
     <form onSubmit={fmethods.handleSubmit(vote, onInvalid)} id={`election-questions-${election!.id}`}>
