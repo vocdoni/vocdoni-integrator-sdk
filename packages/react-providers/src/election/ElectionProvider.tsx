@@ -420,8 +420,8 @@ interface VoterState {
   consumed: Record<string, string>
   /** sign-info or `/votes/verify` failed where it was needed: the states are a best guess. */
   unverified: boolean
-  /** Open questions the check reads as not votable now, with its reason. */
-  notVotable: Record<string, { reason?: ProcessQuestionStatus['reason'] }>
+  /** Open questions the check reads, or a sign refusal names, as not votable now, with the reason. */
+  notVotable: Record<string, { reason?: ProcessQuestionStatus['reason'] | SignRefusal['reason'] }>
 }
 
 /** One envelope of a relay: a fresh tx, or a stored one re-sent. */
@@ -577,16 +577,18 @@ const noOpenQuestionError = (questions: Question[], state: VoterState, beforeSta
 
 /**
  * The questions of `set` a sign refusal's `ballots` name, with their reasons. `undefined` when it names
- * none, or a ballot not in `set`: then nothing is known to be safe to drop.
+ * none, or a ballot not in `set`: then nothing is known to be safe to drop. `byIndex` lets a ballot
+ * without an id map by its index; a blind-sign index counts only the ballots that got a point.
  */
-const refusedIn = (set: Array<{ question: Question }>, ballots: SignRefusal[] | undefined) => {
+const refusedIn = (set: Array<{ question: Question }>, ballots: SignRefusal[] | undefined, byIndex: boolean) => {
   if (!ballots?.length) return undefined
   const refused = new Map<string, SignRefusal['reason']>()
   for (const b of ballots) {
-    // The index only without an id: a blind-sign index counts only the ballots that got a point.
     const hit = b.upstreamId
       ? set.find(({ question }) => strip0x(question.upstreamId!).toLowerCase() === strip0x(b.upstreamId).toLowerCase())
-      : set[b.index]
+      : byIndex
+        ? set[b.index]
+        : undefined
     if (!hit) return undefined
     refused.set(hit.question.id, b.reason)
   }
@@ -1244,25 +1246,42 @@ export function ElectionProvider({
           if (!(err instanceof VocdoniApiError && err.status === 401)) throw err
           const refusal = signRefusal(err)
           if (refusal) {
-            // The backend names every refused ballot: drop exactly those and sign the rest once,
-            // no re-check. A whole-request reason, or a ballot outside this batch, stays an error.
-            const refused = refusedIn(open, refusal.ballots)
-            const rest = open.filter(({ question }) => !refused?.has(question.id))
-            if (!refused || staleCast() || rest.length + reused.length === 0) throw err
+            // The backend names every refused ballot: drop exactly those and sign the rest once, no
+            // re-check. A whole-request reason (even sent with ballots), or a ballot outside this batch,
+            // stays an error.
+            const refused = refusedIn(
+              open,
+              refusal.reason === undefined ? refusal.ballots : undefined,
+              !election.census?.anonymous,
+            )
+            if (!refused || staleCast()) throw err
+            const rest = open.filter(({ question }) => !refused.has(question.id))
+            // Nothing left to sign or re-send: a NoOpenQuestionError, as when the check reads every
+            // open question not votable now, only if each reason says why the question is not open.
+            if (rest.length + reused.length === 0 && ![...refused.values()].every((r) => NOT_VOTABLE_STATUS.has(r))) {
+              throw err
+            }
             const removed = open.filter(({ question }) => refused.has(question.id))
+            vs = {
+              ...vs,
+              notVotable: {
+                ...vs.notVotable,
+                ...Object.fromEntries([...refused].map(([id, reason]) => [id, { reason }])),
+              },
+            }
             open = rest
-            setDroppedQuestions([
-              ...droppedOf(vs),
-              ...removed
-                .filter(({ i }) => encodedBallots[i]?.length)
-                .map(({ question }) => ({ questionId: question.id, reason: refused.get(question.id) })),
-            ])
+            setDroppedQuestions(droppedOf(vs))
             setVoteStatus((prev) => {
               const st = { ...prev }
               for (const { question } of removed) delete st[question.id]
               return st
             })
-            if (open.length > 0) signed = await signSet(open)
+            if (open.length > 0) {
+              signed = await signSet(open)
+            } else if (reused.length === 0) {
+              const waiting = election.questions.filter((q) => vs.states[q.id] === 'open' || vs.states[q.id] === 'pending')
+              throw noOpenQuestionError(waiting, vs, isBeforeStart(election.startDate))
+            }
           } else {
             // A backend that does not say why: re-check once and sign what is still votable.
             let next: VoterState

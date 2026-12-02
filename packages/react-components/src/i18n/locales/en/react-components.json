@@ -43,7 +43,6 @@
     "vote_dropped_question": "Your answer to question {{ number }} was not counted: it can no longer be voted.",
     "vote_dropped_question_not_votable": "Your answer to question {{ number }} was not counted: it cannot be voted right now.",
     "vote_refused_unavailable": "Anonymous voting is temporarily unavailable. Try again later.",
-    "vote_refused_signature_limit_reached": "Your vote cannot be cast again: the limit of votes for this question was reached.",
     "vote_refused_unknown_election": "Your ballot names a question that is not part of this vote. Reload the page and try again.",
     "vote_partial": "Only part of your vote was cast: {{ cast }} of {{ total }} questions were recorded. {{ detail }} Submit again to retry the ones that failed.",
     "vote_unconfirmed": "Your vote could not be confirmed yet. It may still be recorded: submit again in a moment to check.",

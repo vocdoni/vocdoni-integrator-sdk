@@ -29,8 +29,9 @@ export function ActionsProvider({ children }: ActionsProviderProps) {
         status,
         questions: election.questions.map((q) => ({ id: q.id })),
       })
-      // A status change can stay pending ~15 min when the chain drops its tx.
-      await client.jobs.waitFor(jobId, { timeoutMs: 20 * 60_000 })
+      // A status change can stay pending ~15 min when the chain drops its tx, ~30 while the
+      // organization recovers a dropped publish tx.
+      await client.jobs.waitFor(jobId, { timeoutMs: 35 * 60_000 })
     },
   })
 

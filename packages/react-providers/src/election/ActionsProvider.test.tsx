@@ -53,7 +53,7 @@ describe('ActionsProvider', () => {
     expect(result.current.actions.loading).toBe(false)
   })
 
-  it('waits up to 20 minutes for the status job, which can stay pending ~15 min', async () => {
+  it('waits up to 35 minutes for the status job, which can stay pending ~30 min', async () => {
     captureStatus()
     const waitFor_ = vi.spyOn(JobsClient.prototype, 'waitFor')
     try {
@@ -62,7 +62,7 @@ describe('ActionsProvider', () => {
       await act(async () => {
         await result.current.actions.pause()
       })
-      expect(waitFor_).toHaveBeenCalledWith('job-status-1', { timeoutMs: 20 * 60_000 })
+      expect(waitFor_).toHaveBeenCalledWith('job-status-1', { timeoutMs: 35 * 60_000 })
     } finally {
       waitFor_.mockRestore()
     }

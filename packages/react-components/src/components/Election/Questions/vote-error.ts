@@ -79,7 +79,6 @@ const REFUSAL_KEYS = new Map<string, string>([
   ['not_in_census', 'vote.disabled.not_in_census'],
   ['zero_weight', 'csp.errors.zero_voting_weight'],
   ['unavailable', 'errors.vote_refused_unavailable'],
-  ['signature_limit_reached', 'errors.vote_refused_signature_limit_reached'],
   ['unknown_election', 'errors.vote_refused_unknown_election'],
 ])
 

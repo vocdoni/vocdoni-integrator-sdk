@@ -577,7 +577,6 @@ describe('a sign request the CSP refused with its reasons', () => {
     ['paused', [ballot(0, 'paused')], 'This question is not open for voting right now. Try again once it opens.'],
     ['not_started', [ballot(0, 'not_started'), ballot(1, 'not_published')], 'These questions are not open for voting right now. Try again once they open.'],
     ['not_eligible', [ballot(0, 'not_eligible')], 'You are not eligible to vote on this question.'],
-    ['signature_limit_reached', [ballot(0, 'signature_limit_reached')], 'Your vote cannot be cast again: the limit of votes for this question was reached.'],
     ['unknown_election', [ballot(0, 'unknown_election')], 'Your ballot names a question that is not part of this vote. Reload the page and try again.'],
     ['mixed reasons', [ballot(0, 'closed'), ballot(1, 'not_eligible')], 'These questions cannot be voted right now.'],
     ['an unknown reason', [ballot(0, 'some_new_reason')], 'This question cannot be voted right now.'],

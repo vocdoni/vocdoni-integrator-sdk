@@ -2357,7 +2357,7 @@ describe('ElectionProvider — a sign refusal that names its reasons (data)', ()
   it('maps a blind-sign refusal by upstreamId, not by its index in round 2', async () => {
     const { checks, batches, signCalls } = twoOpen(true)
     // Index 0 of round 2 is q-0; the id says q-1, and the id wins.
-    refuseWith('blind-sign', { ballots: [{ index: 0, upstreamId: UPSTREAM_B, reason: 'signature_limit_reached' }] })
+    refuseWith('blind-sign', { ballots: [{ index: 0, upstreamId: UPSTREAM_B, reason: 'paused' }] })
 
     const { result } = renderHook(useVoter, { wrapper })
     await connect(result)
@@ -2369,7 +2369,24 @@ describe('ElectionProvider — a sign refusal that names its reasons (data)', ()
     expect(batches).toEqual([[expect.any(String)]])
     expect(checks.count - checksBefore).toBe(1)
     expect(result.current.voteStatus).toEqual({ 'q-0': 'confirmed' })
-    expect(result.current.droppedQuestions).toEqual([{ questionId: 'q-1', reason: 'signature_limit_reached' }])
+    expect(result.current.droppedQuestions).toEqual([{ questionId: 'q-1', reason: 'paused' }])
+  })
+
+  it('rethrows a blind-sign refusal with no upstreamId: its index counts only the ballots given a point', async () => {
+    const { batches, signCalls } = twoOpen(true)
+    const data = { ballots: [{ index: 0, upstreamId: '', reason: 'paused' }] }
+    const refusals = refuseWith('blind-sign', data)
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const err = await voteOrError(result, [[0], [1]])
+    expect(err).toBeInstanceOf(VocdoniApiError)
+    expect(err.data).toEqual(data)
+    expect(refusals.count).toBe(1)
+    // The one blind-point of the refused attempt: nothing more is signed.
+    expect(signCalls.count).toBe(1)
+    expect(batches).toHaveLength(0)
+    expect(result.current.droppedQuestions).toEqual([])
   })
 
   it('matches a 0x-prefixed, uppercase upstreamId', async () => {
@@ -2422,6 +2439,10 @@ describe('ElectionProvider — a sign refusal that names its reasons (data)', ()
     ['has only malformed ballots', { ballots: [{ index: 'x', upstreamId: UPSTREAM_A }] }],
     ['has an empty ballots list', { ballots: [] }],
     ['is a whole-request not_in_census', { reason: 'not_in_census' }],
+    ['carries both a whole-request reason and ballots', {
+      reason: 'not_in_census',
+      ballots: [{ index: 1, upstreamId: UPSTREAM_B, reason: 'closed' }],
+    }],
   ])('a refusal that %s is rethrown after one attempt, with no re-check', async (_case, data) => {
     const { checks, batches, signCalls } = twoOpen()
     const refusals = refuseWith('sign-batch', data)
@@ -2472,12 +2493,38 @@ describe('ElectionProvider — a sign refusal that names its reasons (data)', ()
     expect(batches).toHaveLength(0)
   })
 
-  it('every question refused with no stored tx: the refusal is rethrown and nothing is relayed', async () => {
+  it('every question refused as not open, with no stored tx: NoOpenQuestionError with the reasons, nothing relayed', async () => {
+    const { batches, signCalls } = twoOpen()
+    const refusals = refuseWith('sign-batch', {
+      ballots: [
+        { index: 0, upstreamId: UPSTREAM_A, reason: 'closed' },
+        { index: 1, upstreamId: UPSTREAM_B, reason: 'paused' },
+      ],
+    })
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const err = await voteOrError(result, [[0], [1]])
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect(err.questions).toEqual([
+      { questionId: 'q-0', status: 'ENDED', reason: 'closed' },
+      { questionId: 'q-1', status: 'PAUSED', reason: 'paused' },
+    ])
+    expect(refusals.count + signCalls.count).toBe(1)
+    expect(batches).toHaveLength(0)
+    expect(result.current.voteStatus).toEqual({})
+    expect(result.current.droppedQuestions).toEqual([
+      { questionId: 'q-0', reason: 'closed' },
+      { questionId: 'q-1', reason: 'paused' },
+    ])
+  })
+
+  it('every question refused, one for a reason that is not a status, with no stored tx: the refusal is rethrown', async () => {
     const { batches, signCalls } = twoOpen()
     const data = {
       ballots: [
         { index: 0, upstreamId: UPSTREAM_A, reason: 'closed' },
-        { index: 1, upstreamId: UPSTREAM_B, reason: 'closed' },
+        { index: 1, upstreamId: UPSTREAM_B, reason: 'not_eligible' },
       ],
     }
     const refusals = refuseWith('sign-batch', data)

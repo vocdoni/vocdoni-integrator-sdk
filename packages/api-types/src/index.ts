@@ -1063,7 +1063,10 @@ export type QuestionNotVotableReason =
   | 'paused'
   | 'unavailable'
 
-/** Why a sign request refused a ballot: the check's reasons, plus a ballot naming no election of the process. */
+/**
+ * Why a sign request refused a ballot. Per ballot the backend sends not_eligible, closed, canceled,
+ * not_started, paused or unknown_election; the whole-request reasons are not_in_census, zero_weight and unavailable.
+ */
 export type SignRefusalReason = QuestionNotVotableReason | 'unknown_election'
 
 /** One ballot a sign request refused; `index` is its position in the request. */

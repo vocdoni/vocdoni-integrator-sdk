@@ -136,7 +136,7 @@ describe('signRefusal', () => {
       .catch((e: unknown) => e)
 
     expect(signRefusal(err)).toEqual({ ballots })
-    if (isApiError(err, 40001)) expect(err.data?.ballots).toEqual(ballots)
+    expect(isApiError(err, 40001) && err.data?.ballots).toEqual(ballots)
   })
 
   it.each([
