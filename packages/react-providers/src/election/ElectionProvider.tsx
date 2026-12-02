@@ -546,22 +546,28 @@ const initialStatus: Record<QuestionState, QuestionVoteStatus> = {
   open: 'signing',
 }
 
-/** The status a `votableNow: false` reason implies, for a NoOpenQuestionError entry. */
-const NOT_VOTABLE_STATUS: Record<string, QuestionStatus> = {
-  closed: 'ENDED',
-  canceled: 'CANCELED',
-  paused: 'PAUSED',
-  not_started: 'UPCOMING',
-  not_published: 'UPCOMING',
-}
+/**
+ * The status a `votableNow: false` reason implies, for a NoOpenQuestionError entry.
+ * A Map: the backend's reason is free-form, and an object would answer `constructor`.
+ */
+const NOT_VOTABLE_STATUS = new Map<string, QuestionStatus>([
+  ['closed', 'ENDED'],
+  ['canceled', 'CANCELED'],
+  ['paused', 'PAUSED'],
+  ['not_started', 'UPCOMING'],
+  ['not_published', 'UPCOMING'],
+])
 
 /** The NoOpenQuestionError for `questions`, the ones still waiting in `state`. */
 const noOpenQuestionError = (questions: Question[], state: VoterState) =>
   new NoOpenQuestionError(
     questions.map((q) => {
-      const reason = state.notVotable[q.id]?.reason
-      // A live question reads ONGOING on the wire before the start date.
-      const status = (reason && NOT_VOTABLE_STATUS[reason]) || (q.status === 'ONGOING' ? 'UPCOMING' : q.status)
+      const entry = state.notVotable[q.id]
+      const reason = entry?.reason
+      // A live question reads ONGOING on the wire before the start date. One the check reads
+      // not votable with no mapped reason keeps its wire status: it may be running.
+      const status =
+        (reason !== undefined && NOT_VOTABLE_STATUS.get(reason)) || (q.status === 'ONGOING' && !entry ? 'UPCOMING' : q.status)
       return reason === undefined ? { questionId: q.id, status } : { questionId: q.id, status, reason }
     }),
   )
@@ -1225,13 +1231,18 @@ export function ElectionProvider({
             .map((question, i) => ({ question, i }))
             .filter(({ question }) => signableIn(next, question))
           const removed = open.filter(({ question }) => !nextOpen.some((n) => n.question.id === question.id))
+          // Only a re-check that changed nothing but questions newly not votable is this retry's:
+          // any other state change, or a question no longer waiting as not votable, keeps the 401.
+          const onlyNewlyNotVotable =
+            election.questions.every((question) => next.states[question.id] === vs.states[question.id]) &&
+            Object.keys(vs.notVotable).every((id) => !!next.notVotable[id])
           // Only a strict subset, and each question dropped is still waiting as not votable:
           // anything else (ineligible now, a new question) is not this retry's to skip.
           const narrowed =
             nextOpen.length < open.length &&
             nextOpen.every((n) => open.some((o) => o.question.id === n.question.id)) &&
             removed.every(({ question }) => next.states[question.id] === 'open' && !!next.notVotable[question.id])
-          if (next.unverified || staleCast() || !narrowed) throw err
+          if (next.unverified || staleCast() || !onlyNewlyNotVotable || !narrowed) throw err
 
           vs = next
           open = nextOpen

@@ -93,13 +93,13 @@ for (const status of check.questions) {
     console.log(`Not eligible for question ${status.questionId} — skipping`)
     continue
   }
-  if (status.votableNow === false) {
-    console.log(`Question ${status.questionId} not votable now (${status.reason ?? 'unknown reason'}) — skipping`)
-    continue
-  }
   // hasVoted = on chain; hasSigned = already authorized (a re-sign is refused).
   if (status.hasVoted || status.hasSigned) {
     console.log(`Already voted on question ${status.questionId} — skipping`)
+    continue
+  }
+  if (status.votableNow === false) {
+    console.log(`Question ${status.questionId} not votable now (${status.reason ?? 'unknown reason'}) — skipping`)
     continue
   }
   const processId = status.upstreamId

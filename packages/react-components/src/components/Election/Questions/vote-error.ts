@@ -47,14 +47,29 @@ const distinctReasons = (failed: FailedQuestion[], t: VoteErrorTranslate): strin
 /** Statuses a question never leaves for an open one again. */
 const CLOSED_STATUSES: string[] = ['ENDED', 'RESULTS', 'CANCELED']
 
+/** Check reasons for a question that will not open again, or one that is not open yet. */
+const CLOSED_REASONS: string[] = ['closed', 'canceled']
+const NOT_OPEN_REASONS: string[] = ['paused', 'not_started', 'not_published']
+
 /**
  * The sentence for a `NoOpenQuestionError`, from the questions it lists. Closed
- * ones will never open, so they read as closed; the rest read as not open yet.
+ * ones will never open, so they read as closed. A question that may be running,
+ * or is not votable for a reason other than its timing, reads as not votable;
+ * only the rest read as not open yet.
  */
-const noOpenQuestionMessage = (questions: Array<{ status: string }>, t: VoteErrorTranslate): string => {
+const noOpenQuestionMessage = (
+  questions: Array<{ status: string; reason?: string }>,
+  t: VoteErrorTranslate,
+): string => {
   const plural = questions.length > 1
   const closed = questions.length > 0 && questions.every((q) => CLOSED_STATUSES.includes(q.status))
   if (closed) return t(plural ? 'errors.vote_closed_questions' : 'errors.vote_closed_question')
+  const notOpenYet = (q: { status: string; reason?: string }) =>
+    q.status !== 'ONGOING' &&
+    (q.reason === undefined || CLOSED_REASONS.includes(q.reason) || NOT_OPEN_REASONS.includes(q.reason))
+  if (!questions.every(notOpenYet)) {
+    return t(plural ? 'errors.vote_not_votable_questions' : 'errors.vote_not_votable_question')
+  }
   return t(plural ? 'errors.vote_no_open_questions' : 'errors.vote_no_open_question')
 }
 
@@ -66,7 +81,7 @@ const noOpenQuestionMessage = (questions: Array<{ status: string }>, t: VoteErro
 export const describeVoteError = (error: unknown, t: VoteErrorTranslate): string => {
   // By name, like PartialVoteError: no question the voter has left is open.
   if (error instanceof Error && error.name === 'NoOpenQuestionError') {
-    const { questions = [] } = error as Error & { questions?: Array<{ status: string }> }
+    const { questions = [] } = error as Error & { questions?: Array<{ status: string; reason?: string }> }
     return noOpenQuestionMessage(questions, t)
   }
   // By name too: the voter has no question left that they can vote on.
