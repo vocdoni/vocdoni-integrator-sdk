@@ -2,6 +2,7 @@ import type {
   ProcessCheckResponse,
   ProcessQuestionStatus,
   QuestionStatus,
+  SignRefusal,
   VoteJobResult,
   VotingProcessResponse,
   VotingProcessResultsResponse,
@@ -32,6 +33,7 @@ import {
   JobFailedError,
   normalizeVotingProcess,
   resolveEndDate,
+  signRefusal,
   VocdoniApiError,
   type VocdoniApiClient,
 } from '@vocdoni/api-client'
@@ -85,8 +87,8 @@ export type QuestionVoteStatus =
 /** Hard cap of `POST /votes` — the backend rejects larger batches. */
 const MAX_VOTE_BATCH = 100
 
-/** A question the last `vote()` call skipped because the check reads it as not votable now. */
-export type DroppedQuestion = { questionId: string; reason?: ProcessQuestionStatus['reason'] }
+/** A question the last `vote()` call skipped as not votable now, per the check or a sign refusal. */
+export type DroppedQuestion = { questionId: string; reason?: ProcessQuestionStatus['reason'] | SignRefusal['reason'] }
 
 /**
  * Election data, results and the vote flow, plus the voter's CSP auth session
@@ -139,9 +141,9 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    */
   pendingVotes: Record<string, true>
   /**
-   * Questions the last `vote()` call skipped because the fresh check read them as not
-   * votable now (`votableNow: false`) although the call passed a non-empty ballot for them.
-   * Reset by the next `vote()` and by {@link clearVoter}.
+   * Questions the last `vote()` call skipped, though given a non-empty ballot, because the fresh
+   * check read them as not votable now (`votableNow: false`) or the CSP refused to sign them
+   * (with its reason). Reset by the next `vote()` and by {@link clearVoter}.
    */
   droppedQuestions: DroppedQuestion[]
 
@@ -162,8 +164,9 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * skipped. Questions in {@link pendingVotes} re-send their stored tx — their
    * entry in `encodedBallots` is ignored. Only `ONGOING` questions the voter is
    * eligible for and votable now are signed or re-sent; the rest are skipped, and
-   * listed in {@link droppedQuestions} when given a ballot. A whole-batch 401 gets
-   * one re-check. When none is left,
+   * listed in {@link droppedQuestions} when given a ballot. A sign batch refused with 401
+   * drops the questions its `data.ballots` names and signs the rest once; without that
+   * data, it gets one re-check. When none is left,
    * throws {@link NoOpenQuestionError}, or {@link NoEligibleQuestionError} when
    * nothing is on chain and only ineligible ones remain, without signing. Eligibility that changed since the
    * form was shown throws {@link EligibilityChangedError}, before signing. A question is
@@ -571,6 +574,24 @@ const noOpenQuestionError = (questions: Question[], state: VoterState, beforeSta
       return reason === undefined ? { questionId: q.id, status } : { questionId: q.id, status, reason }
     }),
   )
+
+/**
+ * The questions of `set` a sign refusal's `ballots` name, with their reasons. `undefined` when it names
+ * none, or a ballot not in `set`: then nothing is known to be safe to drop.
+ */
+const refusedIn = (set: Array<{ question: Question }>, ballots: SignRefusal[] | undefined) => {
+  if (!ballots?.length) return undefined
+  const refused = new Map<string, SignRefusal['reason']>()
+  for (const b of ballots) {
+    // The index only without an id: a blind-sign index counts only the ballots that got a point.
+    const hit = b.upstreamId
+      ? set.find(({ question }) => strip0x(question.upstreamId!).toLowerCase() === strip0x(b.upstreamId).toLowerCase())
+      : set[b.index]
+    if (!hit) return undefined
+    refused.set(hit.question.id, b.reason)
+  }
+  return refused
+}
 
 /**
  * Fetches the election and provides its data, results and the vote flow via
@@ -1219,47 +1240,71 @@ export function ElectionProvider({
         try {
           signed = await signSet(open)
         } catch (err) {
-          // A refused batch spent no signature: re-check once and sign what is still votable.
+          // A refused batch spent no signature: drop what is not votable and sign the rest once.
           if (!(err instanceof VocdoniApiError && err.status === 401)) throw err
-          let next: VoterState
-          try {
-            next = await resolveVoterState(client, election, await session.check(), session.owner, session.authToken!)
-          } catch {
-            throw err
-          }
-          const nextOpen = election.questions
-            .map((question, i) => ({ question, i }))
-            .filter(({ question }) => signableIn(next, question))
-          const removed = open.filter(({ question }) => !nextOpen.some((n) => n.question.id === question.id))
-          // Only a re-check that leaves every question's state as it was is this retry's:
-          // any state change keeps the 401.
-          const statesUnchanged = election.questions.every((question) => next.states[question.id] === vs.states[question.id])
-          // Only a strict subset, each question dropped still not votable: a question that became
-          // votable is not this retry's to sign.
-          const narrowed =
-            nextOpen.length < open.length &&
-            nextOpen.every((n) => open.some((o) => o.question.id === n.question.id)) &&
-            removed.every(({ question }) => !!next.notVotable[question.id])
-          if (next.unverified || staleCast() || !statesUnchanged || !narrowed) throw err
-
-          vs = next
-          open = nextOpen
-          // Same states as before, so the stored txs to re-send are the same ones.
-          reused = pendingItems(next)
-          if (!staleCast()) {
-            applyVoterState(next)
-            setDroppedQuestions(droppedOf(next))
+          const refusal = signRefusal(err)
+          if (refusal) {
+            // The backend names every refused ballot: drop exactly those and sign the rest once,
+            // no re-check. A whole-request reason, or a ballot outside this batch, stays an error.
+            const refused = refusedIn(open, refusal.ballots)
+            const rest = open.filter(({ question }) => !refused?.has(question.id))
+            if (!refused || staleCast() || rest.length + reused.length === 0) throw err
+            const removed = open.filter(({ question }) => refused.has(question.id))
+            open = rest
+            setDroppedQuestions([
+              ...droppedOf(vs),
+              ...removed
+                .filter(({ i }) => encodedBallots[i]?.length)
+                .map(({ question }) => ({ questionId: question.id, reason: refused.get(question.id) })),
+            ])
             setVoteStatus((prev) => {
               const st = { ...prev }
               for (const { question } of removed) delete st[question.id]
               return st
             })
-          }
-          if (open.length > 0) {
-            signed = await signSet(open)
-          } else if (reused.length === 0) {
-            const waiting = election.questions.filter((q) => next.states[q.id] === 'open' || next.states[q.id] === 'pending')
-            throw noOpenQuestionError(waiting, next, isBeforeStart(election.startDate))
+            if (open.length > 0) signed = await signSet(open)
+          } else {
+            // A backend that does not say why: re-check once and sign what is still votable.
+            let next: VoterState
+            try {
+              next = await resolveVoterState(client, election, await session.check(), session.owner, session.authToken!)
+            } catch {
+              throw err
+            }
+            const nextOpen = election.questions
+              .map((question, i) => ({ question, i }))
+              .filter(({ question }) => signableIn(next, question))
+            const removed = open.filter(({ question }) => !nextOpen.some((n) => n.question.id === question.id))
+            // Only a re-check that leaves every question's state as it was is this retry's:
+            // any state change keeps the 401.
+            const statesUnchanged = election.questions.every((question) => next.states[question.id] === vs.states[question.id])
+            // Only a strict subset, each question dropped still not votable: a question that became
+            // votable is not this retry's to sign.
+            const narrowed =
+              nextOpen.length < open.length &&
+              nextOpen.every((n) => open.some((o) => o.question.id === n.question.id)) &&
+              removed.every(({ question }) => !!next.notVotable[question.id])
+            if (next.unverified || staleCast() || !statesUnchanged || !narrowed) throw err
+
+            vs = next
+            open = nextOpen
+            // Same states as before, so the stored txs to re-send are the same ones.
+            reused = pendingItems(next)
+            if (!staleCast()) {
+              applyVoterState(next)
+              setDroppedQuestions(droppedOf(next))
+              setVoteStatus((prev) => {
+                const st = { ...prev }
+                for (const { question } of removed) delete st[question.id]
+                return st
+              })
+            }
+            if (open.length > 0) {
+              signed = await signSet(open)
+            } else if (reused.length === 0) {
+              const waiting = election.questions.filter((q) => next.states[q.id] === 'open' || next.states[q.id] === 'pending')
+              throw noOpenQuestionError(waiting, next, isBeforeStart(election.startDate))
+            }
           }
         }
       }
