@@ -118,12 +118,11 @@ for (const status of check.questions) {
   }
 
   const signer = new EphemeralSigner()
-  const { signature, weight } = await client.elections.sign(PROCESS_ID, {
+  const signResult = await client.elections.sign(PROCESS_ID, {
     authToken,
     electionId: processId, // the QUESTION's vochain id (upstreamId), not PROCESS_ID
     payload: signer.address,
   })
-  if (!signature) throw new Error(`CSP did not return a signature for question ${question.id}`)
 
   // choices: [optionIndex] — single element, 0-based index of the chosen option.
   // encodeQuestionBallot infers the ballot type from question.ballotProtocol; for
@@ -136,8 +135,7 @@ for (const status of check.questions) {
     chainId: CHAIN_ID,
     choices,
     signer,
-    cspSignature: signature,
-    cspWeight: weight,
+    csp: signResult,
   })
 
   const job = await client.jobs.waitFor(jobId, { timeoutMs: 90_000 })

@@ -108,7 +108,7 @@ function mockSignAndRelay(job: (txs: string[]) => object | 'pending' = () => ({}
       requested.push(...body.ballots.map((b) => b.upstreamId))
       signed.push(...body.ballots)
       return HttpResponse.json({
-        signatures: body.ballots.map((b) => ({ upstreamId: b.upstreamId, signature: MOCK_CSP_SIGNATURE, weight: MOCK_WEIGHT_HEX })),
+        signatures: body.ballots.map((b) => ({ upstreamId: b.upstreamId, signature: MOCK_CSP_SIGNATURE, weight: MOCK_WEIGHT_HEX, proofType: 'ECDSA_PIDSALTED' as const })),
       })
     }),
     http.post('http://localhost/votes', async ({ request }) => {
@@ -566,7 +566,7 @@ describe('ElectionProvider — verified vote status', () => {
           signatures: body.ballots.map((b) =>
             signRound === 1 && b.upstreamId === UPSTREAM_A
               ? { upstreamId: b.upstreamId, error: 'refused' }
-              : { upstreamId: b.upstreamId, signature: MOCK_CSP_SIGNATURE, weight: MOCK_WEIGHT_HEX },
+              : { upstreamId: b.upstreamId, signature: MOCK_CSP_SIGNATURE, weight: MOCK_WEIGHT_HEX, proofType: 'ECDSA_PIDSALTED' as const },
           ),
         })
       }),
@@ -2616,7 +2616,7 @@ describe('ElectionProvider — voter state around a vote()', () => {
         holding = true
         await held
         return HttpResponse.json({
-          signatures: body.ballots.map((b) => ({ upstreamId: b.upstreamId, signature: MOCK_CSP_SIGNATURE, weight: MOCK_WEIGHT_HEX })),
+          signatures: body.ballots.map((b) => ({ upstreamId: b.upstreamId, signature: MOCK_CSP_SIGNATURE, weight: MOCK_WEIGHT_HEX, proofType: 'ECDSA_PIDSALTED' as const })),
         })
       }),
     )

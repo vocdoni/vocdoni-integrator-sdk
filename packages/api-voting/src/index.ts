@@ -11,8 +11,8 @@ export {
 } from './vote-transaction'
 export {
   cspProofOptions,
-  type CspProofFields,
   type CspProofOptions,
+  type CspSignatureResult,
   type WeightCertificate,
 } from './csp-proof'
 export {

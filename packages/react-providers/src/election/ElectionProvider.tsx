@@ -8,11 +8,9 @@ import type {
 } from '@vocdoni/api-types'
 import {
   buildVoteTransaction,
-  cspProofOptions,
   EphemeralSigner,
   MAX_MEMO_BYTES,
-  ProofCA_Type,
-  type CspProofOptions,
+  type CspSignatureResult,
   strip0x,
   voteNullifier,
 } from '@vocdoni/api-voting'
@@ -1188,13 +1186,6 @@ export function ElectionProvider({
         const changed = [...turned.map(({ question }) => question), ...lost]
         throw new EligibilityChangedError(changed.map((question) => ({ questionId: question.id })))
       }
-      // The CSP names the proof type of each signature (it depends on the
-      // census origin of each question's election). A CSP that names none signs
-      // the salted types: blind for an anonymous census, ECDSA otherwise.
-      const fallbackProofType = election.census?.anonymous
-        ? ProofCA_Type.ECDSA_BLIND_PIDSALTED
-        : ProofCA_Type.ECDSA_PIDSALTED
-
       // Only the questions this call handles: a skipped one (not open) would
       // otherwise sit at 'signing'/'submitting' with nothing to settle it.
       if (!staleCast()) {
@@ -1289,27 +1280,24 @@ export function ElectionProvider({
             if (!staleCast()) setVoteStatus((st) => ({ ...st, [question.id]: 'failed' }))
             return
           }
-          // a result whose proof fields are inconsistent cannot become a valid
-          // vote; it fails this question like a refused signature does.
-          let proof: CspProofOptions
+          // An unknown proof type or missing weight certificate cannot become a
+          // valid vote; it fails this question like a refused signature does.
+          let txPayload: string
           try {
-            proof = cspProofOptions(result, fallbackProofType)
+            txPayload = buildVoteTransaction({
+              processId: question.upstreamId!,
+              choices: encodedBallots[i],
+              chainId,
+              signer: signers[k],
+              csp: result as CspSignatureResult,
+              encryptionKeys: question.secretUntilTheEnd ? question.encryptionKeys : undefined,
+              memo: memos?.[i],
+            })
           } catch (error) {
             signFailures.push({ questionId: question.id, error })
             if (!staleCast()) setVoteStatus((st) => ({ ...st, [question.id]: 'failed' }))
             return
           }
-          const txPayload = buildVoteTransaction({
-            processId: question.upstreamId!,
-            choices: encodedBallots[i],
-            chainId,
-            signer: signers[k],
-            cspSignature: result.signature,
-            cspWeight: result.weight,
-            ...proof,
-            encryptionKeys: question.secretUntilTheEnd ? question.encryptionKeys : undefined,
-            memo: memos?.[i],
-          })
           const nullifier = voteNullifier(signers[k].address, question.upstreamId!)
           // Stored BEFORE the relay: a relay whose answer never comes back can
           // then be re-sent as the same bytes, with no new signature.

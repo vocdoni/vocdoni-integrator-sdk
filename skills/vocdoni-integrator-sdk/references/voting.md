@@ -55,10 +55,8 @@ await client.elections.vote({ txPayload })
 | `choices` | `number[]` | yes | Ballot values for that one question — see "Choices format" below |
 | `chainId` | `string` | yes | From `election.chainId` on the public process read (`client.elections.get` — published processes need no auth). There is no per-question `chainId`, and `client.info().chainId` is NOT a substitute (it's the service's current chain, not the process's) |
 | `signer` | `EphemeralSigner` | yes | Fresh per-vote ephemeral keypair |
-| `cspSignature` | `string` | yes | Hex signature from `elections.sign()` / `signBatch()`, or the 96-byte blind signature from `signBlindCspBallots()` |
-| `cspWeight` | `string` | no | Hex census weight from the same sign response; omit if absent. On the blind flow it is **not** optional in practice — the weight is baked into the key salt, so a changed or dropped weight invalidates the signature |
+| `csp` | `CspSignatureResult` | yes | Full sign result from `elections.sign()`, `signBatch()`, or `signBlindCspBallots()`. Carries the proof's hex signature, `proofType`, optional `weight`, and certificate fields for `ECDSA_BLIND` elections. The SaaS always populates `proofType`; `cspProofOptions` throws on an unknown or missing value, so the vote build fails fast rather than landing a rejected tx |
 | `encryptionKeys` | `EncryptionKey[]` | no | Required when `question.secretUntilTheEnd` is `true`; see "Encrypted elections" below for how keys are sourced |
-| `proofType` | `ProofCA_Type` | no | Defaults to `ECDSA_PIDSALTED` (correct for every non-anonymous SaaS CSP process). Pass `ECDSA_BLIND_PIDSALTED` for an anonymous census — see "Anonymous voting" below |
 | `memo` | `string` | no | Free-text note attached to the vote (e.g. an open "Other" answer). Max 256 UTF-8 **bytes** (`MAX_MEMO_BYTES`, validated client-side; throws when over). ⚠️ Always cleartext on the envelope — never put sensitive text here, even on `secretUntilTheEnd` elections (only the vote package is encrypted) |
 
 ---
@@ -490,8 +488,7 @@ const txPayload = buildVoteTransaction({
   choices: [0],
   chainId, // from the public process read — elections.get(processMongoId).chainId
   signer,
-  cspSignature: signature,
-  cspWeight: weight,
+  csp: signResult,
   encryptionKeys: question.encryptionKeys!, // ← triggers NaCl sealing; Array<{ index: number; key: string }>
 })
 ```
@@ -520,9 +517,7 @@ stays `false`.
 the blinding/unblinding:
 
 ```ts
-import {
-  signBlindCspBallots, EphemeralSigner, buildVoteTransaction, ProofCA_Type,
-} from '@vocdoni/api-voting'
+import { signBlindCspBallots, EphemeralSigner, buildVoteTransaction } from '@vocdoni/api-voting'
 
 const process = await client.elections.get(processMongoId)
 if (!process.census?.anonymous) throw new Error('not an anonymous census')
@@ -537,15 +532,14 @@ const results = await signBlindCspBallots({
 })
 
 results.forEach((result, i) => {
-  if (!result.signature) throw new Error(`CSP refused: ${result.code ?? result.error}`)
+  // Narrow to the success case before passing as csp; proofType is 'ECDSA_BLIND_PIDSALTED'.
+  if (!result.signature || !result.proofType) throw new Error(`CSP refused: ${result.code ?? result.error}`)
   const txPayload = buildVoteTransaction({
     processId: result.upstreamId,
     choices: [0],
     chainId: process.chainId!,
     signer: signers[i],
-    cspSignature: result.signature,           // 96 bytes, not the usual 65
-    cspWeight: result.weight,                 // MUST be passed back verbatim
-    proofType: ProofCA_Type.ECDSA_BLIND_PIDSALTED,
+    csp: result,               // weight, proofType, weightKey, weightCertificate all forwarded
   })
   // relay as usual — POST /vote is proof-type-agnostic
 })
@@ -567,8 +561,8 @@ shape as the plain `SignBatchResult`, so callers branch identically.
 Rules that bite if ignored:
 
 - **The `weight` is load-bearing.** It is hashed into the salt of the key the
-  chain verifies against, so pass `result.weight` straight through as
-  `cspWeight`. Altering or dropping it invalidates an otherwise valid signature.
+  chain verifies against; `csp: result` forwards it verbatim. Altering or
+  dropping `result.weight` before passing it in invalidates the signature.
 - **One ephemeral signer per ballot, chosen before signing.** The address is
   inside the blinded CA bundle; a different signer at build time produces a tx
   the chain rejects.

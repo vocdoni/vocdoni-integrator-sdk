@@ -62,13 +62,13 @@ import { VotingClient, EphemeralSigner } from '@vocdoni/api-voting'
 const client = new VocdoniApiClient({ apiUrl })
 const voting = new VotingClient({ client })
 
-// `signer` and `cspSignature` come from the process CSP auth/sign flow (via api-client).
+// `signer` and `signed` come from the process CSP auth/sign flow (via api-client).
 const jobId = await voting.vote({
   processId,
   chainId, // Vochain chain id the vote is destined for
   choices: [1],
   signer, // ephemeral signer whose address the CSP signed
-  cspSignature, // signature returned by the process CSP sign endpoint
+  csp: signed, // the whole result of the CSP sign endpoint: its proofType picks the proof
 })
 
 // Poll GET /jobs/{jobId} to obtain the vote nullifier once the job completes.

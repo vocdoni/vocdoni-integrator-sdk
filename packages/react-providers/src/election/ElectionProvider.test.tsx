@@ -124,6 +124,7 @@ function countSignConsumption() {
           upstreamId: b.upstreamId,
           signature: MOCK_CSP_SIGNATURE,
           weight: MOCK_WEIGHT_HEX,
+          proofType: 'ECDSA_PIDSALTED',
         })),
       })
     }),
@@ -150,6 +151,7 @@ function captureSignedBallots() {
           upstreamId: b.upstreamId,
           signature: MOCK_CSP_SIGNATURE,
           weight: MOCK_WEIGHT_HEX,
+          proofType: 'ECDSA_PIDSALTED',
         })),
       })
     }),
@@ -534,6 +536,7 @@ describe('ElectionProvider', () => {
             upstreamId: b.upstreamId,
             signature: MOCK_CSP_SIGNATURE,
             weight: MOCK_WEIGHT_HEX,
+            proofType: 'ECDSA_PIDSALTED',
           })),
         })
       }),
@@ -800,7 +803,7 @@ describe('ElectionProvider', () => {
         return HttpResponse.json({
           signatures: body.ballots.map((b, i) =>
             i === 0
-              ? { upstreamId: b.upstreamId, signature: MOCK_CSP_SIGNATURE, weight: MOCK_WEIGHT_HEX }
+              ? { upstreamId: b.upstreamId, signature: MOCK_CSP_SIGNATURE, weight: MOCK_WEIGHT_HEX, proofType: 'ECDSA_PIDSALTED' }
               : { upstreamId: b.upstreamId, code: 'sign_failed', error: 'csp down' },
           ),
         })
@@ -881,6 +884,7 @@ describe('ElectionProvider', () => {
             upstreamId: b.upstreamId,
             signature: MOCK_CSP_SIGNATURE,
             weight: MOCK_WEIGHT_HEX,
+            proofType: 'ECDSA_PIDSALTED',
           })),
         })
       }),
@@ -925,6 +929,7 @@ describe('ElectionProvider', () => {
             upstreamId: b.upstreamId,
             signature: MOCK_CSP_SIGNATURE,
             weight: MOCK_WEIGHT_HEX,
+            proofType: 'ECDSA_PIDSALTED',
           })),
         })
       }),
@@ -1392,6 +1397,7 @@ describe('ElectionProvider', () => {
             upstreamId: b.upstreamId,
             signature: MOCK_CSP_SIGNATURE,
             weight: MOCK_WEIGHT_HEX,
+            proofType: 'ECDSA_PIDSALTED',
           })),
         })
       }),
@@ -1456,6 +1462,7 @@ describe('ElectionProvider', () => {
             upstreamId: b.upstreamId,
             signature: MOCK_CSP_SIGNATURE,
             weight: MOCK_WEIGHT_HEX,
+            proofType: 'ECDSA_PIDSALTED',
           })),
         })
       }),
@@ -1519,6 +1526,7 @@ describe('ElectionProvider', () => {
             upstreamId: b.upstreamId,
             signature: MOCK_CSP_SIGNATURE,
             weight: MOCK_WEIGHT_HEX,
+            proofType: 'ECDSA_PIDSALTED',
           })),
         })
       }),
