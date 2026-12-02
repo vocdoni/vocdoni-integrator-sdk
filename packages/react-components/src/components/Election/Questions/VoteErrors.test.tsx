@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { VocdoniApiError } from '@vocdoni/api-client'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeProcess, renderWithComponents } from '../../../test-utils'
@@ -551,5 +552,50 @@ describe('an answer the last vote did not count (not votable now)', () => {
     renderWithComponents(<ElectionQuestions />)
     expect(screen.getByLabelText('A')).toBeInTheDocument()
     expect(screen.queryByText(/was not counted/)).toBeNull()
+  })
+})
+
+describe('a sign request the CSP refused with its reasons', () => {
+  const refused = (data: unknown, status = 401, code = 40001) =>
+    new VocdoniApiError(status, { error: 'refused', code, data }, 'member not eligible for this question', code, data)
+  const ballot = (index: number, reason: string) => ({ index, upstreamId: 'aa'.repeat(32), reason })
+
+  it.each([
+    ['not_in_census', 'You are not eligible to vote in this process'],
+    ['zero_weight', "You don't have enough voting power to access the election."],
+    ['unavailable', 'Anonymous voting is temporarily unavailable. Try again later.'],
+  ])('words a whole-request %s', async (reason, text) => {
+    state.vote = vi.fn().mockRejectedValue(refused({ reason }))
+    const { container } = render(twoQuestions)
+    submit(container, ['A', 'C'])
+    expect(await screen.findByText(text)).toHaveAttribute('data-variant', 'form')
+  })
+
+  it.each([
+    ['closed', [ballot(0, 'closed')], 'Voting is closed for this question.'],
+    ['closed and canceled', [ballot(0, 'closed'), ballot(1, 'canceled')], 'Voting is closed for these questions.'],
+    ['paused', [ballot(0, 'paused')], 'This question is not open for voting right now. Try again once it opens.'],
+    ['not_started', [ballot(0, 'not_started'), ballot(1, 'not_published')], 'These questions are not open for voting right now. Try again once they open.'],
+    ['not_eligible', [ballot(0, 'not_eligible')], 'You are not eligible to vote on this question.'],
+    ['signature_limit_reached', [ballot(0, 'signature_limit_reached')], 'Your vote cannot be cast again: the limit of votes for this question was reached.'],
+    ['unknown_election', [ballot(0, 'unknown_election')], 'Your ballot names a question that is not part of this vote. Reload the page and try again.'],
+    ['mixed reasons', [ballot(0, 'closed'), ballot(1, 'not_eligible')], 'These questions cannot be voted right now.'],
+    ['an unknown reason', [ballot(0, 'some_new_reason')], 'This question cannot be voted right now.'],
+  ])('words refused ballots: %s', async (_case, ballots, text) => {
+    state.vote = vi.fn().mockRejectedValue(refused({ ballots }))
+    const { container } = render(twoQuestions)
+    submit(container, ['A', 'C'])
+    expect(await screen.findByText(text)).toHaveAttribute('data-variant', 'form')
+  })
+
+  it.each([
+    ['no data', undefined],
+    ['an unknown whole-request reason', { reason: 'some_new_reason' }],
+    ['only malformed ballots', { ballots: [{ index: 'x' }] }],
+  ])('keeps the generic message for a refusal with %s', async (_case, data) => {
+    state.vote = vi.fn().mockRejectedValue(refused(data))
+    const { container } = render(twoQuestions)
+    submit(container, ['A', 'C'])
+    expect(await screen.findByText('Your vote could not be cast: member not eligible for this question')).toBeInTheDocument()
   })
 })
