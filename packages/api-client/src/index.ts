@@ -17,7 +17,7 @@ export {
 } from './election-status'
 export { ApiErrorCode } from '@vocdoni/api-types'
 export { VocdoniApiClient } from './client'
-export { ElectionsClient, ProcessesCspClient } from './elections'
+export { ElectionsClient, METADATA_UPDATE_TIMEOUT_MS, ProcessesCspClient } from './elections'
 export { VocdoniApiError, isApiError, isCensusGrowthQuote } from './errors'
 export {
   isOrganizationAddress,
