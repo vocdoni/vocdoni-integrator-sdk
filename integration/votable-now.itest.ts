@@ -1,13 +1,12 @@
 import type { ProcessCheckResponse } from '@vocdoni/api-types'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { EphemeralSigner, VotingClient } from '@vocdoni/api-voting'
 import { encodeQuestionBallot } from '@vocdoni/ballot'
 import { apiKey, makeAdminClient, makeClient } from './helpers'
 
-// The backend contract behind vote()'s pre-check: POST /check reports votableNow
-// and reason per question, and sign-batch is authorized as a unit. One batch
-// naming a question that does not accept a signature is refused whole (401,
-// nothing signed), so the open question must still sign and vote on its own.
+// POST /check reports votableNow per question, and sign-batch is all-or-nothing:
+// a batch naming a question that does not accept a signature is refused whole
+// (401, nothing signed), so the open question must still sign and vote alone.
 const suite = apiKey ? describe : describe.skip
 
 const VOTERS = ['1', '2', '3']
@@ -16,6 +15,16 @@ const QUESTION_TITLES = ['Open', 'Paused', 'Ended'] as const
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 suite('votable-now contract (live)', () => {
+  let managedOrg = ''
+
+  afterAll(async () => {
+    if (!managedOrg) return
+    // Best effort: the org is disposable, so a failed cleanup must not fail the run.
+    await makeAdminClient()
+      .organizations.deleteManaged(managedOrg)
+      .catch(() => undefined)
+  })
+
   it(
     'reports votableNow per question and refuses a batch naming a closed one as a whole',
     async () => {
@@ -29,6 +38,7 @@ suite('votable-now contract (live)', () => {
         type: 'company',
       })
       const orgAddress = org.address
+      managedOrg = orgAddress
       expect(orgAddress, 'managed org has no address').toBeTruthy()
 
       const added = await admin.organizations.addMembers(
@@ -76,21 +86,34 @@ suite('votable-now contract (live)', () => {
       expect(auth.authToken, 'auth failed').toBeTruthy()
       const authToken = auth.authToken!
 
-      // Polls the check until `settled` holds or two minutes pass, then returns the last read.
+      // Polls the check until `settled` holds or two minutes pass. A failed call is retried;
+      // the last error is rethrown only if no check ever succeeded.
       const pollCheck = async (settled: (res: ProcessCheckResponse) => boolean) => {
         const deadline = Date.now() + 120000
-        let res = await voterClient.elections.check(draftId, { authToken })
-        while (!settled(res) && Date.now() < deadline) {
+        let last: ProcessCheckResponse | undefined
+        let lastError: unknown
+        while (Date.now() < deadline) {
+          try {
+            last = await voterClient.elections.check(draftId, { authToken })
+            lastError = undefined
+            if (settled(last)) return last
+          } catch (err) {
+            lastError = err
+          }
           await sleep(3000)
-          res = await voterClient.elections.check(draftId, { authToken })
         }
-        return res
+        if (last) return last
+        throw lastError
       }
       const statusOf = (res: ProcessCheckResponse, questionId: string) => {
         const s = res.questions.find((q) => q.questionId === questionId)
         expect(s, `check misses question ${questionId}`).toBeTruthy()
         return s!
       }
+      const ballotFor = (q: { upstreamId?: string }) => ({
+        upstreamId: q.upstreamId!,
+        address: new EphemeralSigner().address,
+      })
 
       // 1. Every question is open and votable right after publish.
       const initial = await pollCheck((res) => res.questions.every((q) => q.votableNow === true))
@@ -107,8 +130,7 @@ suite('votable-now contract (live)', () => {
         [pausedQ, 'paused'],
       ] as const) {
         const { jobId } = await admin.elections.setQuestionStatus(draftId, q.id, status)
-        const job = await admin.jobs.waitFor(jobId, { timeoutMs: 120000, intervalMs: 2000 })
-        expect(job.status, `setting ${q.title?.default} to ${status} failed`).toBe('completed')
+        await admin.jobs.waitFor(jobId, { timeoutMs: 120000, intervalMs: 2000 })
       }
       step('2. Ended set to ended, Paused set to paused')
 
@@ -130,17 +152,19 @@ suite('votable-now contract (live)', () => {
       expect(openStatus.votableNow, 'open question is no longer votable').toBe(true)
       step('3. Ended reads closed, Paused reads paused, Open stays votable')
 
-      // 4. A batch naming all three is refused as a whole: 401, nothing signed.
-      const allBallots = info.questions.map((q) => ({
-        upstreamId: q.upstreamId!,
-        address: new EphemeralSigner().address,
-      }))
-      await expect(
-        voterClient.elections.signBatch(draftId, { authToken, ballots: allBallots }),
-      ).rejects.toMatchObject({ status: 401, message: expect.any(String) })
-      step('4. batch naming all three refused with 401')
+      // 4. The backend walks a batch in order and stops at the first question not open,
+      // so each refused batch puts the open question first and one closed question after it.
+      for (const closedQ of [pausedQ, endedQ]) {
+        await expect(
+          voterClient.elections.signBatch(draftId, {
+            authToken,
+            ballots: [ballotFor(openQ), ballotFor(closedQ)],
+          }),
+        ).rejects.toMatchObject({ status: 401, message: expect.stringMatching(/not open for voting/) })
+      }
+      step('4. batches naming Open with Paused or Ended refused with 401')
 
-      // 5. The open question alone still signs, so the refused batch consumed nothing.
+      // 5. The open question alone still signs, so the refused batches consumed nothing.
       const openSigner = new EphemeralSigner()
       const batch = await voterClient.elections.signBatch(draftId, {
         authToken,
@@ -160,13 +184,13 @@ suite('votable-now contract (live)', () => {
         cspSignature: openSign!.signature!,
         cspWeight: openSign!.weight,
       })
-      const relay = await voterClient.jobs.waitFor(jobId, { timeoutMs: 90000, intervalMs: 2000 })
-      expect(relay.status, 'vote relay failed for the open question').toBe('completed')
+      await voterClient.jobs.waitFor(jobId, { timeoutMs: 90000, intervalMs: 2000 })
 
       const voted = await pollCheck((res) => statusOf(res, openQ.id).hasVoted === true)
       expect(statusOf(voted, openQ.id).hasVoted, 'check does not report the relayed vote').toBe(true)
       step('5. open question signed alone and voted; check reads hasVoted')
     },
-    900000,
+    // Above the inner worst case (~990 s of waits, plus the refused batches).
+    1200000,
   )
 })

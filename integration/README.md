@@ -203,20 +203,21 @@ publish refused with `40183` before any debit), and the public `/pricing`
 calculator. It publishes nothing that spends money and cleans up its managed org
 at the end.
 
+The suite creates a managed org first and finds the integrator org from
+`INTEGRATION_ORG_ADDRESS`, or else from the new org's `managedBy`. If neither
+gives an address it fails. Against a backend that predates #819 the wallet route
+answers 404, and the suite skips every test with a console note instead of
+failing.
+
 ## Votable-now contract (`votable-now.itest.ts`)
 
 Pins the backend behaviour behind the react provider's `vote()` pre-check on a
 plain census with three open questions. `check` reports `votableNow` with a
 `reason` per question once one is ended (`closed`) and one is paused
 (`paused`), with `canVote` still true for the eligible voter. A `sign-batch`
-naming all three is refused whole with 401, and the open question then signs and
-votes alone, which shows the refused batch consumed nothing.
-
-The suite creates a managed org first and finds the integrator org from
-`INTEGRATION_ORG_ADDRESS`, or else from the new org's `managedBy`. If neither
-gives an address it fails. Against a backend that predates #819 the wallet route
-answers 404, and the suite skips every test with a console note instead of
-failing.
+naming the open question with either closed one is refused whole with 401, and
+the open question then signs and votes alone, which shows the refused batches
+consumed nothing.
 
 ## Configuration
 
