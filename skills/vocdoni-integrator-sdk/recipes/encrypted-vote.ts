@@ -94,12 +94,11 @@ console.log(
 // ─── 4. CSP sign ─────────────────────────────────────────────────────────────
 
 const signer = new EphemeralSigner()
-const { signature, weight } = await client.elections.sign(PROCESS_ID, {
+const signResult = await client.elections.sign(PROCESS_ID, {
   authToken,
   electionId: processId, // the QUESTION's vochain id (upstreamId)
   payload: signer.address,
 })
-if (!signature) throw new Error('CSP did not return a signature')
 
 // ─── 5. Cast the encrypted vote ──────────────────────────────────────────────
 // Pass encryptionKeys — buildVoteTransaction seals the ballot automatically.
@@ -117,8 +116,7 @@ const jobId = await voting.vote({
   chainId: CHAIN_ID,
   choices: [0], // ← voter's choice(s); same format as unencrypted elections
   signer,
-  cspSignature: signature,
-  cspWeight: weight,
+  csp: signResult,
   encryptionKeys, // ← triggers NaCl sealing; omit for unencrypted elections
 })
 

@@ -12,7 +12,8 @@
  * What changes versus `recipes/single-choice-vote.ts`:
  *   - `elections.sign()` → `signBlindCspBallots()` (two rounds, batched, all
  *     questions at once — there is no single-election blind endpoint)
- *   - `buildVoteTransaction` gets `proofType: ProofCA_Type.ECDSA_BLIND_PIDSALTED`
+ *   - `buildVoteTransaction` receives the full `CspSignatureResult` as `csp`
+ *     (proofType 'ECDSA_BLIND_PIDSALTED' comes from the sign response)
  *   - the relay (`POST /vote`) and job polling are unchanged
  *
  * Everything else — auth, check, ballot encoding, encryption — is identical.
@@ -22,12 +23,7 @@
  */
 
 import { VocdoniApiClient } from '@vocdoni/api-client'
-import {
-  EphemeralSigner,
-  ProofCA_Type,
-  signBlindCspBallots,
-  VotingClient,
-} from '@vocdoni/api-voting'
+import { EphemeralSigner, signBlindCspBallots, VotingClient } from '@vocdoni/api-voting'
 import { encodeQuestionBallot } from '@vocdoni/ballot'
 
 // ─── Config ──────────────────────────────────────────────────────────────────
@@ -104,7 +100,7 @@ const signed = await signBlindCspBallots({
 
 for (const [i, result] of signed.entries()) {
   const status = votable[i]
-  if (!result.signature) {
+  if (!result.signature || !result.proofType) {
     // Per-question failure, reported inline with a stable code.
     // `already_consumed` is terminal; the batch itself only rejects on bad auth.
     console.warn(`CSP refused question ${status.questionId}: ${result.code ?? result.error}`)
@@ -119,11 +115,10 @@ for (const [i, result] of signed.entries()) {
     chainId: CHAIN_ID,
     choices,
     signer: signers[i],
-    cspSignature: result.signature, // 96 bytes here, not the usual 65
-    cspWeight: result.weight, // MUST be passed back verbatim — it is hashed
-    //                            into the salt of the key the chain verifies
-    //                            against, so changing it breaks the signature
-    proofType: ProofCA_Type.ECDSA_BLIND_PIDSALTED,
+    // After the guard above, result satisfies CspSignatureResult. weight and
+    // proofType ('ECDSA_BLIND_PIDSALTED') come from the sign response verbatim;
+    // altering weight breaks the blind signature the chain verifies.
+    csp: result,
     // Only for a secret question: buildVotePackage encrypts whenever keys are
     // present and never reads secretUntilTheEnd, so passing them on a cleartext
     // question seals a ballot no keykeeper will ever unseal — the chain accepts

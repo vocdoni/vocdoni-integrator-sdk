@@ -81,20 +81,23 @@ export interface SignBlindCspBallotsOptions {
 }
 
 /**
- * One question's outcome. Same shape as the plain `SignBatchResult`, so callers
- * branch on `signature` regardless of which flow produced it: exactly one of
- * `signature` and `code` is set.
+ * One question's outcome. Branch on `signature`: exactly one of `signature`
+ * and `code` is set. On success, `proofType` and `weight` are always present;
+ * `weightKey` and `weightCertificate` accompany an `ECDSA_BLIND` signature.
+ *
+ * After checking `result.signature && result.proofType`, the success fields
+ * satisfy `CspSignatureResult` and can be passed directly as `csp` to
+ * `buildVoteTransaction`.
  */
 export interface BlindCspResult {
   upstreamId: string
   /** Unblinded 96-byte blind signature (hex), on success. */
   signature?: string
-  /** Weight the CSP authorized — feed it back as `cspWeight`, unchanged. */
+  /** Weight the CSP authorized — pass back unchanged; it is hashed into the key salt. */
   weight?: string
   /**
-   * Proof type the CSP named for the signature, on success: `ECDSA_BLIND` on an
-   * `OFF_CHAIN_CA_V3_BLIND` election, `ECDSA_BLIND_PIDSALTED` on a legacy one,
-   * absent from a CSP that predates per-election keys.
+   * Proof type the CSP named for the signature: `ECDSA_BLIND` on an
+   * `OFF_CHAIN_CA_V3_BLIND` election, `ECDSA_BLIND_PIDSALTED` on a legacy one.
    */
   proofType?: CspProofType
   /** Hex weight key, on an `ECDSA_BLIND` success. */
@@ -111,11 +114,8 @@ export interface BlindCspResult {
  *
  * Two rounds: the CSP issues a blind point per election, the client blinds the
  * CA bundle it will later put on chain, the CSP signs bytes it cannot read, the
- * client unblinds. What comes back is a `ProofCA` signature to pass to
- * `buildVoteTransaction` with the options `cspProofOptions(result,
- * ProofCA_Type.ECDSA_BLIND_PIDSALTED)` returns and `cspWeight` set to the
- * returned `weight` — the weight picks the signing key, so altering it
- * invalidates the signature.
+ * client unblinds. On success, pass the result directly as `csp` to
+ * `buildVoteTransaction` after checking `result.signature && result.proofType`.
  *
  * The blinding factors never leave this function, which is the whole point: the
  * CSP cannot link the authorization it granted to the ballot that appears on

@@ -6,11 +6,23 @@ import { concatBytes, utf8ToBytes } from '@noble/hashes/utils'
 import { BallotEncryptor } from './ballot-encryptor'
 import { EphemeralSigner } from './ephemeral-signer'
 import { fromHex, strip0x, toHex } from './hex'
-import { buildVoteTransaction } from './vote-transaction'
+import { buildVoteTransaction, type BuildVoteTransactionOptions } from './vote-transaction'
+import type { CspSignatureResult } from './csp-proof'
 
 const PROCESS_ID = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2'
 const CHAIN_ID = 'test'
 const CSP_SIG = 'ab'.repeat(64) // placeholder 64-byte CSP signature
+const PLAIN_CSP: CspSignatureResult = { signature: CSP_SIG, proofType: 'ECDSA_PIDSALTED' }
+
+/** Shorthand: minimal base options with a plain ECDSA_PIDSALTED CSP result. */
+const base = (signer: EphemeralSigner, extra?: Partial<BuildVoteTransactionOptions>): BuildVoteTransactionOptions => ({
+  processId: PROCESS_ID,
+  choices: [1],
+  chainId: CHAIN_ID,
+  signer,
+  csp: PLAIN_CSP,
+  ...extra,
+})
 
 function decodeVote(hex: string): { vote: VoteEnvelope; signedTx: ReturnType<typeof SignedTx.decode> } {
   const signedTx = SignedTx.decode(fromHex(hex))
@@ -37,8 +49,7 @@ describe('buildVoteTransaction', () => {
       choices: [1, 0, 2],
       chainId: CHAIN_ID,
       signer,
-      cspSignature: CSP_SIG,
-      cspWeight: '2a',
+      csp: { signature: CSP_SIG, weight: '2a', proofType: 'ECDSA_PIDSALTED' },
     })
     const { vote } = decodeVote(out)
 
@@ -58,7 +69,7 @@ describe('buildVoteTransaction', () => {
       choices: [3, 1],
       chainId: CHAIN_ID,
       signer,
-      cspSignature: CSP_SIG,
+      csp: PLAIN_CSP,
     })
     const { vote } = decodeVote(out)
     const pkg = JSON.parse(new TextDecoder().decode(vote.votePackage))
@@ -73,7 +84,7 @@ describe('buildVoteTransaction', () => {
       choices: [1],
       chainId: CHAIN_ID,
       signer,
-      cspSignature: CSP_SIG,
+      csp: PLAIN_CSP,
     })
     const { vote, signedTx } = decodeVote(out)
     expect(vote).toBeDefined()
@@ -92,7 +103,7 @@ describe('buildVoteTransaction', () => {
       choices: [2],
       chainId: CHAIN_ID,
       signer,
-      cspSignature: CSP_SIG,
+      csp: PLAIN_CSP,
       encryptionKeys: [{ index: 0, key: toHex(recipient.publicKey) }],
     })
     const { vote } = decodeVote(out)
@@ -103,21 +114,36 @@ describe('buildVoteTransaction', () => {
   })
 
   it('carries the memo as UTF-8 envelope bytes, absent by default', () => {
-    const base = { processId: PROCESS_ID, choices: [1], chainId: CHAIN_ID, signer, cspSignature: CSP_SIG }
+    const opts = base(signer)
 
-    const { vote: without } = decodeVote(buildVoteTransaction(base))
+    const { vote: without } = decodeVote(buildVoteTransaction(opts))
     expect(without.memo).toBeUndefined()
 
-    const { vote: withMemo } = decodeVote(buildVoteTransaction({ ...base, memo: 'Other: neither ★' }))
+    const { vote: withMemo } = decodeVote(buildVoteTransaction({ ...opts, memo: 'Other: neither ★' }))
     expect(new TextDecoder().decode(withMemo.memo!)).toBe('Other: neither ★')
   })
 
   it('rejects a memo over 256 UTF-8 bytes — bytes, not characters', () => {
-    const base = { processId: PROCESS_ID, choices: [1], chainId: CHAIN_ID, signer, cspSignature: CSP_SIG }
+    const opts = base(signer)
 
     // 100 characters, but '€' is 3 UTF-8 bytes → 300 bytes.
-    expect(() => buildVoteTransaction({ ...base, memo: '€'.repeat(100) })).toThrow('caps it at 256')
+    expect(() => buildVoteTransaction({ ...opts, memo: '€'.repeat(100) })).toThrow('caps it at 256')
     // 256 single-byte characters is exactly at the cap.
-    expect(() => buildVoteTransaction({ ...base, memo: 'a'.repeat(256) })).not.toThrow()
+    expect(() => buildVoteTransaction({ ...opts, memo: 'a'.repeat(256) })).not.toThrow()
+  })
+
+  it('throws on an unknown proof type', () => {
+    expect(() =>
+      buildVoteTransaction(base(new EphemeralSigner(), { csp: { signature: CSP_SIG, proofType: 'UNKNOWN' as never } })),
+    ).toThrow('Unknown CSP proof type UNKNOWN')
+  })
+
+  it('throws on a result without a signature or a proof type', () => {
+    expect(() => buildVoteTransaction(base(new EphemeralSigner(), { csp: { proofType: 'ECDSA' } }))).toThrow(
+      'has no signature',
+    )
+    expect(() => buildVoteTransaction(base(new EphemeralSigner(), { csp: { signature: CSP_SIG } }))).toThrow(
+      'has no proof type',
+    )
   })
 })

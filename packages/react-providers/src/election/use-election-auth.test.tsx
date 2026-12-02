@@ -342,6 +342,7 @@ describe('useElectionAuth', () => {
               upstreamId: b.upstreamId,
               signature: 'ab'.repeat(65),
               weight: '2a',
+              proofType: 'ECDSA_PIDSALTED',
             })),
           })
         }),
@@ -360,8 +361,8 @@ describe('useElectionAuth', () => {
       expect(batches[0].map((b) => b.upstreamId)).toEqual(['aa'.repeat(32), 'bb'.repeat(32)])
       expect(batches[0].map((b) => b.address)).toEqual(['0x' + '11'.repeat(20), '0x' + '22'.repeat(20)])
       expect(signed).toEqual([
-        { electionId: 'aa'.repeat(32), signature: 'ab'.repeat(65), weight: '2a' },
-        { electionId: 'bb'.repeat(32), signature: 'ab'.repeat(65), weight: '2a' },
+        { electionId: 'aa'.repeat(32), signature: 'ab'.repeat(65), weight: '2a', proofType: 'ECDSA_PIDSALTED' },
+        { electionId: 'bb'.repeat(32), signature: 'ab'.repeat(65), weight: '2a', proofType: 'ECDSA_PIDSALTED' },
       ])
     })
 
@@ -371,8 +372,8 @@ describe('useElectionAuth', () => {
           HttpResponse.json({
             // Deliberately NOT in request order.
             signatures: [
-              { upstreamId: 'bb'.repeat(32), signature: 'b2'.repeat(65), weight: '2a' },
-              { upstreamId: 'aa'.repeat(32), signature: 'a1'.repeat(65), weight: '2a' },
+              { upstreamId: 'bb'.repeat(32), signature: 'b2'.repeat(65), weight: '2a', proofType: 'ECDSA_PIDSALTED' },
+              { upstreamId: 'aa'.repeat(32), signature: 'a1'.repeat(65), weight: '2a', proofType: 'ECDSA_PIDSALTED' },
             ],
           }),
         ),
@@ -396,7 +397,7 @@ describe('useElectionAuth', () => {
           HttpResponse.json({
             // Only the SECOND ballot came back; zipping would hand its
             // signature to the first question.
-            signatures: [{ upstreamId: 'bb'.repeat(32), signature: 'b2'.repeat(65), weight: '2a' }],
+            signatures: [{ upstreamId: 'bb'.repeat(32), signature: 'b2'.repeat(65), weight: '2a', proofType: 'ECDSA_PIDSALTED' }],
           }),
         ),
       )

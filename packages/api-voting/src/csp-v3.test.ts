@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { signBlindCspBallots, type BlindCspApiClient } from './blind-csp'
 import { blindMessageFromBundle } from './blind-secp256k1'
 import { deserializeBlindSignature, verify } from './blind-secp256k1.testkit'
-import { cspProofOptions } from './csp-proof'
+import { cspProofOptions, type CspSignatureResult } from './csp-proof'
 import { certMessage, mockV3Csp } from './csp-v3.testkit'
 import { EphemeralSigner } from './ephemeral-signer'
 import { fromHex, toHex } from './hex'
@@ -56,33 +56,28 @@ const v3BlindClient: BlindCspApiClient = {
 }
 
 describe('cspProofOptions', () => {
-  it('falls back to the salted type when the CSP names none', () => {
-    expect(cspProofOptions({}, ProofCA_Type.ECDSA_BLIND_PIDSALTED)).toEqual({
-      proofType: ProofCA_Type.ECDSA_BLIND_PIDSALTED,
-    })
-    expect(cspProofOptions({}, ProofCA_Type.ECDSA_PIDSALTED)).toEqual({ proofType: ProofCA_Type.ECDSA_PIDSALTED })
-  })
-
-  it('uses the type the CSP names over the fallback', () => {
-    expect(cspProofOptions({ proofType: 'ECDSA' }, ProofCA_Type.ECDSA_PIDSALTED)).toEqual({
-      proofType: ProofCA_Type.ECDSA,
-    })
-    expect(cspProofOptions({ proofType: 'ECDSA_PIDSALTED' }, ProofCA_Type.ECDSA_BLIND_PIDSALTED)).toEqual({
+  it('maps every known proof type to the correct ProofCA_Type', () => {
+    const sig = 'ab'.repeat(65)
+    expect(cspProofOptions({ signature: sig, proofType: 'ECDSA' })).toEqual({ proofType: ProofCA_Type.ECDSA })
+    expect(cspProofOptions({ signature: sig, proofType: 'ECDSA_PIDSALTED' })).toEqual({
       proofType: ProofCA_Type.ECDSA_PIDSALTED,
     })
+    expect(cspProofOptions({ signature: sig, proofType: 'ECDSA_BLIND_PIDSALTED' })).toEqual({
+      proofType: ProofCA_Type.ECDSA_BLIND_PIDSALTED,
+    })
     expect(
-      cspProofOptions({ proofType: 'ECDSA_BLIND', weightKey: '02aa', weightCertificate: 'bb' }, ProofCA_Type.ECDSA_PIDSALTED),
+      cspProofOptions({ signature: sig, proofType: 'ECDSA_BLIND', weightKey: '02aa', weightCertificate: 'bb' }),
     ).toEqual({ proofType: ProofCA_Type.ECDSA_BLIND, weightCertificate: { weightKey: '02aa', signature: 'bb' } })
   })
 
   it('refuses results that would build a vote the chain rejects', () => {
-    const fallback = ProofCA_Type.ECDSA_PIDSALTED
-    expect(() => cspProofOptions({ proofType: 'ECDSA_BLIND' }, fallback)).toThrow('without its weight certificate')
-    expect(() => cspProofOptions({ proofType: 'ECDSA', weightKey: '02aa', weightCertificate: 'bb' }, fallback)).toThrow(
-      'weight certificate with a ECDSA signature',
-    )
-    expect(() => cspProofOptions({ weightKey: '02aa', weightCertificate: 'bb' }, fallback)).toThrow('without a proof type')
-    expect(() => cspProofOptions({ proofType: 'toString' as never }, fallback)).toThrow('Unknown CSP proof type')
+    const sig = 'ab'.repeat(65)
+    expect(() => cspProofOptions({ signature: sig, proofType: 'ECDSA_BLIND' })).toThrow('without its weight certificate')
+    expect(() =>
+      cspProofOptions({ signature: sig, proofType: 'ECDSA', weightKey: '02aa', weightCertificate: 'bb' }),
+    ).toThrow('weight certificate with a ECDSA signature')
+    expect(() => cspProofOptions({ signature: sig, proofType: 'toString' as never })).toThrow('Unknown CSP proof type')
+    expect(() => cspProofOptions({ signature: sig } as never)).toThrow('has no proof type')
   })
 })
 
@@ -95,9 +90,7 @@ describe('buildVoteTransaction on per-election CSP keys', () => {
       choices: [0],
       chainId: CHAIN_ID,
       signer,
-      cspSignature: mockV3Csp.signBundle(ELECTION, bundle),
-      cspWeight: WEIGHT,
-      ...cspProofOptions({ proofType: 'ECDSA' }, ProofCA_Type.ECDSA_PIDSALTED),
+      csp: { signature: mockV3Csp.signBundle(ELECTION, bundle), weight: WEIGHT, proofType: 'ECDSA' },
     })
 
     const ca = proofOnChain(txPayload)
@@ -107,15 +100,19 @@ describe('buildVoteTransaction on per-election CSP keys', () => {
     expect(recoverSigner(onChainBundle, new Uint8Array(ca.signature))).toBe(mockV3Csp.ecdsaRoot(ELECTION))
   })
 
-  it('defaults to ECDSA_BLIND and encodes the certificate when one is given', () => {
+  it('builds an ECDSA_BLIND proof and encodes the weight certificate', () => {
     const txPayload = buildVoteTransaction({
       processId: ELECTION,
       choices: [0],
       chainId: CHAIN_ID,
       signer: new EphemeralSigner(),
-      cspSignature: 'ab'.repeat(96),
-      cspWeight: WEIGHT,
-      weightCertificate: { weightKey: '02' + '11'.repeat(32), signature: '22'.repeat(65) },
+      csp: {
+        signature: 'ab'.repeat(96),
+        weight: WEIGHT,
+        proofType: 'ECDSA_BLIND',
+        weightKey: '02' + '11'.repeat(32),
+        weightCertificate: '22'.repeat(65),
+      },
     })
     const ca = proofOnChain(txPayload)
     expect(ca.type).toBe(ProofCA_Type.ECDSA_BLIND)
@@ -123,27 +120,30 @@ describe('buildVoteTransaction on per-election CSP keys', () => {
     expect(toHex(ca.weightCertificate!.signature)).toBe('22'.repeat(65))
   })
 
-  it('refuses a certificate on any other proof type', () => {
+  it('refuses a weight certificate on a non-ECDSA_BLIND proof type', () => {
     expect(() =>
       buildVoteTransaction({
         processId: ELECTION,
         choices: [0],
         chainId: CHAIN_ID,
         signer: new EphemeralSigner(),
-        cspSignature: 'ab'.repeat(96),
-        proofType: ProofCA_Type.ECDSA_BLIND_PIDSALTED,
-        weightCertificate: { weightKey: '02' + '11'.repeat(32), signature: '22'.repeat(65) },
+        csp: {
+          signature: 'ab'.repeat(96),
+          proofType: 'ECDSA_BLIND_PIDSALTED',
+          weightKey: '02' + '11'.repeat(32),
+          weightCertificate: '22'.repeat(65),
+        },
       }),
-    ).toThrow('only valid on an ECDSA_BLIND proof')
+    ).toThrow('weight certificate with a ECDSA_BLIND_PIDSALTED signature')
   })
 
-  it('leaves the certificate out of a legacy proof', () => {
+  it('builds a legacy ECDSA_PIDSALTED proof without a certificate', () => {
     const txPayload = buildVoteTransaction({
       processId: ELECTION,
       choices: [0],
       chainId: CHAIN_ID,
       signer: new EphemeralSigner(),
-      cspSignature: 'ab'.repeat(65),
+      csp: { signature: 'ab'.repeat(65), proofType: 'ECDSA_PIDSALTED' },
     })
     const ca = proofOnChain(txPayload)
     expect(ca.type).toBe(ProofCA_Type.ECDSA_PIDSALTED)
@@ -165,14 +165,14 @@ describe('signBlindCspBallots on an OFF_CHAIN_CA_V3_BLIND election', () => {
     expect(fromHex(result.weightKey!).length).toBe(33)
     expect(fromHex(result.weightCertificate!).length).toBe(65)
 
+    // After narrowing, result satisfies CspSignatureResult and passes as csp directly.
+    if (!result.signature || !result.proofType) throw new Error('expected a successful result')
     const txPayload = buildVoteTransaction({
       processId: ELECTION,
       choices: [0],
       chainId: CHAIN_ID,
       signer,
-      cspSignature: result.signature!,
-      cspWeight: result.weight,
-      ...cspProofOptions(result, ProofCA_Type.ECDSA_BLIND_PIDSALTED),
+      csp: result,
     })
 
     // what the chain checks: the blind signature under the weight key, over the bundle on chain...

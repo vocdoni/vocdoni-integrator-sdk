@@ -166,7 +166,7 @@ for (const [i, status] of votable.entries()) {
   const selections = SELECTIONS_BY_QUESTION[status.questionId]
 
   const signed = signatureByElection.get(upstreamId)
-  if (!signed?.signature) {
+  if (!signed?.signature || !signed.proofType) {
     // e.g. already_consumed (terminal) or sign_failed (retry the batch call).
     console.warn(`CSP refused question ${status.questionId}: ${signed?.code ?? 'no result'} ${signed?.error ?? ''}`)
     continue
@@ -198,8 +198,7 @@ for (const [i, status] of votable.entries()) {
     chainId: CHAIN_ID,
     choices,
     signer: signers[i],
-    cspSignature: signed.signature,
-    cspWeight: signed.weight,
+    csp: signed,
   })
 
   const job = await client.jobs.waitFor(jobId, { timeoutMs: 90_000 })

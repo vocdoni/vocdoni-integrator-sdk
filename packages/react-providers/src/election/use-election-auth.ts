@@ -24,8 +24,8 @@ export interface ElectionSignResult {
   signature: string
   /** Hex-encoded census weight the CSP signed with. */
   weight?: string
-  /** Proof type the CSP named for the signature (see `cspProofOptions`). */
-  proofType?: CspProofType
+  /** Proof type the CSP named for the signature. */
+  proofType: CspProofType
 }
 
 /** One question's ballot in a {@link ElectionAuthContextValue.signBatch} call. */
@@ -39,18 +39,19 @@ export interface ElectionSignBatchBallot {
 /**
  * One question's outcome in a batch sign — exactly one of `signature` and
  * `code` is set, so a failure for one question never fails the others.
+ *
+ * A successful result goes as is as `csp` to `buildVoteTransaction`.
  */
 export interface ElectionSignBatchResult {
   /** The question's on-chain election id (its `upstreamId`). */
   electionId: string
-  /** CSP signature (hex) to pass as `cspSignature`, on success. */
+  /** CSP signature (hex), on success. */
   signature?: string
-  /** Weight the CSP authorized — pass it back as `cspWeight`, unchanged. */
+  /** Weight the CSP authorized — pass back unchanged; it is hashed into the key salt. */
   weight?: string
   /**
-   * Proof type the CSP named for the signature, with the weight key and
-   * certificate of an `ECDSA_BLIND` one. `cspProofOptions` turns them into the
-   * `buildVoteTransaction` options.
+   * Proof type the CSP named for the signature. For an `ECDSA_BLIND` signature
+   * the weight key and certificate accompany it.
    */
   proofType?: CspProofType
   weightKey?: string
@@ -106,10 +107,7 @@ export interface ElectionAuthContextValue {
    * the plain batch sign. Either way the results come back in request order,
    * with per-question failures reported inline rather than thrown.
    *
-   * Spend each result as the proof `cspProofOptions(result, fallback)` names,
-   * with `cspWeight` set to the returned `weight`; the fallback is
-   * `ProofCA_Type.ECDSA_BLIND_PIDSALTED` for an anonymous census and
-   * `ProofCA_Type.ECDSA_PIDSALTED` otherwise.
+   * Pass each successful result as `csp` to `buildVoteTransaction`.
    */
   signBatch(ballots: ElectionSignBatchBallot[]): Promise<ElectionSignBatchResult[]>
   /** Clear all auth/voter state. */
@@ -246,6 +244,7 @@ export function useVoterSession(
       }
       const res = await client.elections.sign(id, { authToken, electionId, payload: address })
       if (!res.signature) throw new Error('Process sign did not return a signature')
+      if (!res.proofType) throw new Error('Process sign did not return a proof type')
       return { signature: res.signature, weight: res.weight, proofType: res.proofType }
     },
     [client, id, authToken, process],
@@ -284,17 +283,20 @@ export function useVoterSession(
       const byElection = new Map(res.signatures.map((s) => [s.upstreamId, s]))
       return ballots.map((b) => {
         const signed = byElection.get(b.electionId)
+        if (!signed?.signature) {
+          return {
+            electionId: b.electionId,
+            code: signed?.code,
+            error: signed?.error ?? 'the CSP returned no result for this question',
+          }
+        }
         return {
           electionId: b.electionId,
-          signature: signed?.signature,
-          weight: signed?.weight,
-          proofType: signed?.proofType,
-          weightKey: signed?.weightKey,
-          weightCertificate: signed?.weightCertificate,
-          code: signed?.code,
-          error: signed?.signature
-            ? undefined
-            : (signed?.error ?? 'the CSP returned no result for this question'),
+          signature: signed.signature,
+          weight: signed.weight,
+          proofType: signed.proofType,
+          weightKey: signed.weightKey,
+          weightCertificate: signed.weightCertificate,
         }
       })
     },

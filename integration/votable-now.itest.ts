@@ -181,8 +181,7 @@ suite('votable-now contract (live)', () => {
         choices: encodeQuestionBallot(openQ, [1]),
         chainId: info.chainId!,
         signer: openSigner,
-        cspSignature: openSign!.signature!,
-        cspWeight: openSign!.weight,
+        csp: openSign!,
       })
       await voterClient.jobs.waitFor(jobId, { timeoutMs: 90000, intervalMs: 2000 })
 

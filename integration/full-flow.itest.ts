@@ -1,5 +1,5 @@
 import type { OrgMember, VotingProcessQuestion } from '@vocdoni/api-types'
-import { EphemeralSigner, ProofCA_Type, signBlindCspBallots, VotingClient } from '@vocdoni/api-voting'
+import { EphemeralSigner, signBlindCspBallots, VotingClient } from '@vocdoni/api-voting'
 import { decodeQuestionResults, encodeQuestionBallot, unsatisfiableQuestionReason } from '@vocdoni/ballot'
 import { apiKey, makeAdminClient, makeClient } from './helpers'
 
@@ -654,9 +654,7 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
               choices: encodeQuestionBallot(question!, specFor(p, status.questionId).choices),
               chainId: chainId!,
               signer: signers[i],
-              cspSignature: sign!.signature!,
-              cspWeight: sign!.weight,
-              proofType: p.anonymous ? ProofCA_Type.ECDSA_BLIND_PIDSALTED : undefined,
+              csp: sign!,
               encryptionKeys: question!.secretUntilTheEnd ? question!.encryptionKeys : undefined,
               // Exercise the VoteEnvelope.memo field (proto 1.15.13) live: the
               // chain must accept envelopes that carry it.

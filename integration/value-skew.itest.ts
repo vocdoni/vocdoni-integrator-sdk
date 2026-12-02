@@ -132,8 +132,7 @@ suite('issue #28: sparse single-choice values (live)', () => {
           choices: ballot,
           chainId: info.chainId!,
           signer,
-          cspSignature: sign.signature!,
-          cspWeight: sign.weight,
+          csp: sign,
         })
         const job = await voterClient.jobs.waitFor(jobId, { timeoutMs: 90000, intervalMs: 2000 })
         expect(job.status, `vote relay failed (member ${memberNumber})`).toBe('completed')
@@ -299,8 +298,7 @@ suite('issue #28: sparse single-choice values (live)', () => {
           choices: [wireValue], // hand-rolled on purpose — no codec, no guard
           chainId: info.chainId!,
           signer,
-          cspSignature: sign.signature!,
-          cspWeight: sign.weight,
+          csp: sign,
         })
         try {
           const job = await voterClient.jobs.waitFor(jobId, { timeoutMs: 90000, intervalMs: 2000 })

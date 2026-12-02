@@ -12,10 +12,29 @@ export interface WeightCertificate {
   signature: string
 }
 
-/** What a CSP signature result says about the proof it must be spent as. */
-export interface CspProofFields {
+/**
+ * The full result of a single CSP signature, as returned by the sign
+ * endpoints. `proofType` names how the signature must be spent; for an
+ * `ECDSA_BLIND` election the weight certificate accompanies it. `signature`
+ * and `proofType` are optional only because the endpoint types are: building
+ * a vote from a result without them throws.
+ */
+export interface CspSignatureResult {
+  /** Hex CSP signature (65 bytes plain, 96 bytes blind). */
+  signature?: string
+  /** Hex-encoded census weight the CSP signed with, if any. */
+  weight?: string
+  /** Proof type the CSP named — determines how the vote is built. */
   proofType?: CspProofType
+  /**
+   * Hex compressed public key (33 bytes) that blind-signed the ballot, on an
+   * `ECDSA_BLIND` election.
+   */
   weightKey?: string
+  /**
+   * Hex 65-byte certificate of `weightKey` for this election and weight,
+   * on an `ECDSA_BLIND` election.
+   */
   weightCertificate?: string
 }
 
@@ -36,19 +55,15 @@ const PROOF_TYPES: Record<CspProofType, ProofCA_Type> = {
  * The proof type, and for `ECDSA_BLIND` the weight certificate, to build a
  * vote with from one CSP signature result.
  *
- * The CSP names the proof type of every signature, because it depends on the
- * census origin of each question's election. A CSP that does not name it signs
- * only the salted proof types, so `fallback` applies: `ECDSA_BLIND_PIDSALTED`
- * for an anonymous census, `ECDSA_PIDSALTED` otherwise. An unknown name, or an
- * `ECDSA_BLIND` result without its certificate, throws: either would build a
- * vote the chain rejects.
+ * The CSP names the proof type of every signature — it depends on the census
+ * origin of each question's election. An unknown proof type, or an `ECDSA_BLIND`
+ * result without its certificate, throws: either would build a vote the chain
+ * rejects.
  */
-export function cspProofOptions(result: CspProofFields, fallback: ProofCA_Type): CspProofOptions {
-  if (result.proofType === undefined) {
-    if (result.weightKey || result.weightCertificate) {
-      throw new Error('The CSP returned a weight certificate without a proof type')
-    }
-    return { proofType: fallback }
+export function cspProofOptions(result: CspSignatureResult): CspProofOptions {
+  // JavaScript callers can still pass a result without it, e.g. from a SaaS that predates it
+  if (!result.proofType) {
+    throw new Error('The CSP sign result has no proof type: pass the whole result the CSP returned')
   }
   if (!Object.hasOwn(PROOF_TYPES, result.proofType)) {
     throw new Error(`Unknown CSP proof type ${result.proofType}`)
