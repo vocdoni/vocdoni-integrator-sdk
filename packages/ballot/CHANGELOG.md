@@ -1,5 +1,12 @@
 # @vocdoni/ballot
 
+## 1.4.2
+
+### Patch Changes
+
+- Updated dependencies [8b29aef]
+  - @vocdoni/api-types@2.7.0
+
 ## 1.4.1
 
 ### Patch Changes
