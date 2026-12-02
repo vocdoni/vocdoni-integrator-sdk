@@ -1,5 +1,13 @@
 # @vocdoni/api-client
 
+## 2.8.2
+
+### Patch Changes
+
+- Updated dependencies [8b29aef]
+  - @vocdoni/api-types@2.7.0
+  - @vocdoni/ballot@1.4.2
+
 ## 2.8.1
 
 ### Patch Changes
