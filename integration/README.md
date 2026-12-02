@@ -18,6 +18,7 @@ real API.
 - [Pinning upstream commits](#pinning-upstream-commits)
 - [What it covers](#what-it-covers)
 - [Pay-per-process billing (`payg.itest.ts`)](#pay-per-process-billing-paygitestts)
+- [Votable-now contract (`votable-now.itest.ts`)](#votable-now-contract-votable-nowitestts)
 - [Configuration](#configuration)
 
 ## Why one suite
@@ -201,6 +202,15 @@ the per-draft price quote, the managed org's spend cap (set, listed, and a
 publish refused with `40183` before any debit), and the public `/pricing`
 calculator. It publishes nothing that spends money and cleans up its managed org
 at the end.
+
+## Votable-now contract (`votable-now.itest.ts`)
+
+Pins the backend behaviour behind the react provider's `vote()` pre-check on a
+plain census with three open questions. `check` reports `votableNow` with a
+`reason` per question once one is ended (`closed`) and one is paused
+(`paused`), with `canVote` still true for the eligible voter. A `sign-batch`
+naming all three is refused whole with 401, and the open question then signs and
+votes alone, which shows the refused batch consumed nothing.
 
 The suite creates a managed org first and finds the integrator org from
 `INTEGRATION_ORG_ADDRESS`, or else from the new org's `managedBy`. If neither
