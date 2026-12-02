@@ -48,7 +48,7 @@ import { ClientProvider, useClient } from '@vocdoni/react-providers'
 
 // Setup
 <ClientProvider
-  apiUrl="https://saas-api.vocdoni.net"
+  apiUrl="https://saas-api-lts.vocdoni.net"
   authToken={() => myStore.getJwt()}  // optional; re-evaluated per request
 >
   ...
@@ -402,7 +402,6 @@ Key election components (all from `@vocdoni/react-components`):
 | `<VoteWeight />` | Voter's census weight |
 | `<ElectionResults />` | Results histogram; respects `secretUntilTheEnd`; renders the abstain row only when it is meaningful |
 | `<Voted />` | The voter's vote ids — one line per voted question, each linked to the explorer |
-| `<ElectionEnvelope />` | Vote envelope / nullifier display |
 | `<CspAuth />` | The voter's identify flow: an Identify button opening a modal (census fields, then the one-time code when the census has 2FA), or a Logout button once connected. Renders nothing until the election loads. See below |
 
 **CSP voter identify — `<CspAuth />` and `<CspAuthSession />`.** `<CspAuth />` asks for
@@ -584,7 +583,7 @@ it into wire ranks on submit (`encodeQuestionSelections`, which owns a
 transposition that would otherwise be written out at every call site). Submitting is
 blocked until every option is placed (`questionSelectionRange` reports `{min: n, max: n}`): a
 ranked protocol leaves exactly one rank per option, so a partial ranking repeats a
-value and the chain discards the whole ballot while still counting the envelope.
+value and the chain rejects the ballot (a `secretUntilTheEnd` one is counted, then discarded at tally).
 
 Note that `<ElectionResults />` shows the **Borda score** for such a question, not a
 voter count — same as it already does for budget/quadratic amounts.
@@ -675,7 +674,7 @@ function VotingForm() {
 export function App() {
   return (
     <QueryClientProvider client={qc}>
-      <ClientProvider apiUrl="https://saas-api.vocdoni.net">
+      <ClientProvider apiUrl="https://saas-api-lts.vocdoni.net">
         <ElectionProvider id="<processMongoId>">
           <VoterAuth />
           <VotingForm />
