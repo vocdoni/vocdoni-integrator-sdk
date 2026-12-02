@@ -1050,6 +1050,19 @@ export interface CheckMembershipRequest {
   electionId?: string
 }
 
+/** Why a question is not votable now, set only when {@link ProcessQuestionStatus.votableNow} is false. */
+export type QuestionNotVotableReason =
+  | 'not_in_census'
+  | 'not_eligible'
+  | 'zero_weight'
+  | 'not_published'
+  | 'canceled'
+  | 'closed'
+  | 'signature_limit_reached'
+  | 'not_started'
+  | 'paused'
+  | 'unavailable'
+
 /** One question's eligibility/vote status in {@link ProcessCheckResponse}. */
 export interface ProcessQuestionStatus {
   questionId: string
@@ -1070,6 +1083,14 @@ export interface ProcessQuestionStatus {
    * census. Absent on a backend that predates it.
    */
   hasSigned?: boolean
+  /**
+   * Whether a sign request made now would pass every CSP check, so the question
+   * can be voted right now. `false` only when it cannot (see {@link reason}).
+   * Absent on a backend that predates it: unknown, not `false`.
+   */
+  votableNow?: boolean
+  /** Why {@link votableNow} is `false`. Set only then. Absent on a backend that predates it. */
+  reason?: QuestionNotVotableReason | (string & {})
 }
 
 /**

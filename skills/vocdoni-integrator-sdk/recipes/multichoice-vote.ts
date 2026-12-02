@@ -136,6 +136,10 @@ const votable = check.questions.filter((status) => {
     console.log(`Cannot vote on question ${status.questionId} (ineligible or already voted) — skipping`)
     return false
   }
+  if (status.votableNow === false) {
+    console.log(`Question ${status.questionId} not votable now (${status.reason ?? 'unknown reason'}) — skipping`)
+    return false
+  }
   return true
 })
 

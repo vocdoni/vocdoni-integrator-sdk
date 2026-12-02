@@ -18,6 +18,7 @@ real API.
 - [Pinning upstream commits](#pinning-upstream-commits)
 - [What it covers](#what-it-covers)
 - [Pay-per-process billing (`payg.itest.ts`)](#pay-per-process-billing-paygitestts)
+- [Votable-now contract (`votable-now.itest.ts`)](#votable-now-contract-votable-nowitestts)
 - [Configuration](#configuration)
 
 ## Why one suite
@@ -207,6 +208,16 @@ The suite creates a managed org first and finds the integrator org from
 gives an address it fails. Against a backend that predates #819 the wallet route
 answers 404, and the suite skips every test with a console note instead of
 failing.
+
+## Votable-now contract (`votable-now.itest.ts`)
+
+Pins the backend behaviour behind the react provider's `vote()` pre-check on a
+plain census with three open questions. `check` reports `votableNow` with a
+`reason` per question once one is ended (`closed`) and one is paused
+(`paused`), with `canVote` still true for the eligible voter. A `sign-batch`
+naming the open question with either closed one is refused whole with 401, and
+the open question then signs and votes alone, which shows the refused batches
+consumed nothing.
 
 ## Configuration
 

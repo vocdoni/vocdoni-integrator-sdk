@@ -34,6 +34,7 @@ export {
   PartialVoteError,
   UnconfirmedVoteError,
   useElection,
+  type DroppedQuestion,
   type ElectionContextValue,
   type ElectionProviderBaseProps,
   type ElectionProviderProps,

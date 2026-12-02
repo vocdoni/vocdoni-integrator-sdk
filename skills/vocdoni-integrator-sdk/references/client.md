@@ -178,11 +178,15 @@ await client.elections.resend(processId, { authToken, email: 'voter@example.com'
 // Voter status — census membership, weight and PER-QUESTION eligibility in one
 // call. Ineligibility is belongsToProcess=false with HTTP 200, not an error.
 const { belongsToProcess, questions, weight } = await client.elections.check(processId, { authToken })
-// questions[i] — { questionId, upstreamId, canVote, hasVoted, hasSigned? }
+// questions[i] — { questionId, upstreamId, canVote, hasVoted, hasSigned?, votableNow?, reason? }
 // hasVoted = the vote is on chain; hasSigned = the CSP authorized it (may not be
 // on chain). An anonymous census always reports hasVoted=false: verify its
 // nullifier with verifyVotes(). A backend that predates hasSigned omits it and
 // reports "signed" as hasVoted.
+// votableNow = a sign request made now would pass every CSP check. Absent on a
+// backend that predates it (unknown, not false). reason is set only when it is
+// false: not_in_census | not_eligible | zero_weight | not_published | canceled |
+// closed | signature_limit_reached | not_started | paused | unavailable.
 
 // Get CSP signature over an ephemeral voter address, per question.
 // A question's signing slot is consumed on success — it cannot be signed twice.
@@ -718,7 +722,8 @@ interface QuestionResults {
 // Voter status for a process (client.elections.check)
 interface ProcessCheckResponse {
   belongsToProcess: boolean
-  questions: ProcessQuestionStatus[]  // { questionId, upstreamId?, canVote, hasVoted, hasSigned? }
+  questions: ProcessQuestionStatus[]  // { questionId, upstreamId?, canVote, hasVoted, hasSigned?, votableNow?, reason? }
+                                      // reason: QuestionNotVotableReason | string, set only when votableNow is false
   weight?: string                     // hex census weight
 }
 

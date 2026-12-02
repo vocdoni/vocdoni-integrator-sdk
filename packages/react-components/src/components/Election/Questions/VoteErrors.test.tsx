@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   pendingVotes: {} as Record<string, true>,
   voteStatus: {} as Record<string, string>,
   voterQuestions: [] as Array<{ questionId: string; hasVoted: boolean }>,
+  droppedQuestions: [] as Array<{ questionId: string; reason?: string }>,
   status: 'ONGOING',
 }))
 vi.mock('@vocdoni/react-providers', () => ({
@@ -24,6 +25,7 @@ vi.mock('@vocdoni/react-providers', () => ({
     pendingVotes: state.pendingVotes,
     voteStatus: state.voteStatus,
     voterQuestions: state.voterQuestions,
+    droppedQuestions: state.droppedQuestions,
   }),
 }))
 vi.mock('../../../confirm/useConfirm', () => ({
@@ -64,6 +66,7 @@ beforeEach(() => {
   state.pendingVotes = {}
   state.voteStatus = {}
   state.voterQuestions = []
+  state.droppedQuestions = []
   state.status = 'ONGOING'
 })
 
@@ -319,6 +322,32 @@ describe('a question-by-question vote (#111)', () => {
       ],
       'These questions are not open for voting right now. Try again once they open.',
     ],
+    [
+      'a paused question with its reason',
+      [{ questionId: 'q-0', status: 'PAUSED', reason: 'paused' }],
+      'This question is not open for voting right now. Try again once it opens.',
+    ],
+    [
+      'one running question the check reads not votable (zero_weight)',
+      [{ questionId: 'q-0', status: 'ONGOING', reason: 'zero_weight' }],
+      'This question cannot be voted right now.',
+    ],
+    [
+      'running questions with no reason',
+      [
+        { questionId: 'q-0', status: 'ONGOING' },
+        { questionId: 'q-1', status: 'ONGOING' },
+      ],
+      'These questions cannot be voted right now.',
+    ],
+    [
+      'a paused and a running question not votable (unavailable)',
+      [
+        { questionId: 'q-0', status: 'PAUSED', reason: 'paused' },
+        { questionId: 'q-1', status: 'ONGOING', reason: 'unavailable' },
+      ],
+      'These questions cannot be voted right now.',
+    ],
   ])('words a NoOpenQuestionError for %s', async (_case, questions, text) => {
     const error = new Error('No question open for voting') as Error & { questions: unknown }
     error.name = 'NoOpenQuestionError'
@@ -453,5 +482,74 @@ describe('a question the voter is not eligible for (ineligible)', () => {
     expect(
       await screen.findByText('Your eligibility changed since the ballot was shown. Review your answers and vote again.'),
     ).toBeInTheDocument()
+  })
+})
+
+describe('an answer the last vote did not count (not votable now)', () => {
+  it('tells the voter which question was not counted, by its number', () => {
+    state.election = makeProcess({ questions: twoQuestions })
+    state.droppedQuestions = [{ questionId: state.election.questions[1].id, reason: 'closed' }]
+    renderWithComponents(<ElectionQuestions />)
+
+    const notice = screen.getByText('Your answer to question 2 was not counted: it can no longer be voted.')
+    expect(notice).toHaveAttribute('data-variant', 'form')
+    expect(notice).toHaveAttribute('data-question-id', state.election.questions[1].id)
+    expect(screen.queryByText(/question 1 was not counted/)).toBeNull()
+  })
+
+  it('lists every dropped question in question order', () => {
+    state.election = makeProcess({ questions: twoQuestions })
+    state.droppedQuestions = [
+      { questionId: state.election.questions[1].id, reason: 'paused' },
+      { questionId: state.election.questions[0].id, reason: 'closed' },
+    ]
+    renderWithComponents(<ElectionQuestions />)
+
+    const notices = screen.getAllByText(/was not counted/)
+    expect(notices.map((n) => n.textContent)).toEqual([
+      'Your answer to question 1 was not counted: it can no longer be voted.',
+      'Your answer to question 2 was not counted: it cannot be voted right now.',
+    ])
+  })
+
+  it.each([
+    ['closed', 'Your answer to question 2 was not counted: it can no longer be voted.'],
+    ['canceled', 'Your answer to question 2 was not counted: it can no longer be voted.'],
+    ['paused', 'Your answer to question 2 was not counted: it cannot be voted right now.'],
+    ['zero_weight', 'Your answer to question 2 was not counted: it cannot be voted right now.'],
+    [undefined, 'Your answer to question 2 was not counted: it cannot be voted right now.'],
+  ])('words a dropped question with reason %s', (reason, text) => {
+    state.election = makeProcess({ questions: twoQuestions })
+    state.droppedQuestions = [{ questionId: state.election.questions[1].id, reason }]
+    renderWithComponents(<ElectionQuestions />)
+
+    expect(screen.getByText(text)).toHaveAttribute('data-question-id', state.election.questions[1].id)
+  })
+
+  it('shows no dropped notice while the vote error is shown', async () => {
+    state.election = makeProcess({ questions: twoQuestions })
+    state.droppedQuestions = [{ questionId: state.election.questions[1].id, reason: 'closed' }]
+    state.vote = vi.fn().mockRejectedValue(new Error(NOT_STARTED))
+    const { container } = renderWithComponents(<ElectionQuestions />)
+    expect(screen.getByText(/was not counted/)).toBeInTheDocument()
+
+    submit(container, ['A', 'C'])
+
+    expect(await screen.findByText(/could not be cast/)).toBeInTheDocument()
+    expect(screen.queryByText(/was not counted/)).toBeNull()
+  })
+
+  it('renders no notice when nothing was dropped', () => {
+    state.election = makeProcess({ questions: twoQuestions })
+    renderWithComponents(<ElectionQuestions />)
+    expect(screen.queryByText(/was not counted/)).toBeNull()
+  })
+
+  it('renders the fields when useElection omits droppedQuestions', () => {
+    state.election = makeProcess({ questions: twoQuestions })
+    state.droppedQuestions = undefined as unknown as []
+    renderWithComponents(<ElectionQuestions />)
+    expect(screen.getByLabelText('A')).toBeInTheDocument()
+    expect(screen.queryByText(/was not counted/)).toBeNull()
   })
 })

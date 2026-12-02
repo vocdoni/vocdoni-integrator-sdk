@@ -98,6 +98,10 @@ for (const status of check.questions) {
     console.log(`Already voted on question ${status.questionId} — skipping`)
     continue
   }
+  if (status.votableNow === false) {
+    console.log(`Question ${status.questionId} not votable now (${status.reason ?? 'unknown reason'}) — skipping`)
+    continue
+  }
   const processId = status.upstreamId
   if (!processId) {
     console.warn(`Question ${status.questionId} has no upstreamId yet (not published?) — skipping`)
