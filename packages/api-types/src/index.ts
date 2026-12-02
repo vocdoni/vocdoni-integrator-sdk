@@ -1063,6 +1063,26 @@ export type QuestionNotVotableReason =
   | 'paused'
   | 'unavailable'
 
+/** Why a sign request refused a ballot: the check's reasons, plus a ballot naming no election of the process. */
+export type SignRefusalReason = QuestionNotVotableReason | 'unknown_election'
+
+/** One ballot a sign request refused; `index` is its position in the request. */
+export interface SignRefusal {
+  index: number
+  /** The refused ballot's election id, as sent (hex, no `0x`). */
+  upstreamId: string
+  reason: SignRefusalReason | (string & {})
+}
+
+/**
+ * `data` of a refused `sign`, `sign-batch`, `blind-point` or `blind-sign`: `reason` when the
+ * whole request is refused, `ballots` (every refused ballot, in request order) otherwise. Never both.
+ */
+export interface SignRefusalData {
+  reason?: SignRefusalReason | (string & {})
+  ballots?: SignRefusal[]
+}
+
 /** One question's eligibility/vote status in {@link ProcessCheckResponse}. */
 export interface ProcessQuestionStatus {
   questionId: string
@@ -1518,6 +1538,7 @@ export const ApiErrorCode = {
   VerificationMaxAttempts: 40017, // 400, rate limited, carries RateLimitedData
   AttemptCooldown: 40103, // 401, cooldown between attempts, carries AttemptCooldownData
   ZeroWeightVoter: 40801, // 401, the voter's census weight is zero
+  QuestionChangePending: 40905, // 409, a status or end-date change of the question is being confirmed; retry in a few seconds
 } as const
 
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode]
@@ -1579,15 +1600,19 @@ export interface CensusValidationErrorData {
 
 /**
  * The `data` each error code carries. Codes typed `| undefined` can arrive
- * without data (e.g. 40183 when the backend cannot re-read the wallet).
+ * without data (e.g. 40183 when the backend cannot re-read the wallet). Read a sign
+ * refusal with api-client's `signRefusal()`: it also covers 40037 `unavailable`.
  */
 export interface ApiErrorDataByCode {
+  40001: SignRefusalData | undefined
   40017: RateLimitedData | undefined
+  40018: SignRefusalData | undefined
   40037: CensusValidationErrorData | undefined
   40103: AttemptCooldownData
   40175: InsufficientWalletBalanceData
   40178: PaymentRequiredData | CensusGrowthQuote
   40183: SpendCapReachedData | undefined
+  40801: SignRefusalData | undefined
 }
 
 // ─── Organization members (memberbase) ──────────────────────────────────────────

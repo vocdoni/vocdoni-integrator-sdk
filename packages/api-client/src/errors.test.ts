@@ -2,7 +2,7 @@ import { ApiErrorCode } from '@vocdoni/api-types'
 import { http, HttpResponse } from 'msw'
 import { server } from '../../../mocks/server'
 import { VocdoniApiClient } from './client'
-import { isApiError } from './errors'
+import { isApiError, signRefusal, VocdoniApiError } from './errors'
 
 const BASE_URL = 'http://localhost'
 const ORG = '0xorg'
@@ -22,6 +22,7 @@ describe('typed backend error codes and data', () => {
     expect(ApiErrorCode.AttemptCooldown).toBe(40103)
     expect(ApiErrorCode.ZeroWeightVoter).toBe(40801)
     expect(ApiErrorCode.InvalidData).toBe(40037)
+    expect(ApiErrorCode.QuestionChangePending).toBe(40905)
   })
 
   it('narrows a census-validation 400 to CensusValidationErrorData', async () => {
@@ -113,5 +114,78 @@ describe('typed backend error codes and data', () => {
     if (isApiError(err, ApiErrorCode.VerificationMaxAttempts)) {
       expect(err.data).toBeUndefined()
     }
+  })
+})
+
+describe('signRefusal', () => {
+  const apiErr = (data: unknown, status = 401, code = 40001) => new VocdoniApiError(status, {}, 'refused', code, data)
+
+  it('reads the refused ballots of a sign-batch 401 through the client', async () => {
+    const ballots = [
+      { index: 0, upstreamId: 'aa', reason: 'closed' },
+      { index: 2, upstreamId: 'cc', reason: 'unknown_election' },
+    ]
+    server.use(
+      http.post(`${BASE_URL}/processes/${PROCESS_ID}/sign-batch`, () =>
+        HttpResponse.json({ error: 'refused', code: 40001, data: { ballots } }, { status: 401 }),
+      ),
+    )
+    const client = new VocdoniApiClient({ apiUrl: BASE_URL })
+    const err = await client.elections
+      .signBatch(PROCESS_ID, { authToken: 't', ballots: [{ upstreamId: 'aa', address: '0x01' }] })
+      .catch((e: unknown) => e)
+
+    expect(signRefusal(err)).toEqual({ ballots })
+    if (isApiError(err, 40001)) expect(err.data?.ballots).toEqual(ballots)
+  })
+
+  it.each([
+    ['not_in_census', 401, 40001],
+    ['not_in_census', 404, 40018],
+    ['zero_weight', 401, 40801],
+    ['unavailable', 400, 40037],
+  ])('reads a whole-request reason %s (%i %i)', (reason, status, code) => {
+    expect(signRefusal(apiErr({ reason }, status, code))).toEqual({ reason })
+  })
+
+  it.each([
+    ['no data', undefined],
+    ['null data', null],
+    ['a string', 'refused'],
+    ['an empty object', {}],
+    ['an empty reason', { reason: '' }],
+    ['a numeric reason', { reason: 7 }],
+    ['ballots not an array', { ballots: { index: 0 } }],
+    ['census validation data', { memberIds: null, duplicates: null, missingData: null, notFound: null }],
+  ])('returns undefined for %s', (_case, data) => {
+    expect(signRefusal(apiErr(data))).toBeUndefined()
+  })
+
+  it('returns undefined for anything that is not a VocdoniApiError', () => {
+    expect(signRefusal(new Error('x'))).toBeUndefined()
+    expect(signRefusal({ data: { reason: 'closed' } })).toBeUndefined()
+    expect(signRefusal(undefined)).toBeUndefined()
+  })
+
+  it('skips malformed ballot entries and keeps the well-formed ones', () => {
+    const good = { index: 1, upstreamId: 'bb', reason: 'paused' }
+    const data = {
+      ballots: [
+        null,
+        'x',
+        { index: -1, upstreamId: 'aa', reason: 'closed' },
+        { index: 0.5, upstreamId: 'aa', reason: 'closed' },
+        { index: '0', upstreamId: 'aa', reason: 'closed' },
+        { index: 0, upstreamId: 5, reason: 'closed' },
+        { index: 0, upstreamId: 'aa' },
+        { index: 0, upstreamId: 'aa', reason: '' },
+        good,
+      ],
+    }
+    expect(signRefusal(apiErr(data))).toEqual({ ballots: [good] })
+  })
+
+  it('keeps an empty ballots list when every entry is malformed', () => {
+    expect(signRefusal(apiErr({ ballots: [{ index: 'x' }] }))).toEqual({ ballots: [] })
   })
 })

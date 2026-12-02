@@ -1,4 +1,10 @@
-import type { ApiErrorDataByCode, CensusGrowthQuote, PaymentRequiredData } from '@vocdoni/api-types'
+import type {
+  ApiErrorDataByCode,
+  CensusGrowthQuote,
+  PaymentRequiredData,
+  SignRefusal,
+  SignRefusalData,
+} from '@vocdoni/api-types'
 import { isResponseError, ResponseError } from 'up-fetch'
 
 export class VocdoniApiError extends Error {
@@ -86,4 +92,29 @@ export function isCensusGrowthQuote(
   data: PaymentRequiredData | CensusGrowthQuote,
 ): data is CensusGrowthQuote {
   return 'dueCents' in data
+}
+
+/**
+ * Why a sign request (`sign`, `sign-batch`, `blind-point`, `blind-sign`) was refused, read from
+ * the error's `data`; `undefined` when it carries none (e.g. an older backend). Malformed ballot
+ * entries are skipped, so `ballots` may be shorter than what the backend sent, or empty.
+ */
+export function signRefusal(err: unknown): SignRefusalData | undefined {
+  if (!(err instanceof VocdoniApiError) || typeof err.data !== 'object' || err.data === null) return undefined
+  const { reason, ballots } = err.data as { reason?: unknown; ballots?: unknown }
+  const out: SignRefusalData = {}
+  if (typeof reason === 'string' && reason) out.reason = reason
+  if (Array.isArray(ballots)) {
+    out.ballots = ballots.filter(
+      (b): b is SignRefusal =>
+        typeof b === 'object' &&
+        b !== null &&
+        Number.isInteger(b.index) &&
+        b.index >= 0 &&
+        typeof b.upstreamId === 'string' &&
+        typeof b.reason === 'string' &&
+        b.reason !== '',
+    )
+  }
+  return out.reason === undefined && out.ballots === undefined ? undefined : out
 }
