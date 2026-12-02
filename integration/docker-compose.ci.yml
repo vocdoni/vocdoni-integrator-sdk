@@ -1,7 +1,7 @@
 name: integrator-sdk-integration
 
 # Disposable stack for integration/full-flow.itest.ts: a fresh mongo, a
-# vocone (single-node vocdoni-sequencer) instance with its Postgres indexer, and the
+# vocone (single-node vocdoni-sequencer) instance with its Postgres database, and the
 # saas-backend API, wired together with published images so CI needs no build step. See
 # integration/README.md and scripts/integration-stack.sh for how to drive it.
 
@@ -17,21 +17,21 @@ services:
       interval: 3s
       retries: 20
 
-  # voconed keeps its indexer in Postgres (VOCONED_INDEXER_DSN) and refuses to
-  # start without it.
+  # voconed keeps everything in Postgres (VOCONED_PG_DSN): state, blocks, mempool
+  # and indexer. It refuses to start without it.
   postgres:
     image: postgres:17-alpine
     environment:
       POSTGRES_PASSWORD: vocone
-      POSTGRES_DB: indexer
+      POSTGRES_DB: vocone
     volumes:
-      - vocone_pg:/var/lib/postgresql/data
+      - vocone_chain:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD', 'pg_isready', '-U', 'postgres', '-d', 'indexer']
+      test: ['CMD', 'pg_isready', '-U', 'postgres', '-d', 'vocone']
       interval: 2s
       retries: 30
 
-  # One-shot: brings the indexer schema to the version the voconed image accepts.
+  # One-shot: brings the Postgres schema to the version the voconed image accepts.
   # Idempotent, so it also passes on a local `up` over a persisted volume.
   vocone-migrate:
     platform: linux/amd64
@@ -39,7 +39,7 @@ services:
     entrypoint: /app/voconed
     command: ['migrate']
     environment:
-      VOCONED_DSN: postgres://postgres:vocone@postgres:5432/indexer?sslmode=disable
+      VOCONED_PG_DSN: postgres://postgres:vocone@postgres:5432/vocone?sslmode=disable
     depends_on:
       postgres:
         condition: service_healthy
@@ -49,29 +49,34 @@ services:
     # Override to run against a vocdoni-sequencer built from source, e.g. VOCDONI_SEQUENCER_IMAGE=<image>
     # printed by scripts/integration-build-image.sh (see integration/README.md).
     image: ${VOCDONI_SEQUENCER_IMAGE:-ghcr.io/vocdoni/vocdoni-sequencer:main}
-    entrypoint: /app/voconed
+    # `promote` names this node the chain holder; without it no block is produced. Not in
+    # vocone-migrate, which `up` re-runs on a live stack: promoting stops a running node.
+    # --wait=false because the node that would answer the wait starts next.
+    entrypoint: ['sh', '-c', '/app/voconed promote --wait=false && exec /app/voconed']
     environment:
-      VOCONED_DIR: /app/run
-      VOCONED_PORT: 9090
-      VOCONED_LISTEN: 0.0.0.0
+      VOCONED_LISTENPORT: 9090
+      # Bind beyond loopback so the api container can reach http://vocone:9090.
+      VOCONED_LISTENHOST: 0.0.0.0
       VOCONED_URLPATH: /v2
-      VOCONED_BLOCKPERIOD: 1
-      VOCONED_BLOCKSIZE: 2000
+      VOCONED_CHAIN_BLOCKPERIOD: 1
+      VOCONED_CHAIN_BLOCKSIZE: 2000
       VOCONED_LOGLEVEL: info
+      # Test-only key of a disposable chain. voconed does not generate one: it keeps
+      # nothing on disk to store it in.
+      VOCONED_KEYMANAGER: 3c9d1e5a7b2f4c6d8e0a1b3c5d7e9f0a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d0e
+      # The holder `promote` names and the node claims. The default is the hostname,
+      # which changes when the container is recreated over a kept `vocone_chain`.
+      VOCONED_HA_HOLDER: vocone
       # The saas-backend account (address of VOCDONI_PRIVATEKEY below) is funded at
       # genesis; it funds every org it creates with faucet packages from that balance.
-      VOCONED_FUNDEDACCOUNTS: '0x7319196AdC5f396c7311A520a195E164496309eD:100000000'
-      VOCONED_CHAINID: dev
-      VOCONED_TXCOSTS: 2
-      VOCONED_SETTXCOSTS: 'true'
-      VOCONED_INDEXER_DSN: postgres://postgres:vocone@postgres:5432/indexer?sslmode=disable
+      VOCONED_CHAIN_FUNDEDACCOUNTS: '0x7319196AdC5f396c7311A520a195E164496309eD:100000000'
+      VOCONED_CHAIN_ID: dev
+      VOCONED_CHAIN_TXCOSTS: 2
+      VOCONED_CHAIN_SETTXCOSTS: 'true'
+      VOCONED_PG_DSN: postgres://postgres:vocone@postgres:5432/vocone?sslmode=disable
     depends_on:
       vocone-migrate:
         condition: service_completed_successfully
-    volumes:
-      # Persists chain state across local `up` cycles. `down -v` drops it, so
-      # CI (which always tears down with -v) always starts from a clean state.
-      - vocone_run:/app/run
     restart: on-failure
     # Deliberately very generous. `api` gates on this via
     # depends_on/service_healthy, so `docker compose up -d` aborts with
@@ -112,7 +117,7 @@ services:
       VOCDONI_SECRET: supersecret
       VOCDONI_WEBURL: http://localhost:3000
       VOCDONI_VOCDONIAPI: http://vocone:9090/v2
-      # Its address is funded at genesis by VOCONED_FUNDEDACCOUNTS above; change both together.
+      # Its address is funded at genesis by VOCONED_CHAIN_FUNDEDACCOUNTS above; change both together.
       VOCDONI_PRIVATEKEY: b7f1b2e6ecbd52e5f2a3b0f0c1d2e3f4a5b6c7d8e9fa0b1c2d3e4f5a6b7c8d9e
       VOCDONI_FULLTRANSPARENTMODE: 'false'
       # Dummy values: cmd/service/main.go requires both non-empty at startup
@@ -141,5 +146,7 @@ services:
         condition: service_healthy
 
 volumes:
-  vocone_run: {}
-  vocone_pg: {}
+  # The whole chain. It persists across local `up` cycles; `down -v` drops it, as CI
+  # always does. Not named `vocone_pg`: voconed refuses to start on a volume that an
+  # indexer-only stack left under that name.
+  vocone_chain: {}
