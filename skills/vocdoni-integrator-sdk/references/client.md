@@ -206,6 +206,13 @@ const { signatures } = await client.elections.signBatch(processId, {
 // signatures[i] — { upstreamId, signature?, weight?, code?, error? }
 // ⚠️ Match by `upstreamId`, do not zip: a dropped entry would silently shift
 //    every signature onto the wrong question.
+// A refused request (sign, sign-batch, blind-point, blind-sign) signs nothing and says why
+// in err.data, read with signRefusal(err) → { reason? } | { ballots? } | undefined:
+//   ballots — 401 40001, EVERY refused ballot { index, upstreamId, reason } in request order;
+//             reason: a check reason (closed, paused, not_eligible…) or unknown_election
+//   reason  — the whole request: not_in_census (401 40001 / 404 40018), zero_weight (401 40801),
+//             unavailable (400 40037, anonymous voting switched off)
+//   undefined — no data (an older backend): nothing says which ballot was refused
 
 // Voter's census weight
 const { weight } = await client.elections.weight(processId, { authToken })
@@ -233,7 +240,7 @@ try {
   } else if (isApiError(err, ApiErrorCode.AttemptCooldown)) {
     // 40103 (401): wait before retrying. err.data.coolDownTime is in milliseconds.
   } else if (isApiError(err, ApiErrorCode.ZeroWeightVoter)) {
-    // 40801 (401): the voter's census weight is zero.
+    // 40801 (401): the voter's census weight is zero. On a sign route err.data is { reason: 'zero_weight' }.
   }
   throw err
 }
@@ -386,8 +393,11 @@ const { jobId: sjob } = await client.elections.bulkSetQuestionStatus(mongoId, {
   status: 'paused', // 'ready' | 'paused' | 'ended' | 'canceled'
   questions: process.questions.map((q) => ({ id: q.id })), // omit → all published questions
 })
-await client.jobs.waitFor(sjob)
+// The job may stay pending ~15 min when the chain drops the tx: wait at least 20 min.
+await client.jobs.waitFor(sjob, { timeoutMs: 20 * 60_000 })
 // Single question: setQuestionStatus(processId, questionId, status).
+// While a change of a question is being confirmed, another answers 409 40905
+// (ApiErrorCode.QuestionChangePending): retry in a few seconds. The end-date route answers it too.
 
 // Admin: look up census members by credential, with per-question voted status.
 // field is limited to 'email' | 'phone' | 'memberNumber' | 'nationalId'.
@@ -402,8 +412,9 @@ const { participants } = await client.elections.participants(mongoId, {
 // drafts 409 — edit those via update()). jobId tracks the async on-chain
 // maxCensusSize bump when one is needed; absent when no election can grow
 // (only READY/PAUSED questions are resized), so skip waitFor then.
+// The resize job may stay pending ~15 min when the chain drops the tx: wait at least 20 min.
 const { added, jobId } = await client.elections.addCensusMembers(mongoId, ['m-1', 'm-2'])
-if (jobId) await client.jobs.waitFor(jobId)
+if (jobId) await client.jobs.waitFor(jobId, { timeoutMs: 20 * 60_000 })
 
 // Admin: publish-readiness dry-run (GET /processes/{id}/validation).
 const { valid, errors } = await client.elections.validate(mongoId)
@@ -608,7 +619,8 @@ const job = await client.jobs.get(jobId)
 const job = await client.jobs.waitFor(jobId, {
   intervalMs: 1000,        // default 1000: first wait, grows x1.5 per pending poll (up to 20% shorter, jitter)
   maxIntervalMs: 5000,     // default 5000 (or intervalMs when larger): cap of the wait
-  timeoutMs: 300000,       // default 300000 (5 min)
+  timeoutMs: 300000,       // default 300000 (5 min); org-tx jobs (status change, census
+                           //   resize) can stay pending ~15 min, ~30 with a publish: pass >= 20 min
   maxFailingMs: 60000,     // default 60000: give up after polls fail this long in a row
   signal,                  // optional AbortSignal
   expectType: 'relay_vote', // optional: throw if the completed job.type differs
