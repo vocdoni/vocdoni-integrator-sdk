@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { JobsClient } from '@vocdoni/api-client'
+import { describe, expect, it, vi } from 'vitest'
 import { mockProcess } from '../../../../mocks/handlers'
 import { server } from '../../../../mocks/server'
 import { TestProvider } from '../test-utils'
@@ -50,6 +51,21 @@ describe('ActionsProvider', () => {
 
     expect(capture.last()).toMatchObject({ status })
     expect(result.current.actions.loading).toBe(false)
+  })
+
+  it('waits up to 20 minutes for the status job, which can stay pending ~15 min', async () => {
+    captureStatus()
+    const waitFor_ = vi.spyOn(JobsClient.prototype, 'waitFor')
+    try {
+      const { result } = renderHook(useActor, { wrapper })
+      await waitFor(() => expect(result.current.election.election).not.toBeNull())
+      await act(async () => {
+        await result.current.actions.pause()
+      })
+      expect(waitFor_).toHaveBeenCalledWith('job-status-1', { timeoutMs: 20 * 60_000 })
+    } finally {
+      waitFor_.mockRestore()
+    }
   })
 
   it('rejects with "Election not loaded" when the election failed to load', async () => {
