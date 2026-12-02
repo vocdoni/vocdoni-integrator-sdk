@@ -16,7 +16,7 @@ pnpm add @vocdoni/api-client
 import { VocdoniApiClient } from '@vocdoni/api-client'
 
 const client = new VocdoniApiClient({
-  apiUrl: 'https://saas-api.vocdoni.net',
+  apiUrl: 'https://saas-api-lts.vocdoni.net',
   // Optional — string or sync/async getter; resolved and attached as Bearer on every request
   authToken: () => myStore.getToken(),
   // Optional — string or sync/async getter; ?lang= selects the OTP language
@@ -358,7 +358,7 @@ const draftId = await client.elections.create({
       // 'singlechoice' ignores typeSetup.
       // ⚠️ typeSetup.uniqueChoices MUST be false on 'multichoice' — the derived
       // dense 0/1 layout makes it unsatisfiable and the chain would discard
-      // every ballot at tally. create/update reject it, as the API does, and
+      // every ballot (rejected at submission; dropped at tally if encrypted). create/update reject it, as the API does, and
       // throw on a raw ballotProtocol whose uniqueValues cannot be satisfied.
       // A ranked ballot uses a ballotProtocol instead. See references/voting.md.
       type: 'singlechoice',
@@ -484,8 +484,8 @@ const key = await client.organizations.createApiKey(org.address, {
 // listApiKeys(addr) returns metadata only; revokeApiKey(addr, keyId) disables permanently.
 ```
 
-`OrganizationsClient` also covers groups CRUD, meta, subscription, and
-list-reads (censuses). See `packages/api-client/src/organizations.ts`
+`OrganizationsClient` also covers groups CRUD, meta, and
+list-reads (censuses). `getSubscription` / `listPlans` are still exported, but the backend routes they call now return 404: do not use them. See `packages/api-client/src/organizations.ts`
 for the full set — the live `integration/full-flow.itest.ts` drives the whole flow end to end.
 
 ---
