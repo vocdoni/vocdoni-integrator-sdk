@@ -1,6 +1,6 @@
 import type { ProcessCheckResponse } from '@vocdoni/api-types'
 import { afterAll, describe, expect, it } from 'vitest'
-import { EphemeralSigner, VotingClient } from '@vocdoni/api-voting'
+import { CSP_PROOF_TYPES, EphemeralSigner, VotingClient } from '@vocdoni/api-voting'
 import { encodeQuestionBallot } from '@vocdoni/ballot'
 import { apiKey, makeAdminClient, makeClient } from './helpers'
 
@@ -159,6 +159,7 @@ suite('votable-now contract (live)', () => {
           voterClient.elections.signBatch(draftId, {
             authToken,
             ballots: [ballotFor(openQ), ballotFor(closedQ)],
+            proofTypes: [...CSP_PROOF_TYPES],
           }),
         ).rejects.toMatchObject({ status: 401, message: expect.stringMatching(/not open for voting/) })
       }
@@ -169,6 +170,7 @@ suite('votable-now contract (live)', () => {
       const batch = await voterClient.elections.signBatch(draftId, {
         authToken,
         ballots: [{ upstreamId: openQ.upstreamId!, address: openSigner.address }],
+        proofTypes: [...CSP_PROOF_TYPES],
       })
       const openSign = batch.signatures.find((s) => s.upstreamId === openQ.upstreamId)
       expect(

@@ -1,5 +1,5 @@
 import type { OrgMember, VotingProcessQuestion } from '@vocdoni/api-types'
-import { EphemeralSigner, signBlindCspBallots, VotingClient } from '@vocdoni/api-voting'
+import { CSP_PROOF_TYPES, EphemeralSigner, signBlindCspBallots, VotingClient } from '@vocdoni/api-voting'
 import { decodeQuestionResults, encodeQuestionBallot, unsatisfiableQuestionReason } from '@vocdoni/ballot'
 import { apiKey, makeAdminClient, makeClient } from './helpers'
 
@@ -633,6 +633,7 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
                 await voterClient.elections.signBatch(p.draftId, {
                   authToken: auth.authToken!,
                   ballots,
+                  proofTypes: [...CSP_PROOF_TYPES],
                 })
               ).signatures
           expect(signatures, `sign entry count (${p.label})`).toHaveLength(check.questions.length)
