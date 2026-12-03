@@ -16,3 +16,5 @@ votingClient.vote({ ...opts, csp: signed })
 ```
 
 `SignBatchResult` and `AuthResponse` carry `proofType`, and a blind signature of a V3 blind election also `weightKey` and `weightCertificate`; `signBlindCspBallots` returns them. `ElectionProvider` votes with the result the CSP returns. `@vocdoni/proto` moves to 1.20.0.
+
+**Required for V3 elections:** every call to `sign`, `signBatch`, `blindPoint` and `blindSign` must include `proofTypes: [...CSP_PROOF_TYPES]` (exported from `@vocdoni/api-voting`). The backend refuses a V3 question whose required type is absent with inline code `proof_type_unsupported`. `signBlindCspBallots`, `ElectionProvider.sign()` and `ElectionProvider.signBatch()` send it automatically; callers that drive `client.elections.sign` or `signBatch` directly must add it.

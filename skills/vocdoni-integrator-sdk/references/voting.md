@@ -55,7 +55,7 @@ await client.elections.vote({ txPayload })
 | `choices` | `number[]` | yes | Ballot values for that one question — see "Choices format" below |
 | `chainId` | `string` | yes | From `election.chainId` on the public process read (`client.elections.get` — published processes need no auth). There is no per-question `chainId`, and `client.info().chainId` is NOT a substitute (it's the service's current chain, not the process's) |
 | `signer` | `EphemeralSigner` | yes | Fresh per-vote ephemeral keypair |
-| `csp` | `CspSignatureResult` | yes | Full sign result from `elections.sign()`, `signBatch()`, or `signBlindCspBallots()`. Carries the proof's hex signature, `proofType`, optional `weight`, and certificate fields for `ECDSA_BLIND` elections. Without `proofType` (a SaaS that predates it, which only signs legacy elections) the signature length picks `ECDSA_PIDSALTED` (65 bytes) or `ECDSA_BLIND_PIDSALTED` (96 bytes); an unknown `proofType` throws, so the vote build fails fast rather than landing a rejected tx |
+| `csp` | `CspSignatureResult` | yes | Full sign result from `elections.sign()`, `signBatch()`, or `signBlindCspBallots()`. Carries the proof's hex signature, `proofType`, optional `weight`, and certificate fields for `ECDSA_BLIND` elections. Without `proofType` (a SaaS that predates it, which only signs legacy elections) the signature length picks `ECDSA_PIDSALTED` (65 bytes) or `ECDSA_BLIND_PIDSALTED` (96 bytes); an unknown `proofType` throws, so the vote build fails fast rather than landing a rejected tx. Pass `proofTypes: [...CSP_PROOF_TYPES]` from `@vocdoni/api-voting` on every `sign`/`signBatch` call; a V3 question whose type is absent comes back with `code: 'proof_type_unsupported'` |
 | `encryptionKeys` | `EncryptionKey[]` | no | Required when `question.secretUntilTheEnd` is `true`; see "Encrypted elections" below for how keys are sourced |
 | `memo` | `string` | no | Free-text note attached to the vote (e.g. an open "Other" answer). Max 256 UTF-8 **bytes** (`MAX_MEMO_BYTES`, validated client-side; throws when over). ⚠️ Always cleartext on the envelope — never put sensitive text here, even on `secretUntilTheEnd` elections (only the vote package is encrypted) |
 
@@ -553,6 +553,8 @@ results.forEach((result, i) => {
 | `authToken` | `string` | Verified CSP auth token; authorization is all-or-nothing per batch |
 | `ballots` | `{ upstreamId, address }[]` | One entry per question, each with its **own** fresh `EphemeralSigner` |
 | `client` | `BlindCspApiClient` | Structural slice — `{ processes: { blindPoint, blindSign } }` |
+
+`signBlindCspBallots` sends `CSP_PROOF_TYPES` automatically on both rounds. If you call `blindPoint`/`blindSign` directly, include `proofTypes: [...CSP_PROOF_TYPES]` in the body; a V3 question whose type is absent comes back with `code: 'proof_type_unsupported'`.
 
 Results come back in request order, one per ballot: `{ upstreamId, signature?,
 weight?, code?, error? }` — exactly one of `signature` and `code` is set, same

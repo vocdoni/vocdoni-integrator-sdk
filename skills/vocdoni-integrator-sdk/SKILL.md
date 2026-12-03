@@ -123,9 +123,12 @@ if (!belongsToProcess || !q?.upstreamId) throw new Error('Cannot vote')
 const question = await client.elections.getQuestion(processId, q.questionId)
 
 // 4. CSP sign — electionId is the QUESTION's on-chain id (upstreamId)
+// proofTypes declares which proof types this client can spend; required for V3 elections.
+import { CSP_PROOF_TYPES } from '@vocdoni/api-voting'
 const signer = new EphemeralSigner()
 const signResult = await client.elections.sign(processId, {
   authToken, electionId: q.upstreamId, payload: signer.address,
+  proofTypes: [...CSP_PROOF_TYPES],
 })
 
 // 5–6. Build tx, relay, poll for nullifier

@@ -57,12 +57,17 @@ api-voting never imports api-client:
 
 ```ts
 import { VocdoniApiClient } from '@vocdoni/api-client'
-import { VotingClient, EphemeralSigner } from '@vocdoni/api-voting'
+import { VotingClient, EphemeralSigner, CSP_PROOF_TYPES } from '@vocdoni/api-voting'
 
 const client = new VocdoniApiClient({ apiUrl })
 const voting = new VotingClient({ client })
 
-// `signer` and `signed` come from the process CSP auth/sign flow (via api-client).
+// Obtain the CSP signature — proofTypes is required for V3 elections.
+const signed = await client.elections.sign(processId, {
+  authToken, electionId: upstreamId, payload: signer.address,
+  proofTypes: [...CSP_PROOF_TYPES],
+})
+
 const jobId = await voting.vote({
   processId,
   chainId, // Vochain chain id the vote is destined for
