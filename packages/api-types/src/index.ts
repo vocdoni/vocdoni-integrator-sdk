@@ -548,8 +548,10 @@ export interface CensusSpec {
    * Anonymous (blind CSP) census. The CSP blind-signs a ballot it cannot read,
    * so it cannot link the authorization it granted to the ballot on chain.
    * Each question gets its own `OFF_CHAIN_CA_V3_BLIND` root; ballots carry an
-   * `ECDSA_BLIND` proof with a weight certificate. Not ZK: envelope anonymous
-   * flag stays false. Use the two-round blind flow (`blindPoint` → `blindSign`).
+   * `ECDSA_BLIND` proof with a weight certificate. Set at create/update time
+   * and echoed back on reads. Voting takes the two-round blind flow
+   * (`blindPoint` → `blindSign`), and `sign-info` reports neither address nor
+   * nullifier. Not zk-SNARK voting: the envelope's anonymous flag stays false.
    */
   anonymous?: boolean
   /**
