@@ -6,6 +6,9 @@ import type {
   CspProofType,
   SignFailureCode,
 } from '@vocdoni/api-types'
+
+/** All proof types buildVoteTransaction can spend; send this in every sign request. */
+export const CSP_PROOF_TYPES: readonly CspProofType[] = ['ECDSA', 'ECDSA_PIDSALTED', 'ECDSA_BLIND', 'ECDSA_BLIND_PIDSALTED'] as const
 import { bytesToNumberBE, numberToBytesBE } from '@noble/curves/abstract/utils'
 import {
   blind,
@@ -138,6 +141,7 @@ export async function signBlindCspBallots(opts: SignBlindCspBallotsOptions): Pro
   const { points } = await csp.blindPoint(processId, {
     authToken,
     electionIds: ballots.map((b) => b.upstreamId),
+    proofTypes: [...CSP_PROOF_TYPES],
   })
   const pointsById = new Map(points.map((p) => [p.upstreamId, p]))
 
@@ -199,7 +203,7 @@ export async function signBlindCspBallots(opts: SignBlindCspBallotsOptions): Pro
   }
 
   if (toSign.length > 0) {
-    const { signatures } = await csp.blindSign(processId, { authToken, ballots: toSign })
+    const { signatures } = await csp.blindSign(processId, { authToken, ballots: toSign, proofTypes: [...CSP_PROOF_TYPES] })
     for (const signed of signatures) {
       const secret = secrets.get(signed.upstreamId)
       if (!secret) continue
