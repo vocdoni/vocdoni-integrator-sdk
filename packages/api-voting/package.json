@@ -33,7 +33,7 @@
     "@noble/curves": "^1.4.0",
     "@noble/hashes": "^1.4.0",
     "@vocdoni/api-types": "workspace:*",
-    "@vocdoni/proto": "github:vocdoni/dvote-protobuf#46f6eca7d04f80668a7aec066812333d974e15da",
+    "@vocdoni/proto": "1.20.0",
     "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
