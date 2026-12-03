@@ -66,7 +66,7 @@
     "@vocdoni/api-client": "workspace:*",
     "@vocdoni/api-types": "workspace:*",
     "@vocdoni/api-voting": "workspace:*",
-    "@vocdoni/proto": "github:vocdoni/dvote-protobuf#46f6eca7d04f80668a7aec066812333d974e15da",
+    "@vocdoni/proto": "1.20.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tsconfig": "workspace:*",
