@@ -17,6 +17,7 @@ export {
 } from './csp-proof'
 export {
   signBlindCspBallots,
+  CSP_PROOF_TYPES,
   type BlindCspApiClient,
   type BlindCspEndpoints,
   type BlindCspBallot,
