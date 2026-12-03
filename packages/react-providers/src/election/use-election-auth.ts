@@ -5,7 +5,7 @@ import type {
   SignFailureCode,
   VotingProcessResponse,
 } from '@vocdoni/api-types'
-import { signBlindCspBallots } from '@vocdoni/api-voting'
+import { CSP_PROOF_TYPES, signBlindCspBallots } from '@vocdoni/api-voting'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useClient } from '../client/ClientProvider'
 
@@ -242,7 +242,7 @@ export function useVoterSession(
       if (process?.census?.anonymous) {
         throw new Error('This process has an anonymous census — use signBatch(), which blind-signs')
       }
-      const res = await client.elections.sign(id, { authToken, electionId, payload: address })
+      const res = await client.elections.sign(id, { authToken, electionId, payload: address, proofTypes: [...CSP_PROOF_TYPES] })
       if (!res.signature) throw new Error('Process sign did not return a signature')
       return { signature: res.signature, weight: res.weight, proofType: res.proofType }
     },
@@ -275,6 +275,7 @@ export function useVoterSession(
       const res = await client.elections.signBatch(id, {
         authToken,
         ballots: ballots.map((b) => ({ upstreamId: b.electionId, address: b.address })),
+        proofTypes: [...CSP_PROOF_TYPES],
       })
       // Indexed rather than zipped: the response is documented as being in
       // request order, but a dropped entry would silently shift every
