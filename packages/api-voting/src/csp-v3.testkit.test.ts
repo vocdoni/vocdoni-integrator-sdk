@@ -59,7 +59,7 @@ describe('CSP V3 key derivation (golden vectors)', () => {
 
       for (const w of election.weights) {
         const weight = BigInt(w.weight)
-        const dX = weightKey(dB, weight)
+        const dX = weightKey(dB, fromHex(election.processIdBlind), weight)
         expect(hexScalar(dX)).toBe(w.weightKey.private)
         expect(toHex(compressedPubKey(dX))).toBe(w.weightKey.public)
         const msg = certMessage(fromHex(election.processIdBlind), weight, compressedPubKey(dX))
@@ -68,6 +68,12 @@ describe('CSP V3 key derivation (golden vectors)', () => {
       }
     })
   }
+
+  it('rejects a weight key process id that is not 32 bytes', () => {
+    const dB = electionBlindKey(root, fromHex(vectors.elections[0].seed))
+    expect(() => weightKey(dB, new Uint8Array(31), 1n)).toThrow('process id is 31 bytes, expected 32')
+    expect(() => weightKey(dB, new Uint8Array(33), 1n)).toThrow('process id is 33 bytes, expected 32')
+  })
 
   it('verifies every vector proof signature under its key', () => {
     for (const proof of vectors.proofs) {
