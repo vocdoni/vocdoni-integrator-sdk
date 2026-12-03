@@ -138,12 +138,25 @@ describe('buildVoteTransaction', () => {
     ).toThrow('Unknown CSP proof type UNKNOWN')
   })
 
-  it('throws on a result without a signature or a proof type', () => {
+  it('throws on a result without a signature', () => {
     expect(() => buildVoteTransaction(base(new EphemeralSigner(), { csp: { proofType: 'ECDSA' } }))).toThrow(
       'has no signature',
     )
-    expect(() => buildVoteTransaction(base(new EphemeralSigner(), { csp: { signature: CSP_SIG } }))).toThrow(
-      'has no proof type',
-    )
+  })
+
+  it('picks the legacy proof type by signature length when the SaaS names none', () => {
+    const proofTypeOf = (signature: string) => {
+      const { vote } = decodeVote(buildVoteTransaction(base(new EphemeralSigner(), { csp: { signature, weight: '2a' } })))
+      if (vote.proof?.payload?.$case !== 'ca') throw new Error('expected a CA proof')
+      return vote.proof.payload.ca.type
+    }
+    expect(proofTypeOf('ab'.repeat(65))).toBe(ProofCA_Type.ECDSA_PIDSALTED)
+    expect(proofTypeOf('0x' + 'ab'.repeat(96))).toBe(ProofCA_Type.ECDSA_BLIND_PIDSALTED)
+    expect(() => proofTypeOf('ab'.repeat(64))).toThrow('matches no legacy proof type')
+    expect(() =>
+      buildVoteTransaction(
+        base(new EphemeralSigner(), { csp: { signature: 'ab'.repeat(96), weightKey: '02', weightCertificate: 'cd' } }),
+      ),
+    ).toThrow('weight certificate without a proof type')
   })
 })

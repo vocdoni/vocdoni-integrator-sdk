@@ -77,7 +77,12 @@ describe('cspProofOptions', () => {
       cspProofOptions({ signature: sig, proofType: 'ECDSA', weightKey: '02aa', weightCertificate: 'bb' }),
     ).toThrow('weight certificate with a ECDSA signature')
     expect(() => cspProofOptions({ signature: sig, proofType: 'toString' as never })).toThrow('Unknown CSP proof type')
-    expect(() => cspProofOptions({ signature: sig } as never)).toThrow('has no proof type')
+  })
+
+  it('picks the legacy proof type of a result without one by its signature length', () => {
+    expect(cspProofOptions({ signature: 'ab'.repeat(65) })).toEqual({ proofType: ProofCA_Type.ECDSA_PIDSALTED })
+    expect(cspProofOptions({ signature: 'ab'.repeat(96) })).toEqual({ proofType: ProofCA_Type.ECDSA_BLIND_PIDSALTED })
+    expect(() => cspProofOptions({})).toThrow('matches no legacy proof type')
   })
 })
 
