@@ -55,7 +55,7 @@ await client.elections.vote({ txPayload })
 | `choices` | `number[]` | yes | Ballot values for that one question — see "Choices format" below |
 | `chainId` | `string` | yes | From `election.chainId` on the public process read (`client.elections.get` — published processes need no auth). There is no per-question `chainId`, and `client.info().chainId` is NOT a substitute (it's the service's current chain, not the process's) |
 | `signer` | `EphemeralSigner` | yes | Fresh per-vote ephemeral keypair |
-| `csp` | `CspSignatureResult` | yes | Full sign result from `elections.sign()`, `signBatch()`, or `signBlindCspBallots()`. Carries the proof's hex signature, `proofType`, optional `weight`, and certificate fields for `ECDSA_BLIND` elections. The SaaS always populates `proofType`; `cspProofOptions` throws on an unknown or missing value, so the vote build fails fast rather than landing a rejected tx |
+| `csp` | `CspSignatureResult` | yes | Full sign result from `elections.sign()`, `signBatch()`, or `signBlindCspBallots()`. Carries the proof's hex signature, `proofType`, optional `weight`, and certificate fields for `ECDSA_BLIND` elections. Without `proofType` (a SaaS that predates it, which only signs legacy elections) the signature length picks `ECDSA_PIDSALTED` (65 bytes) or `ECDSA_BLIND_PIDSALTED` (96 bytes); an unknown `proofType` throws, so the vote build fails fast rather than landing a rejected tx |
 | `encryptionKeys` | `EncryptionKey[]` | no | Required when `question.secretUntilTheEnd` is `true`; see "Encrypted elections" below for how keys are sourced |
 | `memo` | `string` | no | Free-text note attached to the vote (e.g. an open "Other" answer). Max 256 UTF-8 **bytes** (`MAX_MEMO_BYTES`, validated client-side; throws when over). ⚠️ Always cleartext on the envelope — never put sensitive text here, even on `secretUntilTheEnd` elections (only the vote package is encrypted) |
 
@@ -532,8 +532,8 @@ const results = await signBlindCspBallots({
 })
 
 results.forEach((result, i) => {
-  // Narrow to the success case before passing as csp; proofType is 'ECDSA_BLIND_PIDSALTED'.
-  if (!result.signature || !result.proofType) throw new Error(`CSP refused: ${result.code ?? result.error}`)
+  // Narrow to the success case before passing as csp; proofType is 'ECDSA_BLIND_PIDSALTED' or 'ECDSA_BLIND'.
+  if (!result.signature) throw new Error(`CSP refused: ${result.code ?? result.error}`)
   const txPayload = buildVoteTransaction({
     processId: result.upstreamId,
     choices: [0],

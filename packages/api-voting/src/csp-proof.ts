@@ -1,5 +1,6 @@
 import type { CspProofType } from '@vocdoni/api-types'
 import { ProofCA_Type } from '@vocdoni/proto/vochain'
+import { strip0x } from './hex'
 
 /**
  * The certificate of the key that blind-signed an `OFF_CHAIN_CA_V3_BLIND`
@@ -15,16 +16,16 @@ export interface WeightCertificate {
 /**
  * The full result of a single CSP signature, as returned by the sign
  * endpoints. `proofType` names how the signature must be spent; for an
- * `ECDSA_BLIND` election the weight certificate accompanies it. `signature`
- * and `proofType` are optional only because the endpoint types are: building
- * a vote from a result without them throws.
+ * `ECDSA_BLIND` election the weight certificate accompanies it. A result
+ * without `signature` throws when a vote is built from it; one without
+ * `proofType` comes from a SaaS that predates it (see {@link cspProofOptions}).
  */
 export interface CspSignatureResult {
   /** Hex CSP signature (65 bytes plain, 96 bytes blind). */
   signature?: string
   /** Hex-encoded census weight the CSP signed with, if any. */
   weight?: string
-  /** Proof type the CSP named — determines how the vote is built. */
+  /** Proof type the CSP named — determines how the vote is built. Absent on a SaaS that predates it. */
   proofType?: CspProofType
   /**
    * Hex compressed public key (33 bytes) that blind-signed the ballot, on an
@@ -56,14 +57,15 @@ const PROOF_TYPES: Record<CspProofType, ProofCA_Type> = {
  * vote with from one CSP signature result.
  *
  * The CSP names the proof type of every signature — it depends on the census
- * origin of each question's election. An unknown proof type, or an `ECDSA_BLIND`
- * result without its certificate, throws: either would build a vote the chain
- * rejects.
+ * origin of each question's election. A result with no proof type and no weight
+ * certificate comes from a SaaS that only publishes legacy elections, so its
+ * signature length picks the legacy type. An unknown proof type, or an
+ * `ECDSA_BLIND` result without its certificate, throws: either would build a
+ * vote the chain rejects.
  */
 export function cspProofOptions(result: CspSignatureResult): CspProofOptions {
-  // JavaScript callers can still pass a result without it, e.g. from a SaaS that predates it
   if (!result.proofType) {
-    throw new Error('The CSP sign result has no proof type: pass the whole result the CSP returned')
+    return { proofType: legacyProofType(result) }
   }
   if (!Object.hasOwn(PROOF_TYPES, result.proofType)) {
     throw new Error(`Unknown CSP proof type ${result.proofType}`)
@@ -79,4 +81,23 @@ export function cspProofOptions(result: CspSignatureResult): CspProofOptions {
     throw new Error('The CSP returned an ECDSA_BLIND signature without its weight certificate')
   }
   return { proofType, weightCertificate: { weightKey: result.weightKey, signature: result.weightCertificate } }
+}
+
+const PLAIN_SIGNATURE_HEX_LENGTH = 65 * 2
+const BLIND_SIGNATURE_HEX_LENGTH = 96 * 2
+
+// A SaaS that predates proofType signs only OFF_CHAIN_CA (65-byte signatures)
+// and OFF_CHAIN_CA_V2 (96-byte blind signatures) elections.
+function legacyProofType(result: CspSignatureResult): ProofCA_Type {
+  if (result.weightKey || result.weightCertificate) {
+    throw new Error('The CSP returned a weight certificate without a proof type')
+  }
+  switch (strip0x(result.signature ?? '').length) {
+    case PLAIN_SIGNATURE_HEX_LENGTH:
+      return ProofCA_Type.ECDSA_PIDSALTED
+    case BLIND_SIGNATURE_HEX_LENGTH:
+      return ProofCA_Type.ECDSA_BLIND_PIDSALTED
+    default:
+      throw new Error('The CSP sign result has no proof type, and its signature length matches no legacy proof type')
+  }
 }

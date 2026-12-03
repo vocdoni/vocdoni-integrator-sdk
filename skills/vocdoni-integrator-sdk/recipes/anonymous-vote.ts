@@ -100,7 +100,7 @@ const signed = await signBlindCspBallots({
 
 for (const [i, result] of signed.entries()) {
   const status = votable[i]
-  if (!result.signature || !result.proofType) {
+  if (!result.signature) {
     // Per-question failure, reported inline with a stable code.
     // `already_consumed` is terminal; the batch itself only rejects on bad auth.
     console.warn(`CSP refused question ${status.questionId}: ${result.code ?? result.error}`)

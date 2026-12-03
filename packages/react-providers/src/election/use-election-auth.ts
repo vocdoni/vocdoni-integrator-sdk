@@ -24,8 +24,8 @@ export interface ElectionSignResult {
   signature: string
   /** Hex-encoded census weight the CSP signed with. */
   weight?: string
-  /** Proof type the CSP named for the signature. */
-  proofType: CspProofType
+  /** Proof type the CSP named for the signature. Absent on a SaaS that predates it. */
+  proofType?: CspProofType
 }
 
 /** One question's ballot in a {@link ElectionAuthContextValue.signBatch} call. */
@@ -244,7 +244,6 @@ export function useVoterSession(
       }
       const res = await client.elections.sign(id, { authToken, electionId, payload: address })
       if (!res.signature) throw new Error('Process sign did not return a signature')
-      if (!res.proofType) throw new Error('Process sign did not return a proof type')
       return { signature: res.signature, weight: res.weight, proofType: res.proofType }
     },
     [client, id, authToken, process],

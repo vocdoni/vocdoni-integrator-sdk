@@ -82,11 +82,9 @@ export interface SignBlindCspBallotsOptions {
 
 /**
  * One question's outcome. Branch on `signature`: exactly one of `signature`
- * and `code` is set. On success, `proofType` and `weight` are always present;
- * `weightKey` and `weightCertificate` accompany an `ECDSA_BLIND` signature.
- *
- * After checking `result.signature && result.proofType`, the success fields
- * satisfy `CspSignatureResult` and can be passed directly as `csp` to
+ * and `code` is set. On success, `weight` is always present, and so is
+ * `proofType` on a SaaS that names it; `weightKey` and `weightCertificate`
+ * accompany an `ECDSA_BLIND` signature. A success passes as is as `csp` to
  * `buildVoteTransaction`.
  */
 export interface BlindCspResult {
@@ -115,7 +113,7 @@ export interface BlindCspResult {
  * Two rounds: the CSP issues a blind point per election, the client blinds the
  * CA bundle it will later put on chain, the CSP signs bytes it cannot read, the
  * client unblinds. On success, pass the result directly as `csp` to
- * `buildVoteTransaction` after checking `result.signature && result.proofType`.
+ * `buildVoteTransaction` after checking `result.signature`.
  *
  * The blinding factors never leave this function, which is the whole point: the
  * CSP cannot link the authorization it granted to the ballot that appears on
