@@ -16,7 +16,7 @@ import { fromHex, toHex } from './hex'
  *     hashToScalar(tag, data) = first keccak256(tag || u32be(i) || data) in (0, n), i = 0..255
  *     dE = hashToScalar("vocdoni/csp/v3/election-ecdsa", root || seed)
  *     dB = hashToScalar("vocdoni/csp/v3/election-blind", root || seed)
- *     dX = hashToScalar("vocdoni/csp/v3/weight-key", u256be(dB) || u256be(w))
+ *     dX = hashToScalar("vocdoni/csp/v3/weight-key", u256be(dB) || processId || u256be(w))
  *     certificate = personal_sign_dB("vocdoni/csp/v3/weight-cert" || processId || u256be(w) || X)
  */
 
@@ -44,9 +44,12 @@ export const electionEcdsaKey = (root: Uint8Array, seed: Uint8Array): bigint =>
 export const electionBlindKey = (root: Uint8Array, seed: Uint8Array): bigint =>
   hashToScalar(TAG_ELECTION_BLIND, concatBytes(root, seed))
 
-/** dX: the blind signing key of weight `w` in the blind election of `dB`. */
-export const weightKey = (dB: bigint, w: bigint): bigint =>
-  hashToScalar(TAG_WEIGHT_KEY, concatBytes(numberToBytesBE(dB, 32), numberToBytesBE(w, 32)))
+/** dX: the blind signing key of weight `w` in blind election `processId` of `dB`. */
+export function weightKey(dB: bigint, processId: Uint8Array, w: bigint): bigint {
+  // A fixed-length processId keeps dB || processId || w unambiguous.
+  if (processId.length !== 32) throw new Error(`process id is ${processId.length} bytes, expected 32`)
+  return hashToScalar(TAG_WEIGHT_KEY, concatBytes(numberToBytesBE(dB, 32), processId, numberToBytesBE(w, 32)))
+}
 
 /** The 33-byte compressed public key of a private scalar. */
 export const compressedPubKey = (d: bigint): Uint8Array => secp256k1.getPublicKey(d, true)
@@ -67,9 +70,10 @@ export function personalSign(d: bigint, msg: Uint8Array): Uint8Array {
 
 /** The weight key of weight `w` in election `processId` and its certificate by `dB`, all hex. */
 export function weightCredential(dB: bigint, processId: string, w: bigint) {
-  const dX = weightKey(dB, w)
+  const pid = fromHex(processId)
+  const dX = weightKey(dB, pid, w)
   const weightKeyPub = compressedPubKey(dX)
-  const certificate = personalSign(dB, certMessage(fromHex(processId), w, weightKeyPub))
+  const certificate = personalSign(dB, certMessage(pid, w, weightKeyPub))
   return { dX, weightKey: toHex(weightKeyPub), weightCertificate: toHex(certificate) }
 }
 
