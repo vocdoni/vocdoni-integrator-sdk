@@ -1,9 +1,9 @@
 import { mod } from '@noble/curves/abstract/modular'
 import { bytesToNumberBE, numberToBytesBE } from '@noble/curves/abstract/utils'
 import type { BlindPointRequest, BlindSignRequest } from '@vocdoni/api-types'
-import { CAbundle, ProofCA_Type, SignedTx, Tx } from '@vocdoni/proto/vochain'
+import { CAbundle, SignedTx, Tx } from '@vocdoni/proto/vochain'
 import { describe, expect, it, vi } from 'vitest'
-import { signBlindCspBallots, type BlindCspApiClient } from './blind-csp'
+import { CSP_PROOF_TYPES, signBlindCspBallots, type BlindCspApiClient } from './blind-csp'
 import { blindMessageFromBundle } from './blind-secp256k1'
 import {
   blindSign,
@@ -73,6 +73,7 @@ function fakeCsp(
             upstreamId: ballot.upstreamId,
             signature: toHex(numberToBytesBE(blindSign(mBlinded, saltedKey(ballot.upstreamId), k), 32)),
             weight: weightOf(ballot.upstreamId),
+            proofType: 'ECDSA_BLIND_PIDSALTED' as const,
           }
         }),
       })),
@@ -171,14 +172,13 @@ describe('signBlindCspBallots', () => {
       // Build the real transaction, pull the bundle back out of it, and check
       // the blind signature covers exactly those bytes. This is the invariant
       // that breaks silently if the two paths ever build the bundle differently.
+      if (!result.signature || !result.proofType) throw new Error('expected a successful result')
       const txPayload = buildVoteTransaction({
         processId: result.upstreamId,
         choices: [0],
         chainId: 'vocdoni-test-1',
         signer: signers[i],
-        cspSignature: result.signature!,
-        cspWeight: result.weight,
-        proofType: ProofCA_Type.ECDSA_BLIND_PIDSALTED,
+        csp: result,
       })
 
       expect(
@@ -307,5 +307,35 @@ describe('signBlindCspBallots', () => {
     })
     const [, body] = vi.mocked(csp.client.elections.blindSign).mock.calls[0]
     expect(fromHex(body.ballots[0].blindedMessage).length).toBe(32)
+  })
+
+  it('sends CSP_PROOF_TYPES in both blind-point and blind-sign requests', async () => {
+    const csp = fakeCsp()
+    await signBlindCspBallots({
+      processId: PROCESS_ID,
+      authToken: AUTH_TOKEN,
+      client: csp.client,
+      ballots: [{ upstreamId: ELECTION_A, address: new EphemeralSigner().address }],
+    })
+    const [, pointBody] = vi.mocked(csp.client.elections.blindPoint).mock.calls[0]
+    const [, signBody] = vi.mocked(csp.client.elections.blindSign).mock.calls[0]
+    expect(pointBody.proofTypes).toEqual([...CSP_PROOF_TYPES])
+    expect(signBody.proofTypes).toEqual([...CSP_PROOF_TYPES])
+  })
+
+  it('reports a proof_type_unsupported code inline like other per-question failures', async () => {
+    const csp = fakeCsp({ signCodes: { [ELECTION_A]: 'proof_type_unsupported' } })
+    const results = await signBlindCspBallots({
+      processId: PROCESS_ID,
+      authToken: AUTH_TOKEN,
+      client: csp.client,
+      ballots: [
+        { upstreamId: ELECTION_A, address: new EphemeralSigner().address },
+        { upstreamId: ELECTION_B, address: new EphemeralSigner().address },
+      ],
+    })
+    expect(results[0].signature).toBeUndefined()
+    expect(results[0].code).toBe('proof_type_unsupported')
+    expect(results[1].signature).toBeDefined()
   })
 })

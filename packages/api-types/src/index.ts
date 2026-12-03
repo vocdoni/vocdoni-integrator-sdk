@@ -546,14 +546,12 @@ export interface CensusSpec {
   weighted?: boolean
   /**
    * Anonymous (blind CSP) census. The CSP blind-signs a ballot it cannot read,
-   * so it never learns which voter cast which vote — publish uses the CSP's
-   * blind public key as census root and ballots carry a blind-salted CA proof.
-   *
-   * Set at create/update time and echoed back on reads. Voting an anonymous
-   * process takes the two-round blind flow (`blindPoint` → `blindSign`), not
-   * the plain single `sign`; `sign-info` reports neither address nor nullifier
-   * for it. Unrelated to zk-SNARK anonymous voting: the vote envelope's
-   * anonymous flag stays false.
+   * so it cannot link the authorization it granted to the ballot on chain.
+   * Each question gets its own `OFF_CHAIN_CA_V3_BLIND` root; ballots carry an
+   * `ECDSA_BLIND` proof with a weight certificate. Set at create/update time
+   * and echoed back on reads. Voting takes the two-round blind flow
+   * (`blindPoint` → `blindSign`), and `sign-info` reports neither address nor
+   * nullifier. Not zk-SNARK voting: the envelope's anonymous flag stays false.
    */
   anonymous?: boolean
   /**
@@ -1035,6 +1033,8 @@ export interface AuthResponse {
    * tab's pending votes to it.
    */
   voterRef?: string
+  /** Proof type to build with `signature` — present on the sign response. */
+  proofType?: CspProofType
 }
 
 export interface AuthResendRequest {
@@ -1113,6 +1113,11 @@ export interface SignRequest {
   payload: string
   /** Blinding R point — only used by blind-salted censuses. */
   tokenR?: string
+  /**
+   * Proof types the client can spend. Required for V3 elections: the backend
+   * refuses with `proof_type_unsupported` when the question's type is absent.
+   */
+  proofTypes?: CspProofType[]
 }
 
 // ─── Batch signing (plain + blind) ────────────────────────────────────────────
@@ -1137,6 +1142,19 @@ export type SignFailureCode =
   | 'sign_failed'
   | 'blind_request_missing'
   | 'invalid_blinded_message'
+  | 'proof_type_unsupported'
+
+/**
+ * The `ProofCA.Type` name of the proof a CSP signature is spent as. The CSP
+ * picks it per ballot from the election's census origin:
+ *
+ * - `ECDSA`: an `OFF_CHAIN_CA_V3_ECDSA` election, signed by its own key.
+ * - `ECDSA_BLIND`: an `OFF_CHAIN_CA_V3_BLIND` election; the result also carries
+ *   `weightKey` and `weightCertificate`, which go in `ProofCA.weightCertificate`.
+ * - `ECDSA_PIDSALTED` / `ECDSA_BLIND_PIDSALTED`: an election on the
+ *   `OFF_CHAIN_CA` / `OFF_CHAIN_CA_V2` origins, signed by the salted CSP key.
+ */
+export type CspProofType = 'ECDSA' | 'ECDSA_PIDSALTED' | 'ECDSA_BLIND' | 'ECDSA_BLIND_PIDSALTED'
 
 /** One ballot of a {@link SignBatchRequest}. */
 export interface SignBatchBallot {
@@ -1155,6 +1173,11 @@ export interface SignBatchBallot {
 export interface SignBatchRequest {
   authToken: string
   ballots: SignBatchBallot[]
+  /**
+   * Proof types the client can spend. Required for V3 elections: the backend
+   * refuses with `proof_type_unsupported` when the question's type is absent.
+   */
+  proofTypes?: CspProofType[]
 }
 
 /**
@@ -1170,6 +1193,18 @@ export interface SignBatchResult {
   signature?: string
   /** Hex-encoded census weight the ballot was signed with, on success. */
   weight?: string
+  /** Proof type to build with `signature`, on success. */
+  proofType?: CspProofType
+  /**
+   * Hex compressed public key (33 bytes) that blind-signed the ballot, on an
+   * `ECDSA_BLIND` success.
+   */
+  weightKey?: string
+  /**
+   * Hex 65-byte certificate of `weightKey` for this election and weight, signed
+   * by the election's census root key, on an `ECDSA_BLIND` success.
+   */
+  weightCertificate?: string
   code?: SignFailureCode
   error?: string
 }
@@ -1193,6 +1228,11 @@ export interface BlindPointRequest {
   authToken: string
   /** Vochain election ids (64-hex) of the questions to be voted. */
   electionIds: string[]
+  /**
+   * Proof types the client can spend. Required for V3 elections: the backend
+   * refuses with `proof_type_unsupported` when the question's type is absent.
+   */
+  proofTypes?: CspProofType[]
 }
 
 /**
@@ -1231,6 +1271,11 @@ export interface BlindSignBallot {
 export interface BlindSignRequest {
   authToken: string
   ballots: BlindSignBallot[]
+  /**
+   * Proof types the client can spend. Required for V3 elections: the backend
+   * refuses with `proof_type_unsupported` when the question's type is absent.
+   */
+  proofTypes?: CspProofType[]
 }
 
 /**

@@ -1,7 +1,8 @@
 import type { EncryptionKey } from '@vocdoni/api-types'
-import { CAbundle, Proof, ProofCA, ProofCA_Type, SignedTx, Tx, VoteEnvelope } from '@vocdoni/proto/vochain'
+import { CAbundle, Proof, ProofCA, SignedTx, Tx, VoteEnvelope } from '@vocdoni/proto/vochain'
 import { keccak_256 } from '@noble/hashes/sha3'
 import { randomBytes, utf8ToBytes } from '@noble/hashes/utils'
+import { cspProofOptions, type CspSignatureResult } from './csp-proof'
 import { EphemeralSigner } from './ephemeral-signer'
 import { fromHex, strip0x, toHex } from './hex'
 import { buildVotePackage } from './vote-package'
@@ -20,21 +21,14 @@ export interface BuildVoteTransactionOptions {
   /** Ephemeral signer whose address was signed by the CSP. */
   signer: EphemeralSigner
   /**
-   * CSP signature (hex): from the sign endpoints for a plain census, or the
-   * unblinded 96-byte blind signature (`signBlindCspBallots`) for an anonymous
-   * one — pair the latter with `proofType: ECDSA_BLIND_PIDSALTED`.
+   * The full CSP signature result. `csp.signature` is the hex-encoded proof
+   * (65 bytes for plain, 96 bytes for blind), `csp.proofType` names how to
+   * spend it, and `csp.weight` is passed back verbatim as the bundle weight
+   * (required for salted proof types — altering it invalidates the signature).
    */
-  cspSignature: string
-  /**
-   * Hex-encoded census weight returned alongside the CSP signature. It is part
-   * of the signed bundle and, for salted proofs, of the salt itself — pass back
-   * exactly what the CSP returned.
-   */
-  cspWeight?: string
+  csp: CspSignatureResult
   /** Election encryption keys, for secretUntilTheEnd elections. */
   encryptionKeys?: EncryptionKey[]
-  /** CSP proof type. Defaults to ECDSA_PIDSALTED (the SaaS CSP signer). */
-  proofType?: ProofCA_Type
   /**
    * Optional free-text note attached to the vote (e.g. an open "Other"
    * answer). The chain caps it at {@link MAX_MEMO_BYTES} UTF-8 bytes —
@@ -88,17 +82,10 @@ export function encodeCaBundle(opts: CaBundleOptions): Uint8Array {
  * then signed by the ephemeral key via EIP-191, which is what the chain expects.
  */
 export function buildVoteTransaction(opts: BuildVoteTransactionOptions): string {
-  const {
-    processId,
-    choices,
-    chainId,
-    signer,
-    cspSignature,
-    cspWeight,
-    encryptionKeys,
-    proofType = ProofCA_Type.ECDSA_PIDSALTED,
-    memo,
-  } = opts
+  const { processId, choices, chainId, signer, csp, encryptionKeys, memo } = opts
+
+  if (!csp.signature) throw new Error('The CSP sign result has no signature')
+  const { proofType, weightCertificate } = cspProofOptions(csp)
 
   let memoBytes: Uint8Array | undefined
   if (memo !== undefined) {
@@ -116,8 +103,12 @@ export function buildVoteTransaction(opts: BuildVoteTransactionOptions): string 
       $case: 'ca',
       ca: ProofCA.fromPartial({
         type: proofType,
-        signature: fromHex(cspSignature),
-        bundle: buildCaBundle({ processId, address: signer.address, weight: cspWeight }),
+        signature: fromHex(csp.signature),
+        bundle: buildCaBundle({ processId, address: signer.address, weight: csp.weight }),
+        weightCertificate: weightCertificate && {
+          weightKey: fromHex(weightCertificate.weightKey),
+          signature: fromHex(weightCertificate.signature),
+        },
       }),
     },
   })

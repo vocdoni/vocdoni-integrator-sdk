@@ -10,7 +10,14 @@ export {
   type CaBundleOptions,
 } from './vote-transaction'
 export {
+  cspProofOptions,
+  type CspProofOptions,
+  type CspSignatureResult,
+  type WeightCertificate,
+} from './csp-proof'
+export {
   signBlindCspBallots,
+  CSP_PROOF_TYPES,
   type BlindCspApiClient,
   type BlindCspEndpoints,
   type BlindCspBallot,

@@ -3,8 +3,12 @@ import type {
   BlindPointResponse,
   BlindSignRequest,
   BlindSignResponse,
+  CspProofType,
   SignFailureCode,
 } from '@vocdoni/api-types'
+
+/** All proof types buildVoteTransaction can spend; send this in every sign request. */
+export const CSP_PROOF_TYPES: readonly CspProofType[] = ['ECDSA', 'ECDSA_PIDSALTED', 'ECDSA_BLIND', 'ECDSA_BLIND_PIDSALTED'] as const
 import { bytesToNumberBE, numberToBytesBE } from '@noble/curves/abstract/utils'
 import {
   blind,
@@ -80,16 +84,27 @@ export interface SignBlindCspBallotsOptions {
 }
 
 /**
- * One question's outcome. Same shape as the plain `SignBatchResult`, so callers
- * branch on `signature` regardless of which flow produced it: exactly one of
- * `signature` and `code` is set.
+ * One question's outcome. Branch on `signature`: exactly one of `signature`
+ * and `code` is set. On success, `weight` is always present, and so is
+ * `proofType` on a SaaS that names it; `weightKey` and `weightCertificate`
+ * accompany an `ECDSA_BLIND` signature. A success passes as is as `csp` to
+ * `buildVoteTransaction`.
  */
 export interface BlindCspResult {
   upstreamId: string
   /** Unblinded 96-byte blind signature (hex), on success. */
   signature?: string
-  /** Weight the CSP authorized — feed it back as `cspWeight`, unchanged. */
+  /** Weight the CSP authorized — pass back unchanged; it is hashed into the key salt. */
   weight?: string
+  /**
+   * Proof type the CSP named for the signature: `ECDSA_BLIND` on an
+   * `OFF_CHAIN_CA_V3_BLIND` election, `ECDSA_BLIND_PIDSALTED` on a legacy one.
+   */
+  proofType?: CspProofType
+  /** Hex weight key, on an `ECDSA_BLIND` success. */
+  weightKey?: string
+  /** Hex certificate of `weightKey`, on an `ECDSA_BLIND` success. */
+  weightCertificate?: string
   code?: SignFailureCode
   error?: string
 }
@@ -100,10 +115,8 @@ export interface BlindCspResult {
  *
  * Two rounds: the CSP issues a blind point per election, the client blinds the
  * CA bundle it will later put on chain, the CSP signs bytes it cannot read, the
- * client unblinds. What comes back is a `ProofCA` signature to pass to
- * `buildVoteTransaction` with `proofType: ProofCA_Type.ECDSA_BLIND_PIDSALTED`
- * and `cspWeight` set to the returned `weight` — the weight is baked into the
- * key salt, so altering it invalidates the signature.
+ * client unblinds. On success, pass the result directly as `csp` to
+ * `buildVoteTransaction` after checking `result.signature`.
  *
  * The blinding factors never leave this function, which is the whole point: the
  * CSP cannot link the authorization it granted to the ballot that appears on
@@ -128,6 +141,7 @@ export async function signBlindCspBallots(opts: SignBlindCspBallotsOptions): Pro
   const { points } = await csp.blindPoint(processId, {
     authToken,
     electionIds: ballots.map((b) => b.upstreamId),
+    proofTypes: [...CSP_PROOF_TYPES],
   })
   const pointsById = new Map(points.map((p) => [p.upstreamId, p]))
 
@@ -189,7 +203,7 @@ export async function signBlindCspBallots(opts: SignBlindCspBallotsOptions): Pro
   }
 
   if (toSign.length > 0) {
-    const { signatures } = await csp.blindSign(processId, { authToken, ballots: toSign })
+    const { signatures } = await csp.blindSign(processId, { authToken, ballots: toSign, proofTypes: [...CSP_PROOF_TYPES] })
     for (const signed of signatures) {
       const secret = secrets.get(signed.upstreamId)
       if (!secret) continue
@@ -198,6 +212,9 @@ export async function signBlindCspBallots(opts: SignBlindCspBallotsOptions): Pro
             upstreamId: signed.upstreamId,
             signature: toHex(serializeBlindSignature(unblind(bytesToNumberBE(fromHex(signed.signature)), secret))),
             weight: pointsById.get(signed.upstreamId)?.weight,
+            proofType: signed.proofType,
+            weightKey: signed.weightKey,
+            weightCertificate: signed.weightCertificate,
           }
         : {
             upstreamId: signed.upstreamId,

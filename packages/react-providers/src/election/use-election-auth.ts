@@ -1,10 +1,11 @@
 import type {
   AuthRequest,
+  CspProofType,
   ProcessCheckResponse,
   SignFailureCode,
   VotingProcessResponse,
 } from '@vocdoni/api-types'
-import { signBlindCspBallots } from '@vocdoni/api-voting'
+import { CSP_PROOF_TYPES, signBlindCspBallots } from '@vocdoni/api-voting'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useClient } from '../client/ClientProvider'
 
@@ -23,6 +24,8 @@ export interface ElectionSignResult {
   signature: string
   /** Hex-encoded census weight the CSP signed with. */
   weight?: string
+  /** Proof type the CSP named for the signature. Absent on a SaaS that predates it. */
+  proofType?: CspProofType
 }
 
 /** One question's ballot in a {@link ElectionAuthContextValue.signBatch} call. */
@@ -36,14 +39,23 @@ export interface ElectionSignBatchBallot {
 /**
  * One question's outcome in a batch sign — exactly one of `signature` and
  * `code` is set, so a failure for one question never fails the others.
+ *
+ * A successful result goes as is as `csp` to `buildVoteTransaction`.
  */
 export interface ElectionSignBatchResult {
   /** The question's on-chain election id (its `upstreamId`). */
   electionId: string
-  /** CSP signature (hex) to pass as `cspSignature`, on success. */
+  /** CSP signature (hex), on success. */
   signature?: string
-  /** Weight the CSP authorized — pass it back as `cspWeight`, unchanged. */
+  /** Weight the CSP authorized — pass back unchanged; it is hashed into the key salt. */
   weight?: string
+  /**
+   * Proof type the CSP named for the signature. For an `ECDSA_BLIND` signature
+   * the weight key and certificate accompany it.
+   */
+  proofType?: CspProofType
+  weightKey?: string
+  weightCertificate?: string
   code?: SignFailureCode
   error?: string
 }
@@ -95,8 +107,7 @@ export interface ElectionAuthContextValue {
    * the plain batch sign. Either way the results come back in request order,
    * with per-question failures reported inline rather than thrown.
    *
-   * Anonymous results must be spent as `ProofCA_Type.ECDSA_BLIND_PIDSALTED`
-   * with `cspWeight` set to the returned `weight`.
+   * Pass each successful result as `csp` to `buildVoteTransaction`.
    */
   signBatch(ballots: ElectionSignBatchBallot[]): Promise<ElectionSignBatchResult[]>
   /** Clear all auth/voter state. */
@@ -231,9 +242,9 @@ export function useVoterSession(
       if (process?.census?.anonymous) {
         throw new Error('This process has an anonymous census — use signBatch(), which blind-signs')
       }
-      const res = await client.elections.sign(id, { authToken, electionId, payload: address })
+      const res = await client.elections.sign(id, { authToken, electionId, payload: address, proofTypes: [...CSP_PROOF_TYPES] })
       if (!res.signature) throw new Error('Process sign did not return a signature')
-      return { signature: res.signature, weight: res.weight }
+      return { signature: res.signature, weight: res.weight, proofType: res.proofType }
     },
     [client, id, authToken, process],
   )
@@ -264,6 +275,7 @@ export function useVoterSession(
       const res = await client.elections.signBatch(id, {
         authToken,
         ballots: ballots.map((b) => ({ upstreamId: b.electionId, address: b.address })),
+        proofTypes: [...CSP_PROOF_TYPES],
       })
       // Indexed rather than zipped: the response is documented as being in
       // request order, but a dropped entry would silently shift every
@@ -271,14 +283,20 @@ export function useVoterSession(
       const byElection = new Map(res.signatures.map((s) => [s.upstreamId, s]))
       return ballots.map((b) => {
         const signed = byElection.get(b.electionId)
+        if (!signed?.signature) {
+          return {
+            electionId: b.electionId,
+            code: signed?.code,
+            error: signed?.error ?? 'the CSP returned no result for this question',
+          }
+        }
         return {
           electionId: b.electionId,
-          signature: signed?.signature,
-          weight: signed?.weight,
-          code: signed?.code,
-          error: signed?.signature
-            ? undefined
-            : (signed?.error ?? 'the CSP returned no result for this question'),
+          signature: signed.signature,
+          weight: signed.weight,
+          proofType: signed.proofType,
+          weightKey: signed.weightKey,
+          weightCertificate: signed.weightCertificate,
         }
       })
     },

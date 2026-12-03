@@ -240,6 +240,30 @@ describe('useElectionAuth', () => {
     expect(signCalls).toBe(0)
   })
 
+  it('sign() sends proofTypes in the request body', async () => {
+    useAuthOnlyCensus()
+    let signBody: unknown
+    server.use(
+      http.post('http://localhost/processes/:id/sign', async ({ request }) => {
+        signBody = await request.json()
+        return HttpResponse.json({ signature: 'ab'.repeat(65) })
+      }),
+    )
+    const { result } = renderHook(useHooks, { wrapper })
+    await waitFor(() => expect(result.current.election.election).not.toBeNull())
+    await act(async () => {
+      await result.current.auth.auth0({ memberNumber: '5' })
+    })
+    expect(result.current.auth.connected).toBe(true)
+
+    await act(async () => {
+      await result.current.auth.sign('aa'.repeat(32), '0x' + '11'.repeat(20))
+    })
+    expect((signBody as { proofTypes?: unknown }).proofTypes).toEqual([
+      'ECDSA', 'ECDSA_PIDSALTED', 'ECDSA_BLIND', 'ECDSA_BLIND_PIDSALTED',
+    ])
+  })
+
   describe('process change while a request is in flight', () => {
     // The process the wrapper renders: changed in place, then re-rendered.
     let processId = mockProcess.id
@@ -328,20 +352,22 @@ describe('useElectionAuth', () => {
       return result
     }
 
-    it('signs every ballot in ONE sign-batch call, in request order', async () => {
-      const batches: Array<Array<{ upstreamId: string; address: string }>> = []
+    it('signs every ballot in ONE sign-batch call, in request order, with proofTypes', async () => {
+      const bodies: Array<{ ballots: Array<{ upstreamId: string; address: string }>; proofTypes?: string[] }> = []
       server.use(
         http.post('http://localhost/processes/:id/sign-batch', async ({ request }) => {
           const body = (await request.json()) as {
             authToken: string
             ballots: Array<{ upstreamId: string; address: string }>
+            proofTypes?: string[]
           }
-          batches.push(body.ballots)
+          bodies.push({ ballots: body.ballots, proofTypes: body.proofTypes })
           return HttpResponse.json({
             signatures: body.ballots.map((b) => ({
               upstreamId: b.upstreamId,
               signature: 'ab'.repeat(65),
               weight: '2a',
+              proofType: 'ECDSA_PIDSALTED',
             })),
           })
         }),
@@ -355,14 +381,34 @@ describe('useElectionAuth', () => {
           { electionId: 'bb'.repeat(32), address: '0x' + '22'.repeat(20) },
         ])
       })
-      // ONE request carrying both ballots, in request order.
-      expect(batches).toHaveLength(1)
-      expect(batches[0].map((b) => b.upstreamId)).toEqual(['aa'.repeat(32), 'bb'.repeat(32)])
-      expect(batches[0].map((b) => b.address)).toEqual(['0x' + '11'.repeat(20), '0x' + '22'.repeat(20)])
+      // ONE request carrying both ballots and all proof types.
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0].ballots.map((b) => b.upstreamId)).toEqual(['aa'.repeat(32), 'bb'.repeat(32)])
+      expect(bodies[0].proofTypes).toEqual(['ECDSA', 'ECDSA_PIDSALTED', 'ECDSA_BLIND', 'ECDSA_BLIND_PIDSALTED'])
       expect(signed).toEqual([
-        { electionId: 'aa'.repeat(32), signature: 'ab'.repeat(65), weight: '2a' },
-        { electionId: 'bb'.repeat(32), signature: 'ab'.repeat(65), weight: '2a' },
+        { electionId: 'aa'.repeat(32), signature: 'ab'.repeat(65), weight: '2a', proofType: 'ECDSA_PIDSALTED' },
+        { electionId: 'bb'.repeat(32), signature: 'ab'.repeat(65), weight: '2a', proofType: 'ECDSA_PIDSALTED' },
       ])
+    })
+
+    it('surfaces proof_type_unsupported inline like other per-ballot failures', async () => {
+      server.use(
+        http.post('http://localhost/processes/:id/sign-batch', () =>
+          HttpResponse.json({
+            signatures: [{ upstreamId: 'aa'.repeat(32), code: 'proof_type_unsupported', error: 'type not supported' }],
+          }),
+        ),
+      )
+      const result = await connectAuthOnly()
+
+      let signed: Array<{ electionId: string; code?: string }> = []
+      await act(async () => {
+        signed = await result.current.auth.signBatch([
+          { electionId: 'aa'.repeat(32), address: '0x' + '11'.repeat(20) },
+        ])
+      })
+      expect(signed[0].code).toBe('proof_type_unsupported')
+      expect(signed[0]).not.toHaveProperty('signature')
     })
 
     it('matches results by upstreamId, so a reordered response cannot shift signatures', async () => {
@@ -371,8 +417,8 @@ describe('useElectionAuth', () => {
           HttpResponse.json({
             // Deliberately NOT in request order.
             signatures: [
-              { upstreamId: 'bb'.repeat(32), signature: 'b2'.repeat(65), weight: '2a' },
-              { upstreamId: 'aa'.repeat(32), signature: 'a1'.repeat(65), weight: '2a' },
+              { upstreamId: 'bb'.repeat(32), signature: 'b2'.repeat(65), weight: '2a', proofType: 'ECDSA_PIDSALTED' },
+              { upstreamId: 'aa'.repeat(32), signature: 'a1'.repeat(65), weight: '2a', proofType: 'ECDSA_PIDSALTED' },
             ],
           }),
         ),
@@ -396,7 +442,7 @@ describe('useElectionAuth', () => {
           HttpResponse.json({
             // Only the SECOND ballot came back; zipping would hand its
             // signature to the first question.
-            signatures: [{ upstreamId: 'bb'.repeat(32), signature: 'b2'.repeat(65), weight: '2a' }],
+            signatures: [{ upstreamId: 'bb'.repeat(32), signature: 'b2'.repeat(65), weight: '2a', proofType: 'ECDSA_PIDSALTED' }],
           }),
         ),
       )

@@ -191,7 +191,7 @@ export const handlers = [
   ),
 
   http.post(`${BASE}/processes/:processId/sign`, () =>
-    HttpResponse.json({ signature: MOCK_CSP_SIGNATURE, weight: MOCK_WEIGHT_HEX }),
+    HttpResponse.json({ signature: MOCK_CSP_SIGNATURE, weight: MOCK_WEIGHT_HEX, proofType: 'ECDSA_PIDSALTED' }),
   ),
 
   // Batch sign — one signature per ballot, in request order.
@@ -202,6 +202,7 @@ export const handlers = [
         upstreamId: b.upstreamId,
         signature: MOCK_CSP_SIGNATURE,
         weight: MOCK_WEIGHT_HEX,
+        proofType: 'ECDSA_PIDSALTED',
       })),
     })
   }),
@@ -228,6 +229,7 @@ export const handlers = [
         upstreamId,
         signature: mockBlindCsp.sign(upstreamId, blindedMessage, MOCK_WEIGHT_HEX),
         weight: MOCK_WEIGHT_HEX,
+        proofType: 'ECDSA_BLIND_PIDSALTED',
       })),
     })
   }),

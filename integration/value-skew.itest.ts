@@ -26,7 +26,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { JobFailedError } from '@vocdoni/api-client'
-import { EphemeralSigner, VotingClient } from '@vocdoni/api-voting'
+import { CSP_PROOF_TYPES, EphemeralSigner, VotingClient } from '@vocdoni/api-voting'
 import { decodeQuestionResults, encodeQuestionBallot } from '@vocdoni/ballot'
 import { API_URL, apiKey, makeAdminClient, makeClient } from './helpers'
 
@@ -118,6 +118,7 @@ suite('issue #28: sparse single-choice values (live)', () => {
           authToken: auth.authToken!,
           electionId: status.upstreamId!,
           payload: signer.address,
+          proofTypes: [...CSP_PROOF_TYPES],
         })
         expect(sign.signature, `no CSP signature (member ${memberNumber})`).toBeTruthy()
 
@@ -132,8 +133,7 @@ suite('issue #28: sparse single-choice values (live)', () => {
           choices: ballot,
           chainId: info.chainId!,
           signer,
-          cspSignature: sign.signature!,
-          cspWeight: sign.weight,
+          csp: sign,
         })
         const job = await voterClient.jobs.waitFor(jobId, { timeoutMs: 90000, intervalMs: 2000 })
         expect(job.status, `vote relay failed (member ${memberNumber})`).toBe('completed')
@@ -293,14 +293,14 @@ suite('issue #28: sparse single-choice values (live)', () => {
           authToken: auth.authToken!,
           electionId: status.upstreamId!,
           payload: signer.address,
+          proofTypes: [...CSP_PROOF_TYPES],
         })
         const jobId = await voting.vote({
           processId: status.upstreamId!,
           choices: [wireValue], // hand-rolled on purpose — no codec, no guard
           chainId: info.chainId!,
           signer,
-          cspSignature: sign.signature!,
-          cspWeight: sign.weight,
+          csp: sign,
         })
         try {
           const job = await voterClient.jobs.waitFor(jobId, { timeoutMs: 90000, intervalMs: 2000 })

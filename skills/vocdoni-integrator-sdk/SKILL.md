@@ -71,16 +71,15 @@ two-round blind signature, so the CSP signs a ballot it cannot read:
 ```
 4a. POST /processes/{id}/blind-point         → one blind point (tokenR) + weight per election
 4b. (client blinds the CA bundle locally)
-4c. POST /processes/{id}/blind-sign          → CSP signs the blinded messages
-4d. (client unblinds → 96-byte ProofCA signature)
-5.  buildVoteTransaction({ …, proofType: ProofCA_Type.ECDSA_BLIND_PIDSALTED })
+4c. POST /processes/{id}/blind-sign          → CSP signs the blinded messages; response includes proofType
+4d. (client unblinds → 96-byte ProofCA signature; result.proofType is 'ECDSA_BLIND_PIDSALTED')
+5.  buildVoteTransaction({ …, csp: result })   ← pass the full CspSignatureResult from step 4d
 ```
 
-`signBlindCspBallots()` and `ProofCA_Type` both come from `@vocdoni/api-voting`
-— import the enum from there, never from `@vocdoni/proto` directly, or a bundler
-inlines protobufjs into your app for one integer. It does 4a–4d in one call; steps
-5–6 are unchanged (the relay is proof-type-agnostic). `ElectionProvider` picks
-the branch automatically from `census.anonymous` — nothing to configure.
+`signBlindCspBallots()` comes from `@vocdoni/api-voting`; it does 4a–4d in one
+call and returns a `BlindCspResult[]`. Pass each successful result directly as
+`csp`; a refused one (`code`/`error`, no `signature`) cannot become a vote. Steps 5–6 are unchanged (the relay is proof-type-agnostic).
+`ElectionProvider` picks the branch automatically from `census.anonymous` — nothing to configure.
 
 Steps 1–4 are handled by `@vocdoni/api-client`, all on `client.elections`
 (`ElectionsClient`): `get` / `getResults` for the public reads, and the CSP
@@ -124,15 +123,18 @@ if (!belongsToProcess || !q?.upstreamId) throw new Error('Cannot vote')
 const question = await client.elections.getQuestion(processId, q.questionId)
 
 // 4. CSP sign — electionId is the QUESTION's on-chain id (upstreamId)
+// proofTypes declares which proof types this client can spend; required for V3 elections.
+import { CSP_PROOF_TYPES } from '@vocdoni/api-voting'
 const signer = new EphemeralSigner()
-const { signature, weight } = await client.elections.sign(processId, {
+const signResult = await client.elections.sign(processId, {
   authToken, electionId: q.upstreamId, payload: signer.address,
+  proofTypes: [...CSP_PROOF_TYPES],
 })
 
 // 5–6. Build tx, relay, poll for nullifier
 const jobId = await voting.vote({
   processId: q.upstreamId, chainId, choices: [0],
-  signer, cspSignature: signature, cspWeight: weight,
+  signer, csp: signResult,
 })
 const job = await client.jobs.waitFor(jobId)
 console.log('nullifier:', job.result?.voteID)
