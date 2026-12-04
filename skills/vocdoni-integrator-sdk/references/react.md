@@ -184,7 +184,8 @@ const {
                  //   @vocdoni/react-providers
   isAbleToVote,  // boolean — connected && isInCensus && !hasVoted && some eligible, open (ONGOING)
                  //   question is not signed yet or pending a re-send
-  vote,          // (encodedBallots: number[][]) => Promise<string> — per-question ballots
+  vote,          // (encodedBallots: number[][], memos?, { only?: string[] }?) => Promise<string> — per-question ballots
+                 //   (with only, just the named question ids are signed and relayed; see "Casting a subset")
                  //   (a pending question's ballot is ignored: its stored tx is re-sent). Only open
                  //   (ONGOING) questions are signed and relayed; the ballots of paused/upcoming/ended
                  //   ones are ignored and can be voted by a later call once they open. Questions the
@@ -295,6 +296,8 @@ await auth1('123456')
 `useElectionAuth()` returns just the session slice (`authToken`, `connected`, `challengePending`, `weight`, `auth0`, `auth1`, `resend`, `check`, `sign`, `signBatch`, `clear`) from its own context — auth-only widgets (identify forms, OTP inputs, logout buttons) using it don't re-render when election data or results update. Its `clear()` is equivalent to `clearVoter()`: clearing the session also resets the vote state.
 
 `vote(encodedBallots, memos?)` takes one pre-encoded `number[]` per question (plus optional per-question memo strings — free-text notes like an open "Other" answer, max 256 UTF-8 bytes each, validated pre-flight; ⚠️ memos ride the envelope in cleartext even for secret questions), casts a separate Vochain vote for each, and returns the first nullifier cast by the call. In `react-components`, registering reserved `memo.{index}` fields (`memo.0`, `memo.1`, …) in the questions form collects memos automatically.
+
+**Casting a subset.** `vote(encodedBallots, memos, { only: questionIds })` (`VoteOptions`, exported from `@vocdoni/react-providers`) signs and relays only the named questions; the rest get no CSP signature, tx, `voteStatus` or `droppedQuestions` entry, and stay answerable by a later call (`hasVoted` stays false until every question is done). `encodedBallots` still has one entry per question: pass `[]` for the others, whose entries and memos are ignored (memos are not even size-checked). `only` must be a non-empty array of this process's question ids, else `vote()` throws before anything is checked or signed; it is copied on entry. A named question that is not signable now (on chain, ineligible, not open, not votable) is handled as without `only`, and when every named one is already on chain `vote()` throws `` Every question named in `only` has already been voted ``. A pending question (stored tx) is re-sent even when it is outside `only`. A 401 refusal never widens the set: both the named-refusal and the re-check paths sign only questions in `only`. Without `only`, nothing changes.
 
 Casting is **phased** so a failure can never half-vote silently:
 
@@ -564,6 +567,27 @@ Consequently `useQuestionsForm().vote(values)` resolves `false` on a failed cast
 than rejecting — same as when the voter cancels the confirmation, and the same contract
 the encode-error branch already used. `useElection().vote()` still throws, so a custom UI
 that drives the cast itself keeps full control of the error.
+
+**Casting a subset from the form.** `useQuestionsForm().vote(values, { only })` treats the
+questions outside `only` like locked ones: no unsupported check, left out of the
+confirmation, sent `[]` and an `undefined` memo, never encoded. It then calls
+`useElection().vote(encodedBallots, memos | undefined, { only })`; without `only` it calls
+it as before (one argument, or two with memos), except that a locked question's memo is no
+longer forwarded (the provider never sent it). `handleSubmit` validates every mounted field,
+so a required question outside `only` would block it: validate the subset with `trigger` and
+call `vote` directly. `vote` clears the previous cast's `root.vote` error itself.
+
+```tsx
+const { fmethods, vote } = useQuestionsForm()
+// Form field names are the question indexes as strings.
+const indexes = only.map((id) => String(election.questions.findIndex((q) => q.id === id)))
+if (await fmethods.trigger(indexes)) await vote(fmethods.getValues(), { only })
+```
+
+Known limits: `PartialVoteError.failed` may name a pending question outside `only`, since
+its stored tx is re-sent with the subset. On an anonymous census a question cast from
+another device reads `signed`, so `hasVoted` stays false on this one even after every
+question has been cast.
 
 **`<Voted />`** renders one entry per question the voter cast, in process order,
 each pairing the question's title with its vote id. The id links to
