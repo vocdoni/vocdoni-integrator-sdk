@@ -83,12 +83,19 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
     // A copy: the caller's array must not change between the confirmation and the cast.
     const given = options && 'only' in options ? options.only : undefined
     const only = Array.isArray(given) ? [...given] : given
+    // A programming error, not the voter's: refuse before the confirmation, with the provider's text.
+    if (
+      only !== undefined &&
+      (!Array.isArray(only) || only.length === 0 || !only.every((id) => election.questions.some((q) => q.id === id)))
+    ) {
+      throw new Error("`only` must be a non-empty array of this process's question ids")
+    }
 
     // A locked question renders no fields; the provider ignores its ballot
     // (a pending one re-sends its stored tx, the others are never signed).
     // A question outside `only` is not cast either, so it is handled the same way.
     const locked = election.questions.flatMap((question, index) =>
-      (only !== undefined && !(Array.isArray(only) && only.includes(question.id))) ||
+      (only !== undefined && !only.includes(question.id)) ||
       lockedQuestionNotice(question.id, pendingVotes, voteStatus, {
         questionStatus: question.status,
         processStatus: status,

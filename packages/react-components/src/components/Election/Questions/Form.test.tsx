@@ -46,6 +46,7 @@ function setup(election: ReturnType<typeof makeProcess> | null, confirmResult = 
   state.election = election
   state.vote = vi.fn().mockResolvedValue('vote-id')
   state.confirmResult = confirmResult
+  state.confirmed = null
   return renderHook(useQuestionsForm, { wrapper })
 }
 
@@ -131,10 +132,17 @@ describe('QuestionsFormProvider vote payload', () => {
     expect(state.vote).toHaveBeenCalledWith([[1], []], undefined, { only: ['q-0'] })
   })
 
-  it('with a non-array `only`, encodes nothing and leaves the rejection to the provider', async () => {
+  it.each([
+    ['a non-array', null],
+    ['an empty array', []],
+    ['an unknown id', ['q-9']],
+  ])('with %s `only`, throws before the confirmation and calls neither', async (_label, only) => {
     const { result } = setup(makeProcess({ questions: twoQuestions }))
-    await result.current.vote({ '0': '1', '1': '0' }, { only: null as unknown as string[] })
-    expect(state.vote).toHaveBeenLastCalledWith([[], []], undefined, { only: null })
+    await expect(result.current.vote({ '0': '1', '1': '0' }, { only: only as unknown as string[] })).rejects.toThrow(
+      "`only` must be a non-empty array of this process's question ids"
+    )
+    expect(state.confirmed).toBeNull()
+    expect(state.vote).not.toHaveBeenCalled()
   })
 
   it('does not vote when the confirmation is declined', async () => {
