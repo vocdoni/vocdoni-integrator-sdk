@@ -18,7 +18,7 @@ export {
 export { ApiErrorCode } from '@vocdoni/api-types'
 export { VocdoniApiClient } from './client'
 export { ElectionsClient, ProcessesCspClient } from './elections'
-export { VocdoniApiError, isApiError, isCensusGrowthQuote } from './errors'
+export { VocdoniApiError, isApiError, isCensusGrowthQuote, signRefusal } from './errors'
 export {
   isOrganizationAddress,
   isProcessId,
