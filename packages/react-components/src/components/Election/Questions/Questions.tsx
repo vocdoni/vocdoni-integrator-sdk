@@ -71,7 +71,7 @@ const QuestionsFormContents = ({ onInvalid }: { onInvalid?: (errors: unknown) =>
       })
 
   return (
-    <form onSubmit={fmethods.handleSubmit(vote, onInvalid)} id={`election-questions-${election!.id}`}>
+    <form onSubmit={fmethods.handleSubmit((values) => vote(values), onInvalid)} id={`election-questions-${election!.id}`}>
       <Voted />
       {questions.map((question, index) => {
         // A question already voted, ineligible, signed (its stored tx is being
