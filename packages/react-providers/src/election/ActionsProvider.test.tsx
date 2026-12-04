@@ -62,7 +62,27 @@ describe('ActionsProvider', () => {
       await act(async () => {
         await result.current.actions.pause()
       })
-      expect(waitFor_).toHaveBeenCalledWith('job-status-1', { timeoutMs: 35 * 60_000 })
+      expect(waitFor_).toHaveBeenCalledWith('job-status-1', { timeoutMs: 35 * 60_000, signal: expect.any(AbortSignal) })
+    } finally {
+      waitFor_.mockRestore()
+    }
+  })
+
+  it('aborts a pending status wait on unmount', async () => {
+    captureStatus()
+    let signal: AbortSignal | undefined
+    const waitFor_ = vi.spyOn(JobsClient.prototype, 'waitFor').mockImplementation((_id, opts) => {
+      signal = opts?.signal
+      return new Promise(() => {})
+    })
+    try {
+      const { result, unmount } = renderHook(useActor, { wrapper })
+      await waitFor(() => expect(result.current.election.election).not.toBeNull())
+      void result.current.actions.pause()
+      await waitFor(() => expect(signal).toBeDefined())
+      expect(signal!.aborted).toBe(false)
+      unmount()
+      expect(signal!.aborted).toBe(true)
     } finally {
       waitFor_.mockRestore()
     }
