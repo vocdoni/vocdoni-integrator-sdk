@@ -2292,28 +2292,28 @@ describe('ElectionProvider — questions not votable now (votableNow)', () => {
   })
 })
 
+/** Refuses the first `times` requests on `path` with `data`; later ones fall through to the default mocks. */
+function refuseWith(
+  path: 'sign-batch' | 'blind-point' | 'blind-sign',
+  data: unknown,
+  times = 1,
+  { status = 401, code = 40001, onRefuse = () => {} }: { status?: number; code?: number; onRefuse?: () => void } = {},
+) {
+  const refusals = { count: 0 }
+  server.use(
+    http.post(`http://localhost/processes/:processId/${path}`, () => {
+      if (refusals.count >= times) return undefined
+      refusals.count++
+      onRefuse()
+      return HttpResponse.json({ error: 'refused', code, ...(data !== undefined && { data }) }, { status })
+    }),
+  )
+  return refusals
+}
+
 describe('ElectionProvider — a sign refusal that names its reasons (data)', () => {
   const FUTURE_END = '2099-01-01T00:00:00Z'
   const NULLIFIER = '5a'.repeat(32)
-
-  /** Refuses the first `times` requests on `path` with `data`; later ones fall through to the default mocks. */
-  function refuseWith(
-    path: 'sign-batch' | 'blind-point' | 'blind-sign',
-    data: unknown,
-    times = 1,
-    { status = 401, code = 40001, onRefuse = () => {} }: { status?: number; code?: number; onRefuse?: () => void } = {},
-  ) {
-    const refusals = { count: 0 }
-    server.use(
-      http.post(`http://localhost/processes/:processId/${path}`, () => {
-        if (refusals.count >= times) return undefined
-        refusals.count++
-        onRefuse()
-        return HttpResponse.json({ error: 'refused', code, ...(data !== undefined && { data }) }, { status })
-      }),
-    )
-    return refusals
-  }
 
   async function voteOrError(result: { current: ReturnType<typeof useVoter> }, ballots: number[][]): Promise<any> {
     let err: any
@@ -3113,5 +3113,333 @@ describe('ElectionProvider — voter state around a vote()', () => {
 
     await waitFor(() => expect(result.current.isInCensus).toBe(true))
     expect(result.current.voterQuestions).toHaveLength(2)
+  })
+})
+
+describe('ElectionProvider — vote() with `only`', () => {
+  const FUTURE_END = '2099-01-01T00:00:00Z'
+  const NULLIFIER = '5a'.repeat(32)
+  const UPSTREAM_C = 'cc'.repeat(32)
+
+  /** Three open questions, q-0..q-2, running until 2099. */
+  function useThreeQuestions() {
+    server.use(
+      http.get('http://localhost/processes/:id', ({ params }) =>
+        HttpResponse.json({
+          ...mockProcess,
+          id: params.id as string,
+          endDate: FUTURE_END,
+          questions: [
+            { ...mockProcess.questions[0], id: 'q-0', upstreamId: UPSTREAM_A, status: 'READY' },
+            { ...mockProcess.questions[0], id: 'q-1', upstreamId: UPSTREAM_B, status: 'READY' },
+            { ...mockProcess.questions[0], id: 'q-2', upstreamId: UPSTREAM_C, status: 'READY' },
+          ],
+        }),
+      ),
+    )
+  }
+
+  /** Records the upstream ids of every sign-batch request, refused ones too; registered last, it falls through. */
+  function recordSignBatches() {
+    const asked: string[][] = []
+    server.use(
+      http.post('http://localhost/processes/:processId/sign-batch', async ({ request }) => {
+        const body = (await request.clone().json()) as { ballots: Array<{ upstreamId: string }> }
+        asked.push(body.ballots.map((b) => b.upstreamId))
+      }),
+    )
+    return asked
+  }
+
+  async function voteOrError(
+    result: { current: ReturnType<typeof useVoter> },
+    ballots: number[][],
+    only: unknown,
+    memos?: (string | undefined)[],
+  ): Promise<any> {
+    let err: any
+    await act(async () => {
+      err = await result.current.vote(ballots, memos, { only: only as string[] }).catch((e) => e)
+    })
+    return err
+  }
+
+  it('AC1: signs and relays only the named question; the other stays answerable for a later call', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    let relayed = 0
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasVoted: relayed >= 1 }), q('q-1', UPSTREAM_B, { hasVoted: relayed >= 2 })])
+    mockSignInfo(() => [])
+    const { signed, batches, signCalls } = mockSignAndRelay((txs) => {
+      relayed++
+      return jobOf(txs.map(() => 'completed'))
+    })
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await act(async () => {
+      await result.current.vote([[0], []], undefined, { only: ['q-0'] })
+    })
+    expect(signCalls.count).toBe(1)
+    expect(signed.map((b) => b.upstreamId)).toEqual([UPSTREAM_A])
+    expect(batches).toEqual([[expect.any(String)]])
+    expect(result.current.voteStatus).toEqual({ 'q-0': 'confirmed' })
+    expect(result.current.pendingVotes).toEqual({})
+    expect(result.current.droppedQuestions).toEqual([])
+    expect(result.current.hasVoted).toBe(false)
+    expect(result.current.isAbleToVote).toBe(true)
+
+    await act(async () => {
+      await result.current.vote([[], [1]], undefined, { only: ['q-1'] })
+    })
+    expect(signed.map((b) => b.upstreamId)).toEqual([UPSTREAM_A, UPSTREAM_B])
+    expect(batches).toEqual([[expect.any(String)], [expect.any(String)]])
+    expect(result.current.hasVoted).toBe(true)
+  })
+
+  it('AC2: an empty, unknown or non-array `only` throws before any check or signature', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    const checks = mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)])
+    const { signCalls, batches } = mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const checksBefore = checks.count
+    for (const only of [[], ['nope'], 'q-0']) {
+      const err = await voteOrError(result, [[0], [1]], only)
+      expect(err).toBeInstanceOf(Error)
+      expect(err.message).toBe("`only` must be a non-empty array of this process's question ids")
+    }
+    expect(checks.count).toBe(checksBefore)
+    expect(signCalls.count).toBe(0)
+    expect(batches).toHaveLength(0)
+  })
+
+  it('AC3: a question outside `only` is not reported dropped, and its memo is not checked', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B, { votableNow: false, reason: 'closed' })])
+    const { signed, batches } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'completed')))
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await act(async () => {
+      await result.current.vote([[0], [1]], [undefined, 'x'.repeat(300)], { only: ['q-0'] })
+    })
+    expect(signed.map((b) => b.upstreamId)).toEqual([UPSTREAM_A])
+    expect(batches).toEqual([[expect.any(String)]])
+    expect(result.current.droppedQuestions).toEqual([])
+  })
+
+  it('AC6: `only` naming a question already on chain throws the already-voted error, signing nothing', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasVoted: true }), q('q-1', UPSTREAM_B)])
+    mockSignInfo(() => [])
+    const { signCalls, batches } = mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const err = await voteOrError(result, [[0], [1]], ['q-0'])
+    expect(err).not.toBeInstanceOf(UnconfirmedVoteError)
+    expect(err).not.toBeInstanceOf(NoEligibleQuestionError)
+    expect(err.message).toBe('Every question named in `only` has already been voted')
+    expect(signCalls.count).toBe(0)
+    expect(batches).toHaveLength(0)
+    expect(result.current.hasVoted).toBe(false)
+  })
+
+  it('AC6: `only` naming an ineligible question throws NoEligibleQuestionError for it alone', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    mockCheck(() => [q('q-0', UPSTREAM_A, { canVote: false }), q('q-1', UPSTREAM_B)])
+    const { signCalls, batches } = mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const err = await voteOrError(result, [[], [1]], ['q-0'])
+    expect(err).toBeInstanceOf(NoEligibleQuestionError)
+    expect(err.questions).toEqual([{ questionId: 'q-0' }])
+    expect(signCalls.count).toBe(0)
+    expect(batches).toHaveLength(0)
+  })
+
+  it('AC7: a 401 without data re-checks and signs only what is left of `only`; q-2 is never signed', async () => {
+    useThreeQuestions()
+    let closed = false
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A),
+      q('q-1', UPSTREAM_B, closed ? { votableNow: false, reason: 'closed' } : {}),
+      q('q-2', UPSTREAM_C),
+    ])
+    const { batches } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'completed')))
+    const refusals = refuseWith('sign-batch', undefined, 1, {
+      onRefuse: () => {
+        closed = true
+      },
+    })
+    const asked = recordSignBatches()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await act(async () => {
+      await result.current.vote([[0], [1], [2]], undefined, { only: ['q-0', 'q-1'] })
+    })
+    expect(refusals.count).toBe(1)
+    expect(asked).toEqual([[UPSTREAM_A, UPSTREAM_B], [UPSTREAM_A]])
+    expect(batches).toEqual([[expect.any(String)]])
+    expect(result.current.droppedQuestions).toEqual([{ questionId: 'q-1', reason: 'closed' }])
+  })
+
+  it('AC8: a 401 naming a question drops it and signs only the rest of `only`; q-2 is never signed', async () => {
+    useThreeQuestions()
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B), q('q-2', UPSTREAM_C)])
+    const { batches } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'completed')))
+    const refusals = refuseWith('sign-batch', { ballots: [{ index: 1, upstreamId: UPSTREAM_B, reason: 'closed' }] })
+    const asked = recordSignBatches()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await act(async () => {
+      await result.current.vote([[0], [1], [2]], undefined, { only: ['q-0', 'q-1'] })
+    })
+    expect(refusals.count).toBe(1)
+    expect(asked).toEqual([[UPSTREAM_A, UPSTREAM_B], [UPSTREAM_A]])
+    expect(batches).toEqual([[expect.any(String)]])
+    expect(result.current.droppedQuestions).toEqual([{ questionId: 'q-1', reason: 'closed' }])
+  })
+
+  it('AC8: a 401 naming the one question of `only` as paused throws NoOpenQuestionError for it alone', async () => {
+    useThreeQuestions()
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B), q('q-2', UPSTREAM_C)])
+    const { batches } = mockSignAndRelay()
+    refuseWith('sign-batch', { ballots: [{ index: 0, upstreamId: UPSTREAM_B, reason: 'paused' }] })
+    const asked = recordSignBatches()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const err = await voteOrError(result, [[0], [1], [2]], ['q-1'])
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect(err.questions).toEqual([{ questionId: 'q-1', status: 'PAUSED', reason: 'paused' }])
+    expect(asked).toEqual([[UPSTREAM_B]])
+    expect(batches).toHaveLength(0)
+  })
+
+  it('AC9: a pending question outside `only` is re-sent with the named one, which alone is signed', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)])
+    mockSignInfo(() => [{ questionId: 'q-0', nullifier: NULLIFIER }])
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    // The connect re-send fails, so the stored tx is still pending for vote().
+    const { signed, batches } = mockSignAndRelay((txs) =>
+      batches.length === 1
+        ? jobOf(txs.map(() => 'failed'))
+        : jobOf(
+            txs.map(() => 'completed'),
+            [NULLIFIER, strip0x(nullifierOf(signed[0]))],
+          ),
+    )
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.voteStatus['q-0']).toBe('failed'))
+    await waitFor(() => expect(result.current.voting).toBe(false))
+    await act(async () => {
+      await result.current.vote([[], [1]], undefined, { only: ['q-1'] })
+    })
+    expect(signed.map((b) => b.upstreamId)).toEqual([UPSTREAM_B])
+    expect(batches).toEqual([['cafebabe'], ['cafebabe', expect.any(String)]])
+    expect(result.current.voteStatus).toEqual({ 'q-0': 'confirmed', 'q-1': 'confirmed' })
+  })
+
+  it('AC10: an answered question outside `only` that turned ineligible does not block the named one', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    let q1Eligible = true
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B, { canVote: q1Eligible })])
+    const { signed, batches } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'completed')))
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    q1Eligible = false
+    await act(async () => {
+      await result.current.vote([[0], [1]], undefined, { only: ['q-0'] })
+    })
+    expect(signed.map((b) => b.upstreamId)).toEqual([UPSTREAM_A])
+    expect(batches).toEqual([[expect.any(String)]])
+  })
+
+  it('AC10: a question outside `only` shown ineligible that turned eligible does not block the named one, and is not signed', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    let q1Eligible = false
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B, { canVote: q1Eligible })])
+    const { signed, batches } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'completed')))
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    expect(result.current.voteStatus).toEqual({ 'q-1': 'ineligible' })
+    q1Eligible = true
+    await act(async () => {
+      await result.current.vote([[0], []], undefined, { only: ['q-0'] })
+    })
+    expect(signed.map((b) => b.upstreamId)).toEqual([UPSTREAM_A])
+    expect(batches).toEqual([[expect.any(String)]])
+  })
+
+  it('AC6: questions outside `only` that are unconfirmed or ineligible do not change the already-voted error', async () => {
+    useThreeQuestions()
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { hasVoted: true }),
+      q('q-1', UPSTREAM_B, { hasSigned: true }),
+      q('q-2', UPSTREAM_C, { canVote: false }),
+    ])
+    mockSignInfo(() => [])
+    const { signCalls, batches } = mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const err = await voteOrError(result, [[0], [1], []], ['q-0'])
+    expect(err).not.toBeInstanceOf(UnconfirmedVoteError)
+    expect(err).not.toBeInstanceOf(NoEligibleQuestionError)
+    expect(err.message).toBe('Every question named in `only` has already been voted')
+    expect(signCalls.count).toBe(0)
+    expect(batches).toHaveLength(0)
+  })
+
+  it('AC7: a 401 without data whose re-check closes the one question of `only` throws NoOpenQuestionError for it alone', async () => {
+    useThreeQuestions()
+    let closed = false
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A),
+      q('q-1', UPSTREAM_B, closed ? { votableNow: false, reason: 'paused' } : {}),
+      q('q-2', UPSTREAM_C),
+    ])
+    const { batches } = mockSignAndRelay()
+    refuseWith('sign-batch', undefined, 1, {
+      onRefuse: () => {
+        closed = true
+      },
+    })
+    const asked = recordSignBatches()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const err = await voteOrError(result, [[0], [1], [2]], ['q-1'])
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect(err.questions).toEqual([{ questionId: 'q-1', status: 'PAUSED', reason: 'paused' }])
+    expect(asked).toEqual([[UPSTREAM_B]])
+    expect(batches).toHaveLength(0)
+  })
+
+  it('works on a copy of `only`: an id pushed after the call is not signed', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)])
+    const { signed, batches } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'completed')))
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const only = ['q-0']
+    await act(async () => {
+      const cast = result.current.vote([[0], [1]], undefined, { only })
+      only.push('q-1')
+      await cast
+    })
+    expect(signed.map((b) => b.upstreamId)).toEqual([UPSTREAM_A])
+    expect(batches).toEqual([[expect.any(String)]])
   })
 })
