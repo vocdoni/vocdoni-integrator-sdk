@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { VocdoniApiError } from '@vocdoni/api-client'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -39,6 +39,7 @@ vi.mock('../../../confirm/useConfirm', () => ({
 }))
 
 import { ElectionQuestions } from './Questions'
+import { useQuestionsForm, type QuestionsFormContextState } from './Form'
 
 const oneQuestion = [{ title: 'Q1', choices: [{ title: 'A', value: 0 }, { title: 'B', value: 1 }] }]
 const twoQuestions = [
@@ -596,5 +597,65 @@ describe('a sign request the CSP refused with its reasons', () => {
     const { container } = render(twoQuestions)
     submit(container, ['A', 'C'])
     expect(await screen.findByText('Your vote could not be cast: member not eligible for this question')).toBeInTheDocument()
+  })
+})
+
+describe('casting from the form', () => {
+  /** Renders the real form and exposes useQuestionsForm() through the ElectionQuestions slot. */
+  function renderCaptured(questions = oneQuestion) {
+    state.election = makeProcess({ questions })
+    let api: QuestionsFormContextState | undefined
+    const Capture = () => {
+      api = useQuestionsForm()
+      return null
+    }
+    const view = renderWithComponents(<ElectionQuestions />, {
+      components: {
+        ElectionQuestions: ({ form }) => (
+          <div>
+            <Capture />
+            {form}
+          </div>
+        ),
+      },
+    })
+    return { ...view, api: () => api! }
+  }
+
+  it('AC11: submitting the default form calls vote() with one argument when there is no memo', async () => {
+    state.vote = vi.fn().mockResolvedValue('vote-id')
+    const { container } = render()
+    submit(container)
+
+    await waitFor(() => expect(state.vote).toHaveBeenCalled())
+    expect(state.vote.mock.calls[0]).toStrictEqual([[[0]]])
+  })
+
+  it('AC11: submitting the default form calls vote() with two arguments when there is a memo', async () => {
+    state.vote = vi.fn().mockResolvedValue('vote-id')
+    const { container, api } = renderCaptured()
+    act(() => api().fmethods.setValue('memo.0', 'Other: neither'))
+    submit(container)
+
+    await waitFor(() => expect(state.vote).toHaveBeenCalled())
+    expect(state.vote.mock.calls[0]).toStrictEqual([[[0]], ['Other: neither']])
+  })
+
+  it('AC12: trigger() then vote(getValues(), { only }) casts with a question left unanswered, and clears the last error', async () => {
+    state.vote = vi.fn().mockRejectedValueOnce(new Error(NOT_STARTED)).mockResolvedValue('vote-id')
+    const { api } = renderCaptured(twoQuestions)
+    // Q1 answered; Q2 is a required single choice left unanswered.
+    fireEvent.click(screen.getByLabelText('A'))
+    const cast = () =>
+      act(async () => {
+        if (await api().fmethods.trigger(['0'])) await api().vote(api().fmethods.getValues(), { only: ['q-0'] })
+      })
+
+    await cast()
+    expect(await screen.findByText(/could not be cast/)).toBeInTheDocument()
+    await cast()
+    expect(state.vote).toHaveBeenCalledTimes(2)
+    expect(state.vote).toHaveBeenLastCalledWith([[0], []], undefined, { only: ['q-0'] })
+    expect(screen.queryByText(/could not be cast/)).toBeNull()
   })
 })

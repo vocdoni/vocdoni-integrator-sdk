@@ -90,6 +90,13 @@ const MAX_VOTE_BATCH = 100
 /** A question the last `vote()` call skipped as not votable now, per the check or a sign refusal. */
 export type DroppedQuestion = { questionId: string; reason?: ProcessQuestionStatus['reason'] | SignRefusal['reason'] }
 
+/** Options of {@link ElectionContextValue.vote}. */
+export interface VoteOptions {
+  /** Ids of the questions this call sends. The rest get no CSP signature, no tx and no
+   *  voteStatus/droppedQuestions entry, and stay answerable. Pending questions are re-sent regardless. */
+  only?: string[]
+}
+
 /**
  * Election data, results and the vote flow, plus the voter's CSP auth session
  * (inherited from {@link ElectionAuthContextValue} — `auth0`/`auth1`/`resend`
@@ -173,9 +180,11 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * confirmed only on on-chain evidence (the relay job, the check's `hasVoted`, or
    * `POST /votes/verify` for an anonymous census). If some votes land and others
    * fail, throws {@link PartialVoteError} naming both sets; if nothing is left to
-   * sign or re-send, throws {@link UnconfirmedVoteError}.
+   * sign or re-send, throws {@link UnconfirmedVoteError}. With {@link VoteOptions.only}, only the
+   * named questions are sent (their entries in `encodedBallots` and `memos` alone are read), and
+   * it throws when every named one is already on chain.
    */
-  vote(encodedBallots: number[][], memos?: (string | undefined)[]): Promise<string>
+  vote(encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteOptions): Promise<string>
   /**
    * true exactly while a `vote()` call is in flight — from entry until it
    * settles, whether it resolves or throws. Drive "processing your vote"
@@ -1068,7 +1077,7 @@ export function ElectionProvider({
   }, [session.authToken, session.owner, election?.id, status, questionStatuses, resync])
 
   const castVotes = useCallback(
-    async (encodedBallots: number[][], memos?: (string | undefined)[]): Promise<string> => {
+    async (encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteOptions): Promise<string> => {
       if (!election) throw new Error('Election not loaded')
       if (!session.connected) throw new Error('Voter is not authenticated for this election')
       // The session this cast belongs to: once it changes, the result is not written.
@@ -1089,12 +1098,22 @@ export function ElectionProvider({
           `Expected one encoded ballot per question (${election.questions.length}), got ${encodedBallots.length}`,
         )
       }
+      if (options?.only !== undefined) {
+        const ids = new Set(election.questions.map((q) => q.id))
+        if (!Array.isArray(options.only) || options.only.length === 0 || ![...options.only].every((id) => ids.has(id))) {
+          throw new Error("`only` must be a non-empty array of this process's question ids")
+        }
+      }
+      // A copy: the caller's array must not change the signed set while the cast awaits.
+      const only = options?.only && new Set(options.only)
+      const inSet = (question: Question) => !only || only.has(question.id)
       if (memos) {
         if (memos.length > election.questions.length) {
           throw new Error(`Got ${memos.length} memos for ${election.questions.length} questions`)
         }
         for (const [i, memo] of memos.entries()) {
-          if (memo !== undefined && new TextEncoder().encode(memo).length > MAX_MEMO_BYTES) {
+          // Only a fresh tx carries a memo, and a question outside `only` gets none.
+          if (memo !== undefined && inSet(election.questions[i]) && new TextEncoder().encode(memo).length > MAX_MEMO_BYTES) {
             throw new Error(`Memo for question ${i} exceeds the chain's ${MAX_MEMO_BYTES} UTF-8-byte cap`)
           }
         }
@@ -1125,15 +1144,17 @@ export function ElectionProvider({
         stateScopeRef.current = scope
       }
 
-      // Open, and not reported not votable now: what this call signs.
+      // Open, not reported not votable now, and named by `only`: what this call signs.
       const signableIn = (state: VoterState, question: Question) =>
-        state.states[question.id] === 'open' && isOpen(question) && !state.notVotable[question.id]
+        state.states[question.id] === 'open' && isOpen(question) && !state.notVotable[question.id] && inSet(question)
       // Reads `vs` when called: a re-check after a refused batch replaces it.
       const signable = (question: Question) => signableIn(vs, question)
       const droppedOf = (state: VoterState): DroppedQuestion[] =>
         election.questions.flatMap((question, i) => {
           const entry = state.notVotable[question.id]
-          if (!entry || state.states[question.id] !== 'open' || !isOpen(question) || !encodedBallots[i]?.length) return []
+          if (!entry || state.states[question.id] !== 'open' || !isOpen(question) || !inSet(question) || !encodedBallots[i]?.length) {
+            return []
+          }
           return [{ questionId: question.id, ...(entry.reason !== undefined && { reason: entry.reason }) }]
         })
 
@@ -1167,14 +1188,19 @@ export function ElectionProvider({
       let reused = pendingItems(vs)
       let open = election.questions.map((question, i) => ({ question, i })).filter(({ question }) => signable(question))
       if (!staleCast()) setDroppedQuestions(droppedOf(vs))
+      // Checked before the re-send branch: a pending question outside `only` must not
+      // turn this into a successful call that casts nothing the caller named.
+      if (only && election.questions.filter(inSet).every((q) => stateOf(q) === 'confirmed')) {
+        throw new Error('Every question named in `only` has already been voted')
+      }
       if (reused.length + open.length === 0) {
-        const waiting = election.questions.filter((q) => stateOf(q) === 'open' || stateOf(q) === 'pending')
+        const waiting = election.questions.filter((q) => (stateOf(q) === 'open' && inSet(q)) || stateOf(q) === 'pending')
         if (waiting.length > 0) throw noOpenQuestionError(waiting, vs, isBeforeStart(election.startDate))
         const unconfirmed = election.questions.flatMap((q) => {
           const st = stateOf(q)
-          return st === 'unconfirmed' || st === 'signed' ? [{ questionId: q.id, status: st }] : []
+          return inSet(q) && (st === 'unconfirmed' || st === 'signed') ? [{ questionId: q.id, status: st }] : []
         })
-        const ineligible = election.questions.filter((q) => stateOf(q) === 'ineligible')
+        const ineligible = election.questions.filter((q) => inSet(q) && stateOf(q) === 'ineligible')
         if (unconfirmed.length === 0 && ineligible.length > 0) {
           throw new NoEligibleQuestionError(ineligible.map((q) => ({ questionId: q.id })))
         }
@@ -1202,7 +1228,11 @@ export function ElectionProvider({
       // a state was applied: a placeholder for a question not yet checked is fine.
       const lost = election.questions.filter(
         (question, i) =>
-          seenBefore && stateOf(question) === 'ineligible' && !shownBefore.has(question.id) && !!encodedBallots[i]?.length,
+          seenBefore &&
+          inSet(question) &&
+          stateOf(question) === 'ineligible' &&
+          !shownBefore.has(question.id) &&
+          !!encodedBallots[i]?.length,
       )
       if (turned.length + lost.length > 0) {
         for (const { question } of turned) shownIneligibleRef.current.delete(question.id)
@@ -1279,7 +1309,9 @@ export function ElectionProvider({
             if (open.length > 0) {
               signed = await signSet(open)
             } else if (reused.length === 0) {
-              const waiting = election.questions.filter((q) => vs.states[q.id] === 'open' || vs.states[q.id] === 'pending')
+              const waiting = election.questions.filter(
+                (q) => (vs.states[q.id] === 'open' && inSet(q)) || vs.states[q.id] === 'pending',
+              )
               throw noOpenQuestionError(waiting, vs, isBeforeStart(election.startDate))
             }
           } else {
@@ -1321,7 +1353,9 @@ export function ElectionProvider({
             if (open.length > 0) {
               signed = await signSet(open)
             } else if (reused.length === 0) {
-              const waiting = election.questions.filter((q) => next.states[q.id] === 'open' || next.states[q.id] === 'pending')
+              const waiting = election.questions.filter(
+                (q) => (next.states[q.id] === 'open' && inSet(q)) || next.states[q.id] === 'pending',
+              )
               throw noOpenQuestionError(waiting, next, isBeforeStart(election.startDate))
             }
           }
@@ -1405,7 +1439,7 @@ export function ElectionProvider({
   // clears on settle either way — including a PartialVoteError, where the UI
   // is expected to offer a retry, not stay stuck "processing".
   const vote = useCallback(
-    async (encodedBallots: number[][], memos?: (string | undefined)[]): Promise<string> => {
+    async (encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteOptions): Promise<string> => {
       if (castInFlightRef.current) {
         throw new Error(
           'A vote for this process is still being relayed — wait for it to settle before voting again',
@@ -1414,7 +1448,7 @@ export function ElectionProvider({
       castInFlightRef.current = true
       setVoting(true)
       try {
-        return await castVotes(encodedBallots, memos)
+        return await castVotes(encodedBallots, memos, options)
       } finally {
         castInFlightRef.current = false
         if (resyncRef.current) {
