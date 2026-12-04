@@ -1100,7 +1100,7 @@ export function ElectionProvider({
       }
       if (options?.only !== undefined) {
         const ids = new Set(election.questions.map((q) => q.id))
-        if (!Array.isArray(options.only) || options.only.length === 0 || !options.only.every((id) => ids.has(id))) {
+        if (!Array.isArray(options.only) || options.only.length === 0 || ![...options.only].every((id) => ids.has(id))) {
           throw new Error("`only` must be a non-empty array of this process's question ids")
         }
       }
