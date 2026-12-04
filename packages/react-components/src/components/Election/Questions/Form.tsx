@@ -80,14 +80,15 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
       return false
     }
 
-    // A locked question renders no fields; the provider ignores its ballot
-    // (a pending one re-sends its stored tx, the others are never signed).
-    // A question outside `only` is not cast either, so it is handled the same way.
     // A copy: the caller's array must not change between the confirmation and the cast.
     const given = options && 'only' in options ? options.only : undefined
     const only = Array.isArray(given) ? [...given] : given
+
+    // A locked question renders no fields; the provider ignores its ballot
+    // (a pending one re-sends its stored tx, the others are never signed).
+    // A question outside `only` is not cast either, so it is handled the same way.
     const locked = election.questions.flatMap((question, index) =>
-      (only && !only.includes(question.id)) ||
+      (only !== undefined && !(Array.isArray(only) && only.includes(question.id))) ||
       lockedQuestionNotice(question.id, pendingVotes, voteStatus, {
         questionStatus: question.status,
         processStatus: status,
@@ -184,7 +185,7 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
     try {
       const anyMemo = memos.some((m) => m !== undefined)
       // Without `only`, the call keeps its one- or two-argument shape, which callers' tests assert.
-      if (only) return await baseVote(encodedBallots, anyMemo ? memos : undefined, { only })
+      if (only !== undefined) return await baseVote(encodedBallots, anyMemo ? memos : undefined, { only })
       return anyMemo ? await baseVote(encodedBallots, memos) : await baseVote(encodedBallots)
     } catch (error) {
       fmethods.setError('root.vote', { type: 'vote', message: describeVoteError(error, t) })

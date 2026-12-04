@@ -131,6 +131,12 @@ describe('QuestionsFormProvider vote payload', () => {
     expect(state.vote).toHaveBeenCalledWith([[1], []], undefined, { only: ['q-0'] })
   })
 
+  it('with a non-array `only`, encodes nothing and leaves the rejection to the provider', async () => {
+    const { result } = setup(makeProcess({ questions: twoQuestions }))
+    await result.current.vote({ '0': '1', '1': '0' }, { only: null as unknown as string[] })
+    expect(state.vote).toHaveBeenLastCalledWith([[], []], undefined, { only: null })
+  })
+
   it('does not vote when the confirmation is declined', async () => {
     const { result } = setup(makeProcess({ questions: twoQuestions }), false)
     const out = await result.current.vote({ '0': '1', '1': '0' })
