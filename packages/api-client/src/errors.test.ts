@@ -44,7 +44,7 @@ describe('typed backend error codes and data', () => {
       .catch((e: unknown) => e)
 
     expect(isApiError(err, ApiErrorCode.InvalidData)).toBe(true)
-    if (isApiError(err, ApiErrorCode.InvalidData)) {
+    if (isApiError(err, ApiErrorCode.InvalidData) && err.data && 'duplicates' in err.data) {
       const duplicates: string[] | null | undefined = err.data?.duplicates
       expect(duplicates).toEqual(['m-1'])
       expect(err.data?.missingData).toBeNull()
@@ -148,6 +148,12 @@ describe('signRefusal', () => {
     expect(signRefusal(apiErr({ reason }, status, code))).toEqual({ reason })
   })
 
+  it('types a 40037 data as a sign refusal too', () => {
+    const err = apiErr({ reason: 'unavailable' }, 400, ApiErrorCode.InvalidData)
+    const reason: string | undefined = isApiError(err, ApiErrorCode.InvalidData) && err.data && 'reason' in err.data ? err.data.reason : undefined
+    expect(reason).toBe('unavailable')
+  })
+
   it.each([
     ['no data', undefined],
     ['null data', null],
@@ -185,7 +191,20 @@ describe('signRefusal', () => {
     expect(signRefusal(apiErr(data))).toEqual({ ballots: [good] })
   })
 
-  it('keeps an empty ballots list when every entry is malformed', () => {
-    expect(signRefusal(apiErr({ ballots: [{ index: 'x' }] }))).toEqual({ ballots: [] })
+  it('leaves ballots out when every entry is malformed, so an older-backend fallback still applies', () => {
+    expect(signRefusal(apiErr({ ballots: [{ index: 'x' }] }))).toBeUndefined()
+    expect(signRefusal(apiErr({ reason: 'unavailable', ballots: [null] }))).toEqual({ reason: 'unavailable' })
+  })
+
+  it.each([
+    ['missing', { index: 1, reason: 'closed' }],
+    ['null', { index: 1, upstreamId: null, reason: 'closed' }],
+  ])('reads a ballot with a %s upstreamId as an empty one', (_case, ballot) => {
+    expect(signRefusal(apiErr({ ballots: [ballot] }))).toEqual({ ballots: [{ index: 1, upstreamId: '', reason: 'closed' }] })
+  })
+
+  it('reads an Error named VocdoniApiError from another copy of the client', () => {
+    const err = Object.assign(new Error('refused'), { name: 'VocdoniApiError', status: 401, data: { reason: 'not_in_census' } })
+    expect(signRefusal(err)).toEqual({ reason: 'not_in_census' })
   })
 })

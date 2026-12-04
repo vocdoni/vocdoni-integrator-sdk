@@ -589,7 +589,7 @@ export interface EligibilitySpec {
  * Body of `POST /processes/census/validation` — a pre-flight check of a
  * {@link CensusSpec} against an organization's members, without creating
  * anything. On 400 (40037) the error `data` is a {@link CensusValidationErrorData};
- * narrow it with `isApiError(err, ApiErrorCode.InvalidData)`.
+ * narrow it with `isApiError(err, ApiErrorCode.InvalidData)` and `'duplicates' in err.data`.
  */
 export interface ValidateProcessCensusRequest {
   orgAddress: string
@@ -1588,7 +1588,7 @@ export interface AttemptCooldownData {
 
 /**
  * 40037 data on `POST /processes/census/validation`. `null` stands for an empty
- * list. Other 40037 errors carry no data.
+ * list. A refused blind round's 40037 carries a {@link SignRefusalData}; others carry no data.
  */
 export interface CensusValidationErrorData {
   /** Members that pass the check. */
@@ -1610,7 +1610,8 @@ export interface ApiErrorDataByCode {
   40001: SignRefusalData | undefined
   40017: RateLimitedData | undefined
   40018: SignRefusalData | undefined
-  40037: CensusValidationErrorData | undefined
+  // A blind round's refusal also arrives as 400 40037 (`{ reason: 'unavailable' }`).
+  40037: CensusValidationErrorData | SignRefusalData | undefined
   40103: AttemptCooldownData
   40175: InsufficientWalletBalanceData
   40178: PaymentRequiredData | CensusGrowthQuote

@@ -2415,6 +2415,45 @@ describe('ElectionProvider — a sign refusal that names its reasons (data)', ()
     expect(result.current.droppedQuestions).toEqual([{ questionId: 'q-1', reason: 'not_eligible' }])
   })
 
+  it.each([
+    ['missing', { index: 1, reason: 'closed' }],
+    ['null', { index: 1, upstreamId: null, reason: 'closed' }],
+  ])('maps a ballot with a %s upstreamId by its index', async (_case, ballot) => {
+    const { signed } = twoOpen()
+    refuseWith('sign-batch', { ballots: [ballot] })
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await act(async () => {
+      await result.current.vote([[0], [1]])
+    })
+    expect(signed.map((b) => b.upstreamId)).toEqual([UPSTREAM_A])
+    expect(result.current.voteStatus).toEqual({ 'q-0': 'confirmed' })
+    expect(result.current.droppedQuestions).toEqual([{ questionId: 'q-1', reason: 'closed' }])
+  })
+
+  it.each([
+    ['only malformed ballots', { ballots: [{ index: 'x', upstreamId: UPSTREAM_A }] }],
+    ['an empty ballots list', { ballots: [] }],
+  ])('a refusal with %s takes the re-check of an older backend', async (_case, data) => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    let closed = false
+    const checks = mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B, closed ? { votableNow: false, reason: 'closed' } : {})])
+    const { signed, batches } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'completed')))
+    refuseWith('sign-batch', data, 1, { onRefuse: () => (closed = true) })
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const checksBefore = checks.count
+    await act(async () => {
+      await result.current.vote([[0], [1]])
+    })
+    expect(checks.count - checksBefore).toBe(2)
+    expect(signed.map((b) => b.upstreamId)).toEqual([UPSTREAM_A])
+    expect(batches).toEqual([[expect.any(String)]])
+    expect(result.current.droppedQuestions).toEqual([{ questionId: 'q-1', reason: 'closed' }])
+  })
+
   it('does not list a refused question given an empty ballot', async () => {
     const { signed } = twoOpen()
     refuseWith('sign-batch', { ballots: [{ index: 1, upstreamId: UPSTREAM_B, reason: 'closed' }] })
@@ -2436,8 +2475,6 @@ describe('ElectionProvider — a sign refusal that names its reasons (data)', ()
         { index: 2, upstreamId: '', reason: 'unknown_election' },
       ],
     }],
-    ['has only malformed ballots', { ballots: [{ index: 'x', upstreamId: UPSTREAM_A }] }],
-    ['has an empty ballots list', { ballots: [] }],
     ['is a whole-request not_in_census', { reason: 'not_in_census' }],
     ['carries both a whole-request reason and ballots', {
       reason: 'not_in_census',

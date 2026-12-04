@@ -212,7 +212,9 @@ const { signatures } = await client.elections.signBatch(processId, {
 //             reason: a check reason (closed, paused, not_eligible…) or unknown_election
 //   reason  — the whole request: not_in_census (401 40001 / 404 40018), zero_weight (401 40801),
 //             unavailable (400 40037, anonymous voting switched off)
-//   undefined — no data (an older backend): nothing says which ballot was refused
+//   undefined — no data (an older backend) or no well-formed ballot: nothing says which was refused
+// Malformed ballot entries are skipped; a missing upstreamId reads ''. It also reads a
+// VocdoniApiError thrown by another copy of @vocdoni/api-client (matched by err.name).
 
 // Voter's census weight
 const { weight } = await client.elections.weight(processId, { authToken })
@@ -425,7 +427,8 @@ const { valid, errors } = await client.elections.validate(mongoId)
 // Admin: validate a census spec before wiring it to a process
 // (POST /processes/census/validation; resolves an OK string, 400s with detail).
 await client.elections.validateCensus({ orgAddress, census: { authFields: ['memberNumber'] } })
-// A 400 with 40037 (ApiErrorCode.InvalidData) carries CensusValidationErrorData in err.data:
+// A 400 with 40037 (ApiErrorCode.InvalidData) carries CensusValidationErrorData in err.data
+// (typed as a union with SignRefusalData: narrow with 'duplicates' in err.data):
 // memberIds (members that pass), duplicates, missingData, notFound, each string[] | null.
 
 // Drafts: update(id, draft) PUTs the same shape as create and resolves void
