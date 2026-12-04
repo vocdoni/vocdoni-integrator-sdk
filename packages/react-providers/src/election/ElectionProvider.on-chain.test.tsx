@@ -3401,6 +3401,24 @@ describe('ElectionProvider — vote() with `only`', () => {
     expect(batches).toHaveLength(0)
   })
 
+  it('AC6: `only` naming only confirmed questions throws the already-voted error even when an unrelated question is pending', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasVoted: true }), q('q-1', UPSTREAM_B, { hasSigned: true })])
+    mockSignInfo(() => [{ questionId: 'q-1', nullifier: NULLIFIER }])
+    savePendingVote(UPSTREAM_B, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    // The connect re-send fails, so q-1's stored tx is still pending for vote().
+    const { batches, signCalls } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'failed')))
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.voting).toBe(false))
+    const relayed = batches.length
+    const err = await voteOrError(result, [[0], [1]], ['q-0'])
+    expect(err.message).toBe('Every question named in `only` has already been voted')
+    expect(batches).toHaveLength(relayed)
+    expect(signCalls.count).toBe(0)
+  })
+
   it('AC7: a 401 without data whose re-check closes the one question of `only` throws NoOpenQuestionError for it alone', async () => {
     useThreeQuestions()
     let closed = false

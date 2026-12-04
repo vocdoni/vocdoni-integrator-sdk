@@ -1188,6 +1188,11 @@ export function ElectionProvider({
       let reused = pendingItems(vs)
       let open = election.questions.map((question, i) => ({ question, i })).filter(({ question }) => signable(question))
       if (!staleCast()) setDroppedQuestions(droppedOf(vs))
+      // Checked before the re-send branch: a pending question outside `only` must not
+      // turn this into a successful call that casts nothing the caller named.
+      if (only && election.questions.filter(inSet).every((q) => stateOf(q) === 'confirmed')) {
+        throw new Error('Every question named in `only` has already been voted')
+      }
       if (reused.length + open.length === 0) {
         const waiting = election.questions.filter((q) => (stateOf(q) === 'open' && inSet(q)) || stateOf(q) === 'pending')
         if (waiting.length > 0) throw noOpenQuestionError(waiting, vs, isBeforeStart(election.startDate))
@@ -1196,10 +1201,6 @@ export function ElectionProvider({
           return inSet(q) && (st === 'unconfirmed' || st === 'signed') ? [{ questionId: q.id, status: st }] : []
         })
         const ineligible = election.questions.filter((q) => inSet(q) && stateOf(q) === 'ineligible')
-        // Without `only`, isVoterDone has already thrown for this case.
-        if (only && unconfirmed.length + ineligible.length === 0) {
-          throw new Error('Every question named in `only` has already been voted')
-        }
         if (unconfirmed.length === 0 && ineligible.length > 0) {
           throw new NoEligibleQuestionError(ineligible.map((q) => ({ questionId: q.id })))
         }
