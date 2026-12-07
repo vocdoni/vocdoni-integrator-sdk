@@ -14,6 +14,7 @@ describe('VOCDONI_NETWORKS', () => {
   it('lists the gateway and explorer of each network', () => {
     expect(VOCDONI_NETWORKS.dev).toEqual({ gateway: 'https://api-dev.vocdoni.net/v2', explorer: 'https://dev.explorer.vote' })
     expect(VOCDONI_NETWORKS.stg).toEqual({ gateway: 'https://api-stg.vocdoni.net/v2', explorer: 'https://stg.explorer.vote' })
+    expect(VOCDONI_NETWORKS.try).toEqual({ gateway: 'https://api-try.vocdoni.net/v2', explorer: 'https://try.explorer.vote' })
     expect(VOCDONI_NETWORKS.prod).toEqual({ gateway: 'https://api.vocdoni.io/v2', explorer: 'https://explorer.vote' })
   })
 
@@ -27,6 +28,7 @@ describe('isVocdoniNetwork', () => {
   it('accepts the network names only', () => {
     expect(isVocdoniNetwork('dev')).toBe(true)
     expect(isVocdoniNetwork('stg')).toBe(true)
+    expect(isVocdoniNetwork('try')).toBe(true)
     expect(isVocdoniNetwork('prod')).toBe(true)
     expect(isVocdoniNetwork('PROD')).toBe(false)
     expect(isVocdoniNetwork('toString')).toBe(false)
@@ -41,6 +43,7 @@ describe('networkFromChainId', () => {
     expect(networkFromChainId('vocdoni/LTS/1.3')).toBe('prod')
     expect(networkFromChainId('vocdoni/STAGE/12')).toBe('stg')
     expect(networkFromChainId('vocdoni/STG/12')).toBe('stg')
+    expect(networkFromChainId('vocdoni/TRY/1')).toBe('try')
     expect(networkFromChainId('vocdoni/DEV/36')).toBe('dev')
   })
 
@@ -83,6 +86,7 @@ describe('explorer links', () => {
   it('builds the explorer base URL', () => {
     expect(explorerUrl('prod')).toBe('https://explorer.vote')
     expect(explorerUrl('vocdoni/DEV/36')).toBe('https://dev.explorer.vote')
+    expect(explorerUrl('vocdoni/TRY/1')).toBe('https://try.explorer.vote')
     expect(explorerUrl('vocdoni/TEST/1')).toBeUndefined()
   })
 
