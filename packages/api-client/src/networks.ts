@@ -1,4 +1,4 @@
-export type VocdoniNetwork = 'dev' | 'stg' | 'prod'
+export type VocdoniNetwork = 'dev' | 'stg' | 'try' | 'prod'
 
 export interface VocdoniNetworkUrls {
   /** Vochain gateway REST API (v2) */
@@ -10,19 +10,20 @@ export interface VocdoniNetworkUrls {
 export const VOCDONI_NETWORKS: Readonly<Record<VocdoniNetwork, Readonly<VocdoniNetworkUrls>>> = Object.freeze({
   dev: Object.freeze({ gateway: 'https://api-dev.vocdoni.net/v2', explorer: 'https://dev.explorer.vote' }),
   stg: Object.freeze({ gateway: 'https://api-stg.vocdoni.net/v2', explorer: 'https://stg.explorer.vote' }),
+  try: Object.freeze({ gateway: 'https://api-try.vocdoni.net/v2', explorer: 'https://try.explorer.vote' }),
   prod: Object.freeze({ gateway: 'https://api.vocdoni.io/v2', explorer: 'https://explorer.vote' }),
 })
 
 const NETWORK_NAMES = Object.keys(VOCDONI_NETWORKS) as VocdoniNetwork[]
 
-/** True for the network names `dev`, `stg` and `prod`. */
+/** True for the network names `dev`, `stg`, `try` and `prod`. */
 export function isVocdoniNetwork(value: unknown): value is VocdoniNetwork {
   return typeof value === 'string' && (NETWORK_NAMES as string[]).includes(value)
 }
 
 /**
  * Maps a chain id such as `vocdoni/LTS/1.3` to its network by the second segment
- * (`LTS` → prod, `STAGE`/`STG` → stg, `DEV` → dev). Returns `undefined` for
+ * (`LTS` → prod, `STAGE`/`STG` → stg, `TRY` → try, `DEV` → dev). Returns `undefined` for
  * anything else, such as the `TEST` chain: callers decide, nothing falls back to dev.
  */
 export function networkFromChainId(chainId: string | null | undefined): VocdoniNetwork | undefined {
@@ -33,6 +34,8 @@ export function networkFromChainId(chainId: string | null | undefined): VocdoniN
     case 'STAGE':
     case 'STG':
       return 'stg'
+    case 'TRY':
+      return 'try'
     case 'DEV':
       return 'dev'
     default:
