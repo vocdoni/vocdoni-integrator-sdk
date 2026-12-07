@@ -1,5 +1,11 @@
 # @vocdoni/api-client
 
+## 2.9.0
+
+### Minor Changes
+
+- 232a4c3: Add the `try` network: `VocdoniNetwork` gains `'try'`, `VOCDONI_NETWORKS.try` points at `https://api-try.vocdoni.net/v2` and `https://try.explorer.vote`, and `networkFromChainId` maps the `TRY` chain segment (`vocdoni/TRY/1`) to it, so explorer links resolve on that chain.
+
 ## 2.8.2
 
 ### Patch Changes
