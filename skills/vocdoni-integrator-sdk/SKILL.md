@@ -72,7 +72,7 @@ two-round blind signature, so the CSP signs a ballot it cannot read:
 4a. POST /processes/{id}/blind-point         → one blind point (tokenR) + weight per election
 4b. (client blinds the CA bundle locally)
 4c. POST /processes/{id}/blind-sign          → CSP signs the blinded messages; response includes proofType
-4d. (client unblinds → 96-byte ProofCA signature; result.proofType is 'ECDSA_BLIND_PIDSALTED')
+4d. (client unblinds → 96-byte ProofCA signature; result.proofType is 'ECDSA_BLIND' + weight certificate, or 'ECDSA_BLIND_PIDSALTED' on a legacy election)
 5.  buildVoteTransaction({ …, csp: result })   ← pass the full CspSignatureResult from step 4d
 ```
 

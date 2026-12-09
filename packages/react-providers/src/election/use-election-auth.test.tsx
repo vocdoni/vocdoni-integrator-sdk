@@ -391,24 +391,20 @@ describe('useElectionAuth', () => {
       ])
     })
 
-    it('surfaces proof_type_unsupported inline like other per-ballot failures', async () => {
+    it('rejects when the CSP refuses the whole batch over an undeclared proof type', async () => {
       server.use(
         http.post('http://localhost/processes/:id/sign-batch', () =>
-          HttpResponse.json({
-            signatures: [{ upstreamId: 'aa'.repeat(32), code: 'proof_type_unsupported', error: 'type not supported' }],
-          }),
+          HttpResponse.json(
+            { error: 'this election needs ECDSA proofs: at index 0', code: 40803 },
+            { status: 400 },
+          ),
         ),
       )
       const result = await connectAuthOnly()
 
-      let signed: Array<{ electionId: string; code?: string }> = []
-      await act(async () => {
-        signed = await result.current.auth.signBatch([
-          { electionId: 'aa'.repeat(32), address: '0x' + '11'.repeat(20) },
-        ])
-      })
-      expect(signed[0].code).toBe('proof_type_unsupported')
-      expect(signed[0]).not.toHaveProperty('signature')
+      await expect(
+        result.current.auth.signBatch([{ electionId: 'aa'.repeat(32), address: '0x' + '11'.repeat(20) }]),
+      ).rejects.toThrow(/at index 0/)
     })
 
     it('matches results by upstreamId, so a reordered response cannot shift signatures', async () => {

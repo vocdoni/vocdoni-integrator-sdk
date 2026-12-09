@@ -1309,8 +1309,8 @@ export function ElectionProvider({
         })
       }
 
-      // Nothing to relay at all: nothing was consumed that a retry could not
-      // consume again, so this is a plain, fully-retryable error.
+      // Nothing to relay at all: throw the first failure. A CSP refusal consumed
+      // nothing; a build failure after signing did, and is not retryable either.
       const items = [...reused, ...fresh].sort((a, b) => a.i - b.i)
       if (items.length === 0) throw signFailures[0].error
 

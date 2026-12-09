@@ -13,7 +13,7 @@
  *   - `elections.sign()` → `signBlindCspBallots()` (two rounds, batched, all
  *     questions at once — there is no single-election blind endpoint)
  *   - `buildVoteTransaction` receives the full `CspSignatureResult` as `csp`
- *     (proofType 'ECDSA_BLIND_PIDSALTED' comes from the sign response)
+ *     (proofType 'ECDSA_BLIND' + weight certificate, or 'ECDSA_BLIND_PIDSALTED' on a legacy election, comes from the sign response)
  *   - the relay (`POST /vote`) and job polling are unchanged
  *
  * Everything else — auth, check, ballot encoding, encryption — is identical.
@@ -116,7 +116,7 @@ for (const [i, result] of signed.entries()) {
     choices,
     signer: signers[i],
     // After the guard above, result satisfies CspSignatureResult. weight and
-    // proofType ('ECDSA_BLIND_PIDSALTED') come from the sign response verbatim;
+    // proofType ('ECDSA_BLIND' or legacy 'ECDSA_BLIND_PIDSALTED') come from the sign response verbatim;
     // altering weight breaks the blind signature the chain verifies.
     csp: result,
     // Only for a secret question: buildVotePackage encrypts whenever keys are

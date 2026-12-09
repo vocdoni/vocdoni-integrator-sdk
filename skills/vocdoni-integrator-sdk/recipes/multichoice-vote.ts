@@ -63,7 +63,7 @@
  */
 
 import { VocdoniApiClient } from '@vocdoni/api-client'
-import { EphemeralSigner, VotingClient } from '@vocdoni/api-voting'
+import { CSP_PROOF_TYPES, EphemeralSigner, VotingClient } from '@vocdoni/api-voting'
 import { encodeQuestionBallot } from '@vocdoni/ballot'
 
 // ─── Config ──────────────────────────────────────────────────────────────────
@@ -150,6 +150,7 @@ const { signatures } = await client.elections.signBatch(PROCESS_ID, {
     upstreamId: status.upstreamId!, // the QUESTION's vochain id, not PROCESS_ID
     address: signers[i].address,
   })),
+  proofTypes: [...CSP_PROOF_TYPES], // without it a batch with a V3 question is refused whole: 400, code 40803
 })
 // Match by upstreamId, never by position: a dropped entry would silently shift
 // every signature onto the wrong question.
@@ -166,7 +167,7 @@ for (const [i, status] of votable.entries()) {
   const selections = SELECTIONS_BY_QUESTION[status.questionId]
 
   const signed = signatureByElection.get(upstreamId)
-  if (!signed?.signature || !signed.proofType) {
+  if (!signed?.signature) {
     // e.g. already_consumed (terminal) or sign_failed (retry the batch call).
     console.warn(`CSP refused question ${status.questionId}: ${signed?.code ?? 'no result'} ${signed?.error ?? ''}`)
     continue

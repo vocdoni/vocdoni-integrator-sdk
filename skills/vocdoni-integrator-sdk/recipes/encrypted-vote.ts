@@ -25,7 +25,7 @@
 
 import { VocdoniApiClient } from '@vocdoni/api-client'
 import type { EncryptionKey } from '@vocdoni/api-types'
-import { EphemeralSigner, VotingClient } from '@vocdoni/api-voting'
+import { CSP_PROOF_TYPES, EphemeralSigner, VotingClient } from '@vocdoni/api-voting'
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 
@@ -98,6 +98,7 @@ const signResult = await client.elections.sign(PROCESS_ID, {
   authToken,
   electionId: processId, // the QUESTION's vochain id (upstreamId)
   payload: signer.address,
+  proofTypes: [...CSP_PROOF_TYPES], // without it a per-election (V3) question is refused: 400, code 40803
 })
 
 // ─── 5. Cast the encrypted vote ──────────────────────────────────────────────

@@ -28,7 +28,7 @@
  */
 
 import { VocdoniApiClient } from '@vocdoni/api-client'
-import { EphemeralSigner, VotingClient } from '@vocdoni/api-voting'
+import { CSP_PROOF_TYPES, EphemeralSigner, VotingClient } from '@vocdoni/api-voting'
 import { encodeQuestionBallot } from '@vocdoni/ballot'
 
 // ─── Config ──────────────────────────────────────────────────────────────────
@@ -122,6 +122,7 @@ for (const status of check.questions) {
     authToken,
     electionId: processId, // the QUESTION's vochain id (upstreamId), not PROCESS_ID
     payload: signer.address,
+    proofTypes: [...CSP_PROOF_TYPES], // without it a per-election (V3) question is refused: 400, code 40803
   })
 
   // choices: [optionIndex] — single element, 0-based index of the chosen option.

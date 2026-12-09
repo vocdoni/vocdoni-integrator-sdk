@@ -6,7 +6,7 @@
 
 Per-election CSP keys (census origins `OFF_CHAIN_CA_V3_ECDSA` and `OFF_CHAIN_CA_V3_BLIND`). The proof type of a CSP signature depends on its election's census origin, so a vote is now built from the whole CSP sign result.
 
-**Breaking:** `buildVoteTransaction` and `VotingClient.vote()` take a required `csp: CspSignatureResult` (`signature`, `weight`, `proofType`, and for `ECDSA_BLIND` `weightKey` + `weightCertificate`) instead of `cspSignature`, `cspWeight`, `proofType` and `weightCertificate`. An unknown `proofType` throws before anything is built, instead of building a vote the chain rejects after the signature is spent. A result without `proofType` comes from a SaaS that predates it and only signs legacy elections, so its signature length picks `ECDSA_PIDSALTED` or `ECDSA_BLIND_PIDSALTED`: this release votes against both. `cspProofOptions(result)` loses its fallback argument, and `CspProofFields` is replaced by `CspSignatureResult`.
+**Breaking:** `buildVoteTransaction` and `VotingClient.vote()` take a required `csp: CspSignatureResult` (`signature`, `weight`, `proofType`, and for `ECDSA_BLIND` `weightKey` + `weightCertificate`) instead of `cspSignature`, `cspWeight`, `proofType` and `weightCertificate`. An unknown `proofType` throws before anything is built, instead of building a vote the chain rejects after the signature is spent. A result without `proofType` comes from a SaaS that predates it and only signs legacy elections, so its signature length picks `ECDSA_PIDSALTED` or `ECDSA_BLIND_PIDSALTED`: this release votes against both. New exports: `CspSignatureResult`, `WeightCertificate`, `cspProofOptions` and `CSP_PROOF_TYPES`.
 
 ```ts
 // before
