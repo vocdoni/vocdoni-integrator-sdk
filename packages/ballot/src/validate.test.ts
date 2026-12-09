@@ -169,3 +169,54 @@ describe('validateSelections', () => {
     })
   })
 })
+
+describe('validateSelections blank vote', () => {
+  const blankChoices = [
+    { title: { default: 'A' }, value: 0 },
+    { title: { default: 'B' }, value: 1 },
+    { title: { default: 'Blank' }, value: 2, blank: true },
+  ]
+  const question = { title: { default: 'Question 0' }, choices: blankChoices }
+
+  const singleChoice: Pick<Election, 'questions' | 'voteType'> = {
+    voteType: { maxCount: 1, maxValue: 2, maxVoteOverwrites: 0, costExponent: 0, uniqueChoices: false, costFromWeight: false },
+    questions: [question],
+  }
+  const dense: Pick<Election, 'questions' | 'voteType'> = {
+    voteType: { maxCount: 3, maxValue: 1, maxVoteOverwrites: 0, costExponent: 1, uniqueChoices: false, costFromWeight: false },
+    questions: [question],
+  }
+
+  it('accepts a blank vote alone on a single-choice election', () => {
+    expect(() => validateSelections(singleChoice, [2])).not.toThrow()
+  })
+
+  it('accepts a blank vote alone on a dense election', () => {
+    expect(() => validateSelections(dense, [[2]])).not.toThrow()
+  })
+
+  it('refuses a blank choice combined with another selection on a dense election', () => {
+    expect(() => validateSelections(dense, [[0, 2]])).toThrow(
+      /Question 0: a blank vote cannot be combined with other selections/
+    )
+  })
+})
+
+describe('validateSelections blank vote on a pick-slot election', () => {
+  it('refuses a blank choice on a pick-slot election', () => {
+    const election: Pick<Election, 'questions' | 'voteType'> = {
+      voteType: { maxCount: 2, maxValue: 2, maxVoteOverwrites: 0, costExponent: 0, uniqueChoices: true, costFromWeight: false },
+      questions: [
+        {
+          title: { default: 'Q0' },
+          choices: [
+            { title: { default: 'A' }, value: 0 },
+            { title: { default: 'B' }, value: 1 },
+            { title: { default: 'Blank' }, value: 2, blank: true },
+          ],
+        },
+      ],
+    }
+    expect(() => validateSelections(election, [[2]])).toThrow(/Question 0: .*not pick-slot multichoice/)
+  })
+})

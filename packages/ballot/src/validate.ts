@@ -2,6 +2,7 @@ import type { Election, Question, VoteType } from '@vocdoni/api-types'
 import { BallotType, type BallotSelections } from './types'
 import { electionNamesRanked, inferBallotType } from './infer'
 import { normalizeSelections } from './selections'
+import { blankVoteRefusal } from './blank'
 import {
   duplicateRankedValuesReason,
   pickSlotCollisionReason,
@@ -74,6 +75,11 @@ export function validateSelections(
     if (ambiguous) {
       throw new Error(`Question 0: ${ambiguous}`)
     }
+  }
+  // Judged as encodeBallot judges it, so a submit gate on this validator agrees with the encoder.
+  const blankRefusal = blankVoteRefusal(questions, perQuestion, ballotType)
+  if (blankRefusal) {
+    throw new Error(`Question ${blankRefusal.question}: ${blankRefusal.reason}`)
   }
 
   switch (ballotType) {

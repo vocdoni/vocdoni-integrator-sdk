@@ -53,7 +53,7 @@ function decodeQuestion(
       // refused at both creation and encode time — see `uncastableChoicesReason`.
       const row = results[q] ?? []
       const counts = question.choices.map((c) => toInt(row[c.value]))
-      return withPercentages(question, counts)
+      return withBlankFlag(question, withPercentages(question, counts))
     }
 
     case BallotType.Approval: {
@@ -62,7 +62,7 @@ function decodeQuestion(
       // NOT its choice.value — those differ when values are non-contiguous. The approval
       // count for an option is the number of voters who put 1 → results[optionIndex][1].
       const counts = question.choices.map((_c, i) => toInt((results[i] ?? [])[1]))
-      return withPercentages(question, counts)
+      return withBlankFlag(question, withPercentages(question, counts))
     }
 
     case BallotType.MultiChoice: {
@@ -162,6 +162,14 @@ export function decodeQuestionResults(
 function toInt(cell: string | undefined): number {
   const n = parseInt(cell ?? '0', 10)
   return Number.isNaN(n) ? 0 : n
+}
+
+/**
+ * Mark the explicit blank choice's row. Called only by the branches where the blank field
+ * is a real vote (single-choice, approval); pick-slot, ranked and budget never flag it.
+ */
+function withBlankFlag(question: Question, rows: DecodedQuestionResults): DecodedQuestionResults {
+  return rows.map((row, i) => (question.choices[i]?.blank === true ? { ...row, blank: true } : row))
 }
 
 /**
