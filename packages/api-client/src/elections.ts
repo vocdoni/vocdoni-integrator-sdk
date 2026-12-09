@@ -45,7 +45,7 @@ import type {
   VotingProcessResultsResponse,
   VotingProcessValidateResponse,
 } from '@vocdoni/api-types'
-import { uncastableChoicesReason, unsatisfiableQuestionReason } from '@vocdoni/ballot'
+import { blankChoiceReason, uncastableChoicesReason, unsatisfiableQuestionReason } from '@vocdoni/ballot'
 import type { UpFetch } from 'up-fetch'
 import { normalizeQuestionChoiceMeta } from './choice-meta'
 import { normalizeQuestionStatus, normalizeVotingProcess } from './election-status'
@@ -77,17 +77,14 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
   const blanks = choices.filter((choice) => choice.blank)
   if (blanks.length === 0) return
 
-  if (blanks.length > 1) {
-    throw new Error(`Question ${index}: at most one blank choice per question, found ${blanks.length}`)
-  }
-  if (blanks.some((choice) => choice.openValue)) {
-    throw new Error(`Question ${index}: a blank choice cannot also be the openValue choice`)
-  }
   const namedType = question.type === 'singlechoice' || question.type === 'multichoice'
   if (question.ballotProtocol || !namedType) {
     const raw = question.ballotProtocol ? '; a raw ballotProtocol cannot carry one' : ''
     throw new Error(`Question ${index}: a blank choice requires type 'singlechoice' or 'multichoice'${raw}`)
   }
+  // Shared with the ballot encoder, so a question refused here is one it could not encode.
+  const shared = blankChoiceReason({ ...question, choices })
+  if (shared) throw new Error(`Question ${index}: ${shared}`)
   const nonBlank = choices.length - blanks.length
   if (question.type === 'multichoice' && question.typeSetup && question.typeSetup.maxChoices > nonBlank) {
     throw new Error(

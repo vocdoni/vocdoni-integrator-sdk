@@ -777,7 +777,7 @@ export interface VotingProcessQuestionRequest {
   /**
    * Type-specific configuration, required for `"multichoice"`: `1 <= maxChoices <=`
    * the choice count (the non-blank count with a `blank` choice), `minChoices <= maxChoices`.
-   * `"singlechoice"` ignores it. See {@link QuestionTypeSetup.uniqueChoices} for why that flag is rejected on multichoice.
+   * `"singlechoice"` ignores it. Multichoice rejects `uniqueChoices`, see {@link QuestionTypeSetup.uniqueChoices}.
    */
   typeSetup?: QuestionTypeSetup
   secretUntilTheEnd?: boolean

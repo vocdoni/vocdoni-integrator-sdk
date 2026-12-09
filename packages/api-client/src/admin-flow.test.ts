@@ -283,7 +283,7 @@ describe('admin / integrator client methods', () => {
               },
             ],
           }),
-        ).rejects.toThrow(/Question 0: at most one blank choice per question, found 2/)
+        ).rejects.toThrow(/Question 0: a question may have at most one blank choice/)
       })
 
       it('rejects a choice that is both blank and openValue', async () => {
@@ -328,6 +328,18 @@ describe('admin / integrator client methods', () => {
             }),
           ),
         ).rejects.toThrow(/Question 0: a blank choice requires type .* a raw ballotProtocol cannot carry one/)
+      })
+
+      it('rejects a multichoice blank choice under the legacy pick-slot metadata name', async () => {
+        await expect(
+          client.elections.create(
+            blankDraft({
+              type: 'multichoice',
+              metadata: { type: { name: 'multiple-choice' } },
+              typeSetup: { minChoices: 0, maxChoices: 2, uniqueChoices: false },
+            }),
+          ),
+        ).rejects.toThrow(/Question 0: a blank choice needs a single-choice or dense .* not pick-slot multichoice/)
       })
 
       it('rejects a multichoice maxChoices above the non-blank choice count', async () => {
