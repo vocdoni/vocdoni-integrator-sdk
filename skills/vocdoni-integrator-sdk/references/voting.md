@@ -331,7 +331,7 @@ note in `SKILL.md`). Its selection must stand alone:
   ranked, budget or quadratic question, or on one whose type is unknown (`blankChoiceReason`).
 - The chain enforces no minimum pick count, so a blank-only ballot is valid under `minChoices`.
 - `decodeQuestionResults` sets `blank: true` on the blank choice's row for single-choice and dense
-  layouts. Pick-slot, ranked and budget results never set it.
+  layouts. Pick-slot, ranked, budget and quadratic results never set it.
 - The chain cannot refuse a hand-built ballot that marks blank together with other fields. Such a
   ballot counts in every row it marks, blank included.
 
