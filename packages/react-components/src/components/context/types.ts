@@ -66,6 +66,8 @@ export type ElectionResultChoice = {
   percent: string
   description?: string
   image?: string
+  /** Marks the question's blank-vote choice, so a results slot can set it apart from the options. */
+  blank?: boolean
 }
 
 export type ElectionResultQuestion = {

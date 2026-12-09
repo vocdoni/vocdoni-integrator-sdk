@@ -90,6 +90,28 @@ describe('QuestionsFormProvider vote payload', () => {
     expect(state.vote).toHaveBeenCalledWith([[2, 0, 1]])
   })
 
+  it('multichoice with a blank choice: the blank value alone encodes as its own column', async () => {
+    const { result } = setup(
+      makeProcess({
+        questions: [
+          {
+            title: 'Q1',
+            type: 'multichoice',
+            choices: [
+              { title: 'A', value: 0 },
+              { title: 'B', value: 1 },
+              { title: 'C', value: 2 },
+              { title: 'Blank', value: 3, blank: true },
+            ],
+            ballotProtocol: { maxCount: 4, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+          },
+        ],
+      }),
+    )
+    await result.current.vote({ '0': ['3'] })
+    expect(state.vote).toHaveBeenCalledWith([[0, 0, 0, 1]])
+  })
+
   it('multichoice (abstain): unfilled slots padded with the abstain sentinel', async () => {
     const { result } = setup(
       makeProcess({ questions: fourChoices, voteType: { maxCount: 3, maxValue: 4 } }),

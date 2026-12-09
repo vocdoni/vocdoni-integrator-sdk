@@ -203,6 +203,7 @@ export const defaultComponents: ComponentsDefinition = {
         data-presentation={presentation}
         data-selection-mode={selectionMode}
         data-choice-card={dataAttrs?.['data-choice-card']}
+        data-choice-blank={dataAttrs?.['data-choice-blank']}
         data-layout={dataAttrs?.['data-layout']}
       >
         <input
@@ -344,7 +345,7 @@ export const defaultComponents: ComponentsDefinition = {
         <section key={question.title}>
           <h3>{question.title}</h3>
           {question.choices.map((choice) => (
-            <div key={choice.title}>
+            <div key={choice.title} data-blank={choice.blank ? '' : undefined}>
               <strong>{choice.title}</strong>
               {/* Empty for a question whose results could not be decoded. */}
               {choice.votes ? ` ${choice.votes} (${choice.percent})` : null}
