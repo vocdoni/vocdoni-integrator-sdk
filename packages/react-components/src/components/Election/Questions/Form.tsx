@@ -1,3 +1,4 @@
+import type { VotingProcessQuestion } from '@vocdoni/api-types'
 import { encodeQuestionSelections, hasUncastableChoices, tryInferQuestionBallotType } from '@vocdoni/ballot'
 import { createContext, PropsWithChildren, useContext, useEffect } from 'react'
 import { FieldValues, FormProvider, useForm, UseFormReturn } from 'react-hook-form'
@@ -37,6 +38,18 @@ export const lockedQuestionNotice = (
   if (status === 'unconfirmed') return 'vote.disabled.unconfirmed'
   if (status === 'signed') return 'vote.disabled.signed'
   return undefined
+}
+
+// Whether the question's layout refuses its own blank choice, judged by encoding the blank alone.
+const refusesBlankChoice = (question: VotingProcessQuestion): boolean => {
+  const blank = question.choices.find((choice) => choice.blank === true)
+  if (blank === undefined) return false
+  try {
+    encodeQuestionSelections(question, [blank.value])
+    return false
+  } catch {
+    return true
+  }
 }
 
 export type QuestionsFormContextState = {
@@ -147,11 +160,8 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
         // voteCount, the scrutinizer. Rendering that verbatim in a ballot field asks
         // someone to act on something they have no power over, on a form that offered
         // them the option in the first place. Keep the detail for whoever is debugging.
-        // A blank choice on a layout that cannot hold one (a pick-slot multichoice from another
-        // client) is the same creator defect. Its refusal names the "blank choice", unlike the
-        // voter's own "blank vote cannot be combined" one.
-        const blankRefused = question.choices.some((choice) => choice.blank === true) && /blank choice/.test(detail)
-        const unvotable = hasUncastableChoices(question) || blankRefused
+        // A blank choice the question's layout cannot encode is the same creator defect.
+        const unvotable = hasUncastableChoices(question) || refusesBlankChoice(question)
         if (unvotable) {
           console.error(`question ${index} publishes a choice no voter can cast: ${detail}`)
         }

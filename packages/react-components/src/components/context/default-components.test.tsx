@@ -110,7 +110,7 @@ describe('default slots render metadata as plain text', () => {
   })
 
   it('QuestionChoice links the hint to the control as its description', () => {
-    const { container } = render(
+    render(
       <QuestionChoice
         {...({
           choice: { value: 3 },
@@ -123,10 +123,9 @@ describe('default slots render metadata as plain text', () => {
         } as unknown as ComponentProps<typeof QuestionChoice>)}
       />
     )
-    const control = container.querySelector('input')!
-    const hint = document.getElementById(control.getAttribute('aria-describedby')!)
-    expect(hint?.textContent).toBe('Selecting this clears the other choices.')
-    expect(container.querySelector('label')!.hasAttribute('hint')).toBe(false)
+    expect(
+      screen.getByRole('checkbox', { name: 'Blank', description: 'Selecting this clears the other choices.' })
+    ).toBeInTheDocument()
   })
 
   it('OrganizationDescription', () => {

@@ -313,7 +313,6 @@ const MultiChoice = ({
             {question.choices.map((choice: Choice) => {
               const value = choice.value.toString()
               const isBlank = value === blankValue
-              // Announced before the tick, since a blank tick clears the other picks.
               const maxSelected = !isBlank && otherPicks.length >= maxCount && !currentValues.includes(value)
 
               return (
@@ -328,7 +327,7 @@ const MultiChoice = ({
                   dataAttrs={choiceDataAttrs(layout, {
                     idBase: `question-${index}-choice-${value}`,
                     fieldName: field.name,
-                    blank: choice.blank,
+                    blank: choice.blank === true,
                   })}
                   hint={isBlank ? t('vote.blank_exclusive') : undefined}
                   selected={currentValues.includes(value)}
@@ -445,7 +444,7 @@ const SingleChoice = ({
               selectionMode='single'
               presentation={presentation}
               compact={!hasChoiceImage(choice) && layout === 'list'}
-              dataAttrs={choiceDataAttrs(layout, { blank: choice.blank })}
+              dataAttrs={choiceDataAttrs(layout, { blank: choice.blank === true })}
               selected={field.value === choice.value.toString()}
               disabled={disabled}
               onSelect={(checked) => {

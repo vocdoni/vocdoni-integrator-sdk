@@ -212,6 +212,32 @@ describe('QuestionsFormProvider vote payload', () => {
       expect(error).toHaveBeenCalledWith(expect.stringContaining('blank choice'))
       error.mockRestore()
     })
+
+    it('shows the encoder detail, not the not-votable message, when a valid blank is ticked with another pick', async () => {
+      // Dense layout: the blank choice is encodable, so the refusal is the voter's own pick mix.
+      const dense = [
+        {
+          title: 'Q1',
+          type: 'multichoice',
+          choices: [
+            { title: 'A', value: 0 },
+            { title: 'B', value: 1 },
+            { title: 'C', value: 2 },
+            { title: 'Blank', value: 3, blank: true },
+          ],
+          ballotProtocol: { maxCount: 4, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+        },
+      ]
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { result } = setup(makeProcess({ questions: dense }))
+      expect(await result.current.vote({ '0': ['0', '3'] })).toBe(false)
+      expect(state.vote).not.toHaveBeenCalled()
+
+      await waitFor(() => expect(result.current.fmethods.formState.errors['0']).toBeDefined())
+      expect(result.current.fmethods.formState.errors['0']?.message).toMatch(/blank vote must be the blank choice alone/)
+      expect(error).not.toHaveBeenCalled()
+      error.mockRestore()
+    })
   })
 })
 
