@@ -781,16 +781,18 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
             // The blank flag must survive publish and decode; the raw matrix shows
             // the chain counted the blank-only ballot in its own row.
             // Needs saas-backend#963; older backends drop `blank`.
+            // The matrix and tally are checked first: they prove the chain counted the
+            // blank-only ballot even while the flag is dropped by an older backend.
             if (question!.title?.default === 'Pick options (with blank)') {
-              expect(question!.choices.find((c) => c.value === 3)?.blank, 'published question lost the blank flag').toBe(
-                true,
-              )
               expect(q.results, 'blank-only ballot: raw matrix differs').toEqual([
                 [String(VOTES_PER_QUESTION), '0'],
                 [String(VOTES_PER_QUESTION), '0'],
                 [String(VOTES_PER_QUESTION), '0'],
                 ['0', String(VOTES_PER_QUESTION)],
               ])
+              expect(question!.choices.find((c) => c.value === 3)?.blank, 'published question lost the blank flag').toBe(
+                true,
+              )
               expect(decoded.find((row) => row.choice === 3), 'decoded blank row is not flagged').toMatchObject({
                 blank: true,
               })
@@ -869,6 +871,9 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
           expect(q.results?.voteCount, `${p.label} single read misses live results`).toBe(
             VOTES_PER_QUESTION,
           )
+          if (q.title?.default === 'Pick options (with blank)') {
+            expect(q.choices.find((c) => c.value === 3)?.blank, `${p.label} public read lost the blank flag`).toBe(true)
+          }
           if (p.secret) continue
           const expected = specFor(p, q.id).tally
 
@@ -889,6 +894,11 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
             decodeQuestionResults(pubQ, pubQ.results?.results ?? []).map((c) => c.votes),
             `${p.label} / "${q.title?.default}" question-read tally differs from /results`,
           ).toEqual(expected)
+          if (q.title?.default === 'Pick options (with blank)') {
+            expect(pubQ.choices.find((c) => c.value === 3)?.blank, `${p.label} question read lost the blank flag`).toBe(
+              true,
+            )
+          }
         }
         step(`7. live results verified — ${p.label} (${VOTES_PER_QUESTION} votes per question)`)
       }
