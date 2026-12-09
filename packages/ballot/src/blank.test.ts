@@ -74,6 +74,10 @@ describe('blankChoiceReason', () => {
     expect(blankChoiceReason(question)).toMatch(/pick-slot multichoice/)
   })
 
+  it('is undefined for approval, which encodes as the same dense 0/1 vector', () => {
+    expect(blankChoiceReason({ metadata: { type: { name: 'approval' } }, choices: [choice(0), choice(1, { blank: true })] })).toBeUndefined()
+  })
+
   it('refuses ranked', () => {
     const question = { metadata: { type: { name: 'ranked' } }, choices: [choice(0), choice(1, { blank: true })] }
     expect(blankChoiceReason(question)).toMatch(/not ranked/)

@@ -761,3 +761,37 @@ describe('Blank vote encoding', () => {
     expect(() => encodeQuestionBallot(question, [0, 1])).toThrow(/not ranked/)
   })
 })
+
+describe('Blank vote encoding, election level', () => {
+  const choices = [
+    { title: { default: 'A' }, value: 0 },
+    { title: { default: 'B' }, value: 1 },
+    { title: { default: 'Blank' }, value: 2, blank: true },
+  ]
+
+  it('encodes a blank vote alone on a single-choice election', () => {
+    const election = {
+      voteType: { maxCount: 1, maxValue: 2, maxVoteOverwrites: 0, costExponent: 0, uniqueChoices: false, costFromWeight: false },
+      questions: [{ title: { default: 'Q0' }, choices }],
+    }
+    expect(encodeBallot(election, [[2]])).toEqual([2])
+  })
+
+  it('encodes a blank vote alone on a dense election as the blank field set to 1', () => {
+    const election = {
+      voteType: { maxCount: 3, maxValue: 1, maxVoteOverwrites: 0, costExponent: 1, uniqueChoices: false, costFromWeight: false },
+      questions: [{ title: { default: 'Q0' }, choices }],
+    }
+    expect(encodeBallot(election, [[2]])).toEqual([0, 0, 1])
+  })
+
+  it('refuses a blank combined with another selection on a dense election', () => {
+    const election = {
+      voteType: { maxCount: 3, maxValue: 1, maxVoteOverwrites: 0, costExponent: 1, uniqueChoices: false, costFromWeight: false },
+      questions: [{ title: { default: 'Q0' }, choices }],
+    }
+    expect(() => encodeBallot(election, [[0, 2]])).toThrow(
+      /cannot encode a ballot for question 0: a blank vote cannot be combined with other selections/
+    )
+  })
+})

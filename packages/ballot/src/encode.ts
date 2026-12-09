@@ -3,7 +3,7 @@ import { BallotType, type BallotSelections } from './types'
 import { declaresRanked, electionNamesRanked, inferBallotType, inferQuestionBallotType, isPickSlotLayout } from './infer'
 import { normalizeSelections } from './selections'
 import { requiredAbstainMaxValue } from './abstain'
-import { blankChoiceReason, blankSelectionReason } from './blank'
+import { blankChoiceReason, blankSelectionReason, blankVoteRefusal } from './blank'
 import {
   assertEncodedBallot,
   duplicateRankedValuesReason,
@@ -95,11 +95,9 @@ export function encodeBallot(
     }
   }
   const perQuestion = normalizeSelections(input, selections)
-  for (const [q, question] of questions.entries()) {
-    const blankReason = blankChoiceReason(question) ?? blankSelectionReason(question, perQuestion[q] ?? [])
-    if (blankReason) {
-      throw new Error(`cannot encode a ballot for question ${q}: ${blankReason}`)
-    }
+  const blankRefusal = blankVoteRefusal(questions, perQuestion, () => ballotType)
+  if (blankRefusal) {
+    throw new Error(`cannot encode a ballot for question ${blankRefusal.question}: ${blankRefusal.reason}`)
   }
 
   const ballot = ((): number[] => {

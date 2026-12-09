@@ -2,6 +2,14 @@ import type { BallotProtocol, Choice } from '@vocdoni/api-types'
 import { BallotType } from './types'
 import { isPickSlotLayout, tryInferQuestionBallotType } from './infer'
 
+/** The question fields blank checks read: the layout ones are optional, as on an election question. */
+type BlankQuestion = {
+  ballotProtocol?: BallotProtocol
+  type?: string
+  metadata?: Record<string, unknown>
+  choices: Choice[]
+}
+
 /** The question's explicit blank-vote choice, or undefined when it has none. */
 export function blankChoice(question: { choices: Choice[] }): Choice | undefined {
   return question.choices.find((choice) => choice.blank === true)
@@ -18,27 +26,10 @@ export function isBlankSelection(question: { choices: Choice[] }, selections: nu
 
 /**
  * Why a question's blank choice cannot be encoded, or undefined when it can (or there is
- * none). Only single-choice and dense multichoice give the blank field a plain 0/1 or
- * one-of-N meaning; every other layout would count it as something else.
+ * none). The layout is the question's own, so a dense multichoice reads as approval.
  */
-export function blankChoiceReason(question: {
-  ballotProtocol?: BallotProtocol
-  type?: string
-  metadata?: Record<string, unknown>
-  choices: Choice[]
-}): string | undefined {
-  const blanks = question.choices.filter((choice) => choice.blank === true)
-  if (blanks.length === 0) return undefined
-  if (blanks.length > 1) return 'a question may have at most one blank choice'
-  if (blanks[0].openValue) return 'a blank choice cannot also be the openValue choice'
-
-  const ballotType = tryInferQuestionBallotType(question)
-  if (ballotType === undefined) return 'the question type is unknown, so its blank choice cannot be encoded'
-  if (ballotType === BallotType.SingleChoice) return undefined
-  if (ballotType === BallotType.MultiChoice && !isPickSlotLayout(question)) return undefined
-
-  const layout = ballotType === BallotType.MultiChoice ? 'pick-slot multichoice' : ballotType
-  return `a blank choice needs a single-choice or dense multichoice question, not ${layout}`
+export function blankChoiceReason(question: BlankQuestion): string | undefined {
+  return blankQuestionReason(question, questionLayout(question))
 }
 
 /**
@@ -52,4 +43,45 @@ export function blankSelectionReason(question: { choices: Choice[] }, selections
     return 'a blank vote cannot be combined with other selections'
   }
   return undefined
+}
+
+/**
+ * The first blank-vote refusal across `questions`, or undefined. Shared by the election-level
+ * encoder and validator so they judge alike. `layoutOf` gives the layout each question is
+ * encoded under: the election's own for election-level callers.
+ */
+export function blankVoteRefusal(
+  questions: BlankQuestion[],
+  selections: number[][],
+  layoutOf: (question: BlankQuestion) => BallotType | undefined
+): { question: number; reason: string } | undefined {
+  for (const [q, question] of questions.entries()) {
+    const reason =
+      blankQuestionReason(question, layoutOf(question)) ?? blankSelectionReason(question, selections[q] ?? [])
+    if (reason) return { question: q, reason }
+  }
+  return undefined
+}
+
+/**
+ * The layout a question's selections are encoded under. Dense multichoice encodes as
+ * approval, so it reads as approval; pick-slot multichoice stays multichoice.
+ */
+function questionLayout(question: BlankQuestion): BallotType | undefined {
+  const ballotType = tryInferQuestionBallotType(question)
+  return ballotType === BallotType.MultiChoice && !isPickSlotLayout(question) ? BallotType.Approval : ballotType
+}
+
+function blankQuestionReason(question: { choices: Choice[] }, layout: BallotType | undefined): string | undefined {
+  const blanks = question.choices.filter((choice) => choice.blank === true)
+  if (blanks.length === 0) return undefined
+  if (blanks.length > 1) return 'a question may have at most one blank choice'
+  if (blanks[0].openValue) return 'a blank choice cannot also be the openValue choice'
+
+  // Only single-choice and dense (approval) layouts give the blank field a plain 0/1 or
+  // one-of-N meaning. Election-level MultiChoice is always pick-slot, as dense resolves to Approval.
+  if (layout === BallotType.SingleChoice || layout === BallotType.Approval) return undefined
+  if (layout === undefined) return 'the question type is unknown, so its blank choice cannot be encoded'
+  const name = layout === BallotType.MultiChoice ? 'pick-slot multichoice' : layout
+  return `a blank choice needs a single-choice or dense (approval/multichoice) question, not ${name}`
 }
