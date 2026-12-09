@@ -69,6 +69,34 @@ function toMultiLang(value: LocalizedInput | undefined): MultiLangString | undef
 }
 
 /**
+ * The backend accepts a blank choice only on the named singlechoice and multichoice
+ * types. A raw `ballotProtocol` question is stored untyped, so it is refused here, not at publish.
+ */
+function validateBlankChoice(question: VotingProcessQuestionRequest, index: number): void {
+  const choices = question.choices ?? []
+  const blanks = choices.filter((choice) => choice.blank)
+  if (blanks.length === 0) return
+
+  if (blanks.length > 1) {
+    throw new Error(`Question ${index}: at most one blank choice per question, found ${blanks.length}`)
+  }
+  if (blanks.some((choice) => choice.openValue)) {
+    throw new Error(`Question ${index}: a blank choice cannot also be the openValue choice`)
+  }
+  const namedType = question.type === 'singlechoice' || question.type === 'multichoice'
+  if (question.ballotProtocol || !namedType) {
+    const raw = question.ballotProtocol ? '; a raw ballotProtocol cannot carry one' : ''
+    throw new Error(`Question ${index}: a blank choice requires type 'singlechoice' or 'multichoice'${raw}`)
+  }
+  const nonBlank = choices.length - blanks.length
+  if (question.type === 'multichoice' && question.typeSetup && question.typeSetup.maxChoices > nonBlank) {
+    throw new Error(
+      `Question ${index}: typeSetup.maxChoices (${question.typeSetup.maxChoices}) exceeds the ${nonBlank} non-blank choices`,
+    )
+  }
+}
+
+/**
  * Reject a question whose ballot config could never be tallied, before it is sent.
  *
  * Both checks mirror what the backend now enforces, so this fails fast and locally
@@ -97,6 +125,8 @@ function toMultiLang(value: LocalizedInput | undefined): MultiLangString | undef
  *   (`multichoice`, whose dense layout is position-addressed).
  */
 function validateQuestionBallotConfig(question: VotingProcessQuestionRequest, index: number): void {
+  validateBlankChoice(question, index)
+
   if (question.ballotProtocol) {
     // The *question*-level rule: same pigeonhole check, plus the declared-ranked
     // maxValue: 0 case the protocol-level rule deliberately waves through.

@@ -299,6 +299,12 @@ export interface Choice {
    * {@link QuestionResults.memos}. Singlechoice, multichoice or cumulative only.
    */
   openValue?: boolean
+  /**
+   * The explicit blank-vote choice: an active vote, not an empty ballot.
+   * Singlechoice or multichoice only, at most one per question, never with `openValue`.
+   * Needs saas-backend#963; older backends drop it silently.
+   */
+  blank?: boolean
 }
 
 export interface Question {
@@ -769,10 +775,9 @@ export interface VotingProcessQuestionRequest {
    */
   type?: VotingProcessQuestionType
   /**
-   * Type-specific configuration. Required for `"multichoice"`, which validates
-   * `1 <= maxChoices <= choices.length` and `minChoices <= maxChoices`.
-   * `"singlechoice"` ignores it. See {@link QuestionTypeSetup.uniqueChoices} for
-   * why that one flag is rejected on multichoice.
+   * Type-specific configuration, required for `"multichoice"`: `1 <= maxChoices <=`
+   * the choice count (the non-blank count with a `blank` choice), `minChoices <= maxChoices`.
+   * `"singlechoice"` ignores it. See {@link QuestionTypeSetup.uniqueChoices} for why that flag is rejected on multichoice.
    */
   typeSetup?: QuestionTypeSetup
   secretUntilTheEnd?: boolean
