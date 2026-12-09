@@ -197,7 +197,7 @@ describe('validateSelections blank vote', () => {
 
   it('refuses a blank choice combined with another selection on a dense election', () => {
     expect(() => validateSelections(dense, [[0, 2]])).toThrow(
-      /Question 0: a blank vote cannot be combined with other selections/
+      /Question 0: a blank vote must be the blank choice alone/
     )
   })
 })

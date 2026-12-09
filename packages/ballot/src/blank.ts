@@ -40,7 +40,7 @@ export function blankChoiceReason(question: BlankQuestion): string | undefined {
 export function blankSelectionReason(question: { choices: Choice[] }, selections: number[]): string | undefined {
   const blank = blankChoice(question)
   if (blank !== undefined && selections.length > 1 && selections.includes(blank.value)) {
-    return 'a blank vote cannot be combined with other selections'
+    return 'a blank vote must be the blank choice alone'
   }
   return undefined
 }

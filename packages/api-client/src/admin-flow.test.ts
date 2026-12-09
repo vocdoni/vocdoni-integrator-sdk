@@ -330,7 +330,7 @@ describe('admin / integrator client methods', () => {
         ).rejects.toThrow(/Question 0: a blank choice requires type .* a raw ballotProtocol cannot carry one/)
       })
 
-      it('rejects a multichoice blank choice under the legacy pick-slot metadata name', async () => {
+      it('conservatively refuses a multichoice blank under legacy pick-slot metadata, though the backend derives dense', async () => {
         await expect(
           client.elections.create(
             blankDraft({
