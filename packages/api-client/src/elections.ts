@@ -74,7 +74,7 @@ function toMultiLang(value: LocalizedInput | undefined): MultiLangString | undef
  */
 function validateBlankChoice(question: VotingProcessQuestionRequest, index: number): void {
   const choices = question.choices ?? []
-  const blanks = choices.filter((choice) => choice.blank)
+  const blanks = choices.filter((choice) => choice.blank === true)
   if (blanks.length === 0) return
 
   const namedType = question.type === 'singlechoice' || question.type === 'multichoice'
@@ -82,7 +82,8 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
     const raw = question.ballotProtocol ? '; a raw ballotProtocol cannot carry one' : ''
     throw new Error(`Question ${index}: a blank choice requires type 'singlechoice' or 'multichoice'${raw}`)
   }
-  // Shared with the ballot encoder, so a question refused here is one it could not encode.
+  // Shared with the ballot encoder. Legacy pick-slot metadata is refused even where the backend
+  // derives a dense layout, since the encoder may read the published question as pick-slot.
   const shared = blankChoiceReason({ ...question, choices })
   if (shared) throw new Error(`Question ${index}: ${shared}`)
   const nonBlank = choices.length - blanks.length
