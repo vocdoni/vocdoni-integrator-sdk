@@ -44,9 +44,9 @@ import { apiKey, makeAdminClient, makeClient } from './helpers'
 //
 // Opt-in: needs INTEGRATION_API_KEY (a `vsk_…` key whose org is an integrator
 // with scopes managed:write + members:write + voting:write, and quota for >=5
-// processes / >=11 on-chain elections / >=200 census, and a wallet holding
+// processes / >=12 on-chain elections / >=200 census, and a wallet holding
 // >=€330, spent per run; see integration/README.md). It creates real on-chain
-// elections and casts 44 real votes, so it is excluded from the default run and
+// elections and casts 48 real votes, so it is excluded from the default run and
 // takes several minutes.
 const suite = apiKey ? describe : describe.skip
 
@@ -79,8 +79,8 @@ interface ProcessSpec {
   tally: number[]
   /**
    * Per-question override of `choices`/`tally`, keyed by the question's (unique)
-   * title. Used by the ballot-protocol matrix process, whose questions each
-   * exercise a different ballot type and therefore need their own selections.
+   * title. Used by processes whose questions need their own selections (the
+   * ballot matrix, multi-choice with blank).
    */
   perQuestion?: Array<{ title: string; choices: number[]; tally: number[] }>
 }
@@ -202,11 +202,16 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
         {
           label: 'multi-choice',
           secret: false,
-          // Selections "A" (0) and "C" (2); encodeQuestionBallot turns them into
-          // the dense 0/1 vector [1, 0, 1] the derived protocol expects.
-          choices: [0, 2],
-          // 4 voters all pick A and C: A = 4, B = 0, C = 4.
-          tally: [VOTERS.length, 0, VOTERS.length],
+          // Each question casts its own selections, see perQuestion.
+          choices: [],
+          tally: [],
+          perQuestion: [
+            // "A" (0) and "C" (2) encode to the dense 0/1 vector [1, 0, 1].
+            // 4 voters all pick A and C: A = 4, B = 0, C = 4.
+            { title: 'Pick options', choices: [0, 2], tally: [VOTERS.length, 0, VOTERS.length] },
+            // A blank-only ballot under minChoices 2: the chain has no minimum pick count.
+            { title: 'Pick options (with blank)', choices: [3], tally: [0, 0, 0, VOTERS.length] },
+          ],
           body: {
             orgAddress,
             census: { authFields: ['memberNumber'], groupId },
@@ -229,6 +234,17 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
                 // `true` outright — the client-side rejection is unit-tested in
                 // admin-flow.test.ts; sending it here would just fail creation.
                 typeSetup: { maxChoices: 2, minChoices: 1, uniqueChoices: false },
+              },
+              {
+                title: 'Pick options (with blank)',
+                choices: [
+                  { title: 'A', value: 0 },
+                  { title: 'B', value: 1 },
+                  { title: 'C', value: 2 },
+                  { title: 'Blank', value: 3, blank: true },
+                ],
+                type: 'multichoice',
+                typeSetup: { maxChoices: 3, minChoices: 2, uniqueChoices: false },
               },
             ],
           },
@@ -762,6 +778,24 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
                 `(raw ${JSON.stringify(q.results)})`,
             ).toEqual(specFor(p, q.questionId).tally)
 
+            // The blank flag must survive publish and decode; the raw matrix shows
+            // the chain counted the blank-only ballot in its own row.
+            // Needs saas-backend#963; older backends drop `blank`.
+            if (question!.title?.default === 'Pick options (with blank)') {
+              expect(question!.choices.find((c) => c.value === 3)?.blank, 'published question lost the blank flag').toBe(
+                true,
+              )
+              expect(q.results, 'blank-only ballot: raw matrix differs').toEqual([
+                [String(VOTES_PER_QUESTION), '0'],
+                [String(VOTES_PER_QUESTION), '0'],
+                [String(VOTES_PER_QUESTION), '0'],
+                ['0', String(VOTES_PER_QUESTION)],
+              ])
+              expect(decoded.find((row) => row.choice === 3), 'decoded blank row is not flagged').toMatchObject({
+                blank: true,
+              })
+            }
+
             // integrator-sdk#27: for the ambiguous 2-option shape, pin the RAW matrix
             // too, not just the decoding. The decoded assertion above only proves the
             // decoder agrees with itself; this proves the chain actually laid the
@@ -861,7 +895,7 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
 
       step(`done — ${nullifiers.size} votes cast across ${questionCount} on-chain processes`)
     },
-    // 5 processes / 11 on-chain elections / 44 votes, each vote a CSP sign + relay
+    // 5 processes / 12 on-chain elections / 48 votes, each vote a CSP sign + relay
     // + job poll, plus publish jobs and the indexer lag before the tally settles.
     // Kept under the CI job's timeout-minutes (25) so a hang surfaces as a test
     // failure with the suite's own diagnostics, not as a killed runner.
