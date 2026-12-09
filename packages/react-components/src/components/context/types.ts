@@ -263,6 +263,8 @@ export type QuestionChoiceSlotProps = BaseProps<HTMLLabelElement> & {
   hasImage: boolean
   canOpenImageModal: boolean
   dataAttrs?: { [key: string]: string | undefined }
+  /** Assistive-only text the control reads as its description, e.g. what ticking it does to the rest. */
+  hint?: string
   presentation: QuestionChoicePresentation
   selectionMode: QuestionSelectionMode
   selected: boolean

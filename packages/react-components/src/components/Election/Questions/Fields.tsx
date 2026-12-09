@@ -281,7 +281,7 @@ const MultiChoice = ({
   const { max: maxCount } = questionSelectionRange(question)
   const disabled = status !== 'ONGOING' || !isAbleToVote
   // A blank vote stands alone: picking it replaces the selection, and it is exempt from the min.
-  const blankValue = question.choices.find((choice) => choice.blank)?.value.toString()
+  const blankValue = question.choices.find((choice) => choice.blank === true)?.value.toString()
 
   return (
     <Controller
@@ -313,6 +313,7 @@ const MultiChoice = ({
             {question.choices.map((choice: Choice) => {
               const value = choice.value.toString()
               const isBlank = value === blankValue
+              // Announced before the tick, since a blank tick clears the other picks.
               const maxSelected = !isBlank && otherPicks.length >= maxCount && !currentValues.includes(value)
 
               return (
@@ -329,6 +330,7 @@ const MultiChoice = ({
                     fieldName: field.name,
                     blank: choice.blank,
                   })}
+                  hint={isBlank ? t('vote.blank_exclusive') : undefined}
                   selected={currentValues.includes(value)}
                   disabled={disabled || maxSelected}
                   onSelect={(checked) => {

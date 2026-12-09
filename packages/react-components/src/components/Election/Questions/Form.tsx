@@ -147,7 +147,11 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
         // voteCount, the scrutinizer. Rendering that verbatim in a ballot field asks
         // someone to act on something they have no power over, on a form that offered
         // them the option in the first place. Keep the detail for whoever is debugging.
-        const unvotable = hasUncastableChoices(question)
+        // A blank choice on a layout that cannot hold one (a pick-slot multichoice from another
+        // client) is the same creator defect. Its refusal names the "blank choice", unlike the
+        // voter's own "blank vote cannot be combined" one.
+        const blankRefused = question.choices.some((choice) => choice.blank === true) && /blank choice/.test(detail)
+        const unvotable = hasUncastableChoices(question) || blankRefused
         if (unvotable) {
           console.error(`question ${index} publishes a choice no voter can cast: ${detail}`)
         }

@@ -63,7 +63,7 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
           votes: '',
           percent: '',
           image: linkifyIpfs(choice.meta?.image?.default),
-          ...(choice.blank ? { blank: true } : {}),
+          ...(choice.blank === true ? { blank: true } : {}),
         })),
       }
     }
@@ -98,7 +98,7 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
             votes: String(row.votes),
             percent: formatPercent(row.percentage),
             image: linkifyIpfs(image),
-            ...(choice?.blank ? { blank: true } : {}),
+            ...(choice?.blank === true ? { blank: true } : {}),
           }
         }),
     }

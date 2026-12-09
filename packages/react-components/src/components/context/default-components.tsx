@@ -186,6 +186,7 @@ export const defaultComponents: ComponentsDefinition = {
     hasImage: _hasImage,
     canOpenImageModal,
     dataAttrs,
+    hint,
     presentation,
     selectionMode,
     selected,
@@ -195,6 +196,7 @@ export const defaultComponents: ComponentsDefinition = {
     ...props
   }) => {
     const id = `choice-${choice.value}`
+    const hintId = useId()
     const imageSrc = image?.thumbnail ?? image?.default
 
     return (
@@ -214,6 +216,7 @@ export const defaultComponents: ComponentsDefinition = {
           disabled={disabled}
           onChange={(event) => onSelect(event.target.checked)}
           data-choice-control={dataAttrs?.['data-choice-control']}
+          aria-describedby={hint ? hintId : undefined}
         />
         {imageSrc ? (
           <img
@@ -227,6 +230,11 @@ export const defaultComponents: ComponentsDefinition = {
           {label}
         </span>
         <PlainText text={description} />
+        {hint ? (
+          <span id={hintId} hidden>
+            {hint}
+          </span>
+        ) : null}
       </label>
     )
   },

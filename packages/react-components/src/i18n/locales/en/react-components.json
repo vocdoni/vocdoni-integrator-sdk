@@ -159,6 +159,7 @@
   },
   "vote": {
     "abstain": "Abstain",
+    "blank_exclusive": "Selecting this clears the other choices.",
     "button": "Vote",
     "confirm": "Please confirm your choices:",
     "disabled": {
