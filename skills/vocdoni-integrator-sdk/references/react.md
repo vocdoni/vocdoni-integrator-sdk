@@ -503,6 +503,11 @@ throwing — they use `tryInferQuestionBallotType` from `@vocdoni/ballot` and:
 Custom slots receiving `ElectionResultChoice` should handle the empty `votes`/`percent`.
 Code of your own that runs at render time should use `tryInferQuestionBallotType` too.
 
+**Blank choice.** A question's `blank` choice (see `references/voting.md`) is marked
+`ElectionResultChoice.blank: true` in `<ElectionResults />`; the default slot renders that row with
+`data-blank`. In `<ElectionQuestions />` a multichoice blank replaces the other picks when ticked,
+is exempt from `minChoices`, and its card carries `data-choice-blank`. Ticking another choice drops it.
+
 **Failed votes are shown, not swallowed.** `<ElectionQuestions />` submits through
 react-hook-form, whose `handleSubmit` rejects when the handler throws — with nothing
 awaiting that promise, a rejected cast used to leave the page silent while the vote was

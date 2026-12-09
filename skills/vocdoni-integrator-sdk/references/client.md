@@ -365,6 +365,9 @@ const draftId = await client.elections.create({
       // every ballot at tally. create/update reject it, as the API does, and
       // throw on a raw ballotProtocol whose uniqueValues cannot be satisfied.
       // A ranked ballot uses a ballotProtocol instead. See references/voting.md.
+      // A choice with blank: true is the explicit blank vote (needs saas-backend#963; older
+      // backends drop the flag). One per question, named types only, never with openValue,
+      // and a multichoice maxChoices cannot exceed the non-blank choices.
       type: 'singlechoice',
       choices: [{ title: 'No', value: 0 }, { title: 'Yes', value: 1 }],
     },

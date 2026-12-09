@@ -115,6 +115,10 @@ const SELECTIONS_BY_QUESTION: Record<string, number[]> = {
 
   // Format D — legacy pick-slot multichoice: pick options 1 and 3
   // '<questionId>': [1, 3],
+
+  // Blank vote — the choice with blank: true, alone on the ballot. Mixing it with
+  // other picks throws, and only single-choice or dense multichoice questions take one.
+  // '<questionId>': [3],
 }
 
 // ─── CSP sign — ALL questions in one call ──────────────────────────────────

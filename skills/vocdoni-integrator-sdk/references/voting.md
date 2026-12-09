@@ -320,6 +320,24 @@ votes is never hidden. The dense layout emits no bucket at all, so both layouts 
 `isAbstainVisible(question, abstainVotes)` is the rule `<ElectionResults />` uses to show the
 abstain row: shown when the protocol reserves headroom for it, or when it holds votes.
 
+### Blank vote (explicit blank choice)
+
+A choice with `blank: true` is a vote for blank, not an empty ballot (see the blank/empty/abstain
+note in `SKILL.md`). Its selection must stand alone:
+
+- On a single-choice question, `encodeQuestionBallot` / `encodeQuestionSelections` give `[blankValue]`.
+  On a dense multichoice (approval) it gives the 0/1 vector with only the blank field set, e.g. `[0, 0, 0, 1]`.
+- Mixing the blank value with another pick throws. So does a blank on a pick-slot multichoice,
+  ranked, budget or quadratic question, or on one whose type is unknown (`blankChoiceReason`).
+- The chain enforces no minimum pick count, so a blank-only ballot is valid under `minChoices`.
+- `decodeQuestionResults` sets `blank: true` on the blank choice's row for single-choice and dense
+  layouts. Pick-slot, ranked and budget results never set it.
+- The chain cannot refuse a hand-built ballot that marks blank together with other fields. Such a
+  ballot counts in every row it marks, blank included.
+
+`blankChoice(question)` and `isBlankSelection(question, selections)` from `@vocdoni/ballot` find the
+blank choice and test for a blank-only selection.
+
 ### Ranked / rated (unique values)
 
 `ballotProtocol.maxCount = numOptions`, `ballotProtocol.maxValue = numOptions - 1`,
