@@ -778,11 +778,8 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
                 `(raw ${JSON.stringify(q.results)})`,
             ).toEqual(specFor(p, q.questionId).tally)
 
-            // The blank flag must survive publish and decode; the raw matrix shows
-            // the chain counted the blank-only ballot in its own row.
-            // Needs saas-backend#963; older backends drop `blank`.
-            // The matrix and tally are checked first: they prove the chain counted the
-            // blank-only ballot even while the flag is dropped by an older backend.
+            // The raw matrix and tally run first: they prove the chain counted the blank-only
+            // ballot in its own row even on a backend that drops the flag (needs saas-backend#963).
             if (question!.title?.default === 'Pick options (with blank)') {
               expect(q.results, 'blank-only ballot: raw matrix differs').toEqual([
                 [String(VOTES_PER_QUESTION), '0'],
