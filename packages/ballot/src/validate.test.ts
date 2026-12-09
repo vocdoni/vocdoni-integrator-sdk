@@ -169,3 +169,48 @@ describe('validateSelections', () => {
     })
   })
 })
+
+describe('validateSelections blank vote', () => {
+  const election: Pick<Election, 'questions' | 'voteType'> = {
+    voteType: {
+      maxCount: 3,
+      maxValue: 1,
+      maxVoteOverwrites: 0,
+      costExponent: 1,
+      uniqueChoices: false,
+      costFromWeight: false,
+    },
+    questions: [
+      {
+        title: { default: 'Question 0' },
+        type: 'multichoice',
+        typeSetup: { maxChoices: 3, minChoices: 2 },
+        choices: [
+          { title: { default: 'A' }, value: 0 },
+          { title: { default: 'B' }, value: 1 },
+          { title: { default: 'Blank' }, value: 2, blank: true },
+        ],
+      } as Election['questions'][number],
+    ],
+  }
+
+  it('refuses a blank choice combined with another selection', () => {
+    expect(() => validateSelections(election, [[0, 2]])).toThrow(
+      /Question 0: a blank vote cannot be combined with other selections/
+    )
+  })
+
+  it('refuses a question whose blank choice has no valid layout', () => {
+    const pickSlot = {
+      ...election,
+      questions: [
+        {
+          ...election.questions[0],
+          type: undefined,
+          metadata: { type: { name: 'ranked' } },
+        } as Election['questions'][number],
+      ],
+    }
+    expect(() => validateSelections(pickSlot, [[0, 2]])).toThrow(/Question 0: a blank choice needs/)
+  })
+})

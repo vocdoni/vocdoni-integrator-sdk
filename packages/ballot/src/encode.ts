@@ -3,6 +3,7 @@ import { BallotType, type BallotSelections } from './types'
 import { declaresRanked, electionNamesRanked, inferBallotType, inferQuestionBallotType, isPickSlotLayout } from './infer'
 import { normalizeSelections } from './selections'
 import { requiredAbstainMaxValue } from './abstain'
+import { blankChoiceReason, blankSelectionReason } from './blank'
 import {
   assertEncodedBallot,
   duplicateRankedValuesReason,
@@ -94,6 +95,12 @@ export function encodeBallot(
     }
   }
   const perQuestion = normalizeSelections(input, selections)
+  for (const [q, question] of questions.entries()) {
+    const blankReason = blankChoiceReason(question) ?? blankSelectionReason(question, perQuestion[q] ?? [])
+    if (blankReason) {
+      throw new Error(`cannot encode a ballot for question ${q}: ${blankReason}`)
+    }
+  }
 
   const ballot = ((): number[] => {
     switch (ballotType) {
@@ -435,6 +442,10 @@ export function encodeQuestionBallot(
     if (ambiguous) {
       throw new Error(`cannot encode a ballot for this question: ${ambiguous}`)
     }
+  }
+  const blankReason = blankChoiceReason(question) ?? blankSelectionReason(question, selections)
+  if (blankReason) {
+    throw new Error(`cannot encode a ballot for this question: ${blankReason}`)
   }
   const fakeQuestion: Question = { title: { default: '' }, choices: question.choices }
 

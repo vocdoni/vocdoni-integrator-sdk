@@ -688,3 +688,76 @@ describe('encodeQuestionBallot', () => {
     })
   })
 })
+
+describe('Blank vote encoding', () => {
+  const dense = {
+    type: 'multichoice',
+    typeSetup: { maxChoices: 3, minChoices: 2, uniqueChoices: false },
+    choices: [
+      { title: { default: 'A' }, value: 0 },
+      { title: { default: 'B' }, value: 1 },
+      { title: { default: 'C' }, value: 2 },
+      { title: { default: 'Blank' }, value: 3, blank: true },
+    ],
+  }
+  const denseProtocol = {
+    maxCount: 4,
+    maxValue: 1,
+    maxVoteOverwrites: 0,
+    costExponent: 1,
+    costFromWeight: false,
+    maxTotalCost: 3,
+    uniqueValues: false,
+  }
+
+  it('encodes a blank-only dense multichoice as the blank field set to 1', () => {
+    expect(encodeQuestionBallot(dense, [3])).toEqual([0, 0, 0, 1])
+  })
+
+  it('encodes the same blank vote when the dense ballotProtocol is present', () => {
+    expect(encodeQuestionBallot({ ...dense, ballotProtocol: denseProtocol }, [3])).toEqual([0, 0, 0, 1])
+  })
+
+  it('refuses a blank combined with another selection, with or without a protocol', () => {
+    const message = /cannot encode a ballot for this question: a blank vote cannot be combined with other selections/
+    expect(() => encodeQuestionBallot(dense, [0, 3])).toThrow(message)
+    expect(() => encodeQuestionBallot({ ...dense, ballotProtocol: denseProtocol }, [0, 3])).toThrow(message)
+  })
+
+  it('encodes a single-choice blank at a middle position as its value', () => {
+    const question = {
+      type: 'singlechoice',
+      choices: [
+        { title: { default: 'A' }, value: 0 },
+        { title: { default: 'Blank' }, value: 1, blank: true },
+        { title: { default: 'C' }, value: 2 },
+      ],
+    }
+    expect(encodeQuestionBallot(question, [1])).toEqual([1])
+  })
+
+  it('refuses a blank choice on a pick-slot multichoice question', () => {
+    const question = {
+      type: 'multichoice',
+      ballotProtocol: { ...denseProtocol, maxCount: 2, maxValue: 4, uniqueValues: true },
+      choices: [
+        { title: { default: 'A' }, value: 0 },
+        { title: { default: 'B' }, value: 1 },
+        { title: { default: 'C' }, value: 2 },
+        { title: { default: 'Blank' }, value: 3, blank: true },
+      ],
+    }
+    expect(() => encodeQuestionBallot(question, [3])).toThrow(/cannot encode a ballot for this question: .*pick-slot multichoice/)
+  })
+
+  it('refuses a blank choice on a ranked question', () => {
+    const question = {
+      metadata: { type: { name: 'ranked' } },
+      choices: [
+        { title: { default: 'A' }, value: 0 },
+        { title: { default: 'Blank' }, value: 1, blank: true },
+      ],
+    }
+    expect(() => encodeQuestionBallot(question, [0, 1])).toThrow(/not ranked/)
+  })
+})
