@@ -181,6 +181,38 @@ describe('QuestionsFormProvider vote payload', () => {
       expect(state.vote).toHaveBeenCalledWith([[1]])
     })
   })
+
+  describe('a blank choice the encoder refuses', () => {
+    // A pick-slot multichoice cannot hold a blank vote, but another client can still publish one.
+    const pickSlotWithBlank = [
+      {
+        title: 'Q1',
+        type: 'multichoice',
+        choices: [
+          { title: 'A', value: 0 },
+          { title: 'B', value: 1 },
+          { title: 'C', value: 2 },
+          { title: 'Blank', value: 3, blank: true },
+        ],
+        ballotProtocol: { maxCount: 3, maxValue: 3, uniqueValues: true, costExponent: 1, maxTotalCost: 3 },
+      },
+    ]
+
+    it('shows the voter the not-votable message and logs the encoder detail', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { result } = setup(makeProcess({ questions: pickSlotWithBlank }))
+      expect(await result.current.vote({ '0': ['3'] })).toBe(false)
+      expect(state.vote).not.toHaveBeenCalled()
+
+      await waitFor(() => expect(result.current.fmethods.formState.errors['0']).toBeDefined())
+      expect(result.current.fmethods.formState.errors['0']?.message).toBe(
+        "This question can't accept votes: one of its options was set up in a way the ledger can't record. " +
+          'Your vote has not been cast. Please contact the organizer.',
+      )
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('blank choice'))
+      error.mockRestore()
+    })
+  })
 })
 
 describe('lockedQuestionNotice', () => {

@@ -1,4 +1,4 @@
-import { act, fireEvent } from '@testing-library/react'
+import { act, fireEvent, waitFor } from '@testing-library/react'
 import { questionSelectionRange } from '@vocdoni/ballot'
 import type { ReactNode } from 'react'
 import { FormProvider, useForm } from 'react-hook-form'
@@ -9,13 +9,23 @@ const state = vi.hoisted(() => ({
   election: null as ReturnType<typeof makeProcess> | null,
   status: 'ONGOING' as string,
   isAbleToVote: true,
+  vote: vi.fn(),
 }))
 vi.mock('@vocdoni/react-providers', () => ({
-  useElection: () => ({ election: state.election, status: state.status, isAbleToVote: state.isAbleToVote }),
+  useElection: () => ({
+    election: state.election,
+    status: state.status,
+    isAbleToVote: state.isAbleToVote,
+    vote: state.vote,
+  }),
+}))
+vi.mock('../../../confirm/useConfirm', () => ({
+  useConfirm: () => ({ confirm: () => Promise.resolve(true) }),
 }))
 
 import { ElectionQuestion } from './Fields'
 import { QuestionsFormProvider, useQuestionsForm } from './Form'
+import { ElectionQuestions } from './Questions'
 
 const FormHost = ({ children }: { children: ReactNode }) => {
   const methods = useForm()
@@ -333,7 +343,34 @@ describe('multichoice with a blank choice', () => {
     const { container } = renderBlankQuestion()
     const marked = container.querySelectorAll('[data-choice-blank]')
     expect(marked).toHaveLength(1)
-    expect(marked[0].textContent).toBe('Blank')
+    // The hidden description sits inside the card, so the card's text is the label plus it.
+    expect(marked[0].textContent).toContain('Blank')
+  })
+
+  it('describes the blank choice as clearing the other picks, and the other choices with none', () => {
+    const { boxes } = renderBlankQuestion()
+    const describedBy = boxes()[3].getAttribute('aria-describedby')
+    expect(describedBy).not.toBeNull()
+    expect(document.getElementById(describedBy!)?.textContent).toBe('Selecting this clears the other choices.')
+    expect(boxes()[0].hasAttribute('aria-describedby')).toBe(false)
+  })
+
+  it('sends the blank vote alone when it is ticked after another pick', async () => {
+    const election = makeProcess({ questions: [blankQuestion] })
+    // The dense layout reads its minimum from typeSetup, which makeProcess does not carry.
+    state.election = {
+      ...election,
+      questions: [{ ...election.questions[0], typeSetup: { minChoices: 2, maxChoices: 3, uniqueChoices: false } }],
+    }
+    state.vote = vi.fn().mockResolvedValue('vote-id')
+    const { container } = renderWithComponents(<ElectionQuestions />)
+    const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+
+    fireEvent.click(boxes[0])
+    fireEvent.click(boxes[3])
+    fireEvent.submit(container.querySelector('form')!)
+
+    await waitFor(() => expect(state.vote).toHaveBeenCalledWith([[0, 0, 0, 1]]))
   })
 
   it('lets blank stand alone below the min of 2', async () => {
@@ -369,5 +406,30 @@ describe('multichoice with a blank choice', () => {
 
     fireEvent.click(boxes()[3])
     expect(picked()).toEqual(['3'])
+  })
+})
+
+describe('single-choice with a blank choice', () => {
+  it('marks only the blank choice with data-choice-blank', () => {
+    const election = makeProcess({
+      questions: [
+        {
+          title: 'Q1',
+          choices: [
+            { title: 'A', value: 0 },
+            { title: 'Blank', value: 1, blank: true },
+          ],
+        },
+      ],
+    })
+    state.election = election
+    const { container } = renderWithComponents(
+      <QuestionsFormProvider>
+        <ElectionQuestion question={election.questions[0]} index='0' />
+      </QuestionsFormProvider>,
+    )
+    const marked = container.querySelectorAll('[data-choice-blank]')
+    expect(marked).toHaveLength(1)
+    expect(marked[0].textContent).toContain('Blank')
   })
 })

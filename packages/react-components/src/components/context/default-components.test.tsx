@@ -88,6 +88,47 @@ describe('default slots render metadata as plain text', () => {
     expectInertText(container, XSS)
   })
 
+  it('ElectionResults marks the blank choice row', () => {
+    const { container } = render(
+      <ElectionResults
+        questions={
+          [
+            {
+              title: 'Question',
+              choices: [
+                { title: 'A', votes: '1', percent: '100%' },
+                { title: 'Blank', votes: '0', percent: '0%', blank: true },
+              ],
+            },
+          ] as never
+        }
+      />
+    )
+    const marked = container.querySelectorAll('[data-blank]')
+    expect(marked).toHaveLength(1)
+    expect(marked[0].textContent).toContain('Blank')
+  })
+
+  it('QuestionChoice links the hint to the control as its description', () => {
+    const { container } = render(
+      <QuestionChoice
+        {...({
+          choice: { value: 3 },
+          value: '3',
+          label: 'Blank',
+          hint: 'Selecting this clears the other choices.',
+          compact: false,
+          controlType: 'checkbox',
+          onSelect: () => {},
+        } as unknown as ComponentProps<typeof QuestionChoice>)}
+      />
+    )
+    const control = container.querySelector('input')!
+    const hint = document.getElementById(control.getAttribute('aria-describedby')!)
+    expect(hint?.textContent).toBe('Selecting this clears the other choices.')
+    expect(container.querySelector('label')!.hasAttribute('hint')).toBe(false)
+  })
+
   it('OrganizationDescription', () => {
     const { container } = render(<OrganizationDescription description={XSS} />)
     expectInertText(container, XSS)
