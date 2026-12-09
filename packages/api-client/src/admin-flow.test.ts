@@ -350,6 +350,20 @@ describe('admin / integrator client methods', () => {
         ).rejects.toThrow(/Question 0: typeSetup.maxChoices \(3\) exceeds the 2 non-blank choices/)
       })
 
+      it('rejects a question whose only choice is blank', async () => {
+        await expect(
+          client.elections.create(blankDraft({ choices: [{ title: 'Blank', value: 0, blank: true }] })),
+        ).rejects.toThrow(/Question 0: a blank choice needs at least one other choice/)
+      })
+
+      it('rejects a multichoice blank without a bounded maxChoices', async () => {
+        await expect(
+          client.elections.create(
+            blankDraft({ type: 'multichoice', typeSetup: { minChoices: 0, maxChoices: 0, uniqueChoices: false } }),
+          ),
+        ).rejects.toThrow(/Question 0: a multichoice with a blank choice needs typeSetup.maxChoices/)
+      })
+
       it('rejects a bad blank choice on update too, not just create', async () => {
         await expect(
           client.elections.update(

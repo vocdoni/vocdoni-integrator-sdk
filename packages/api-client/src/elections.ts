@@ -87,6 +87,13 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
   const shared = blankChoiceReason({ ...question, choices })
   if (shared) throw new Error(`Question ${index}: ${shared}`)
   const nonBlank = choices.length - blanks.length
+  if (nonBlank === 0) {
+    throw new Error(`Question ${index}: a blank choice needs at least one other choice`)
+  }
+  // An unbounded multichoice would let a ballot mark blank together with every other choice.
+  if (question.type === 'multichoice' && !question.typeSetup?.maxChoices) {
+    throw new Error(`Question ${index}: a multichoice with a blank choice needs typeSetup.maxChoices`)
+  }
   if (question.type === 'multichoice' && question.typeSetup && question.typeSetup.maxChoices > nonBlank) {
     throw new Error(
       `Question ${index}: typeSetup.maxChoices (${question.typeSetup.maxChoices}) exceeds the ${nonBlank} non-blank choices`,
