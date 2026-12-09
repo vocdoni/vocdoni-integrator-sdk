@@ -692,7 +692,6 @@ describe('encodeQuestionBallot', () => {
 describe('Blank vote encoding', () => {
   const dense = {
     type: 'multichoice',
-    typeSetup: { maxChoices: 3, minChoices: 2, uniqueChoices: false },
     choices: [
       { title: { default: 'A' }, value: 0 },
       { title: { default: 'B' }, value: 1 },
@@ -719,7 +718,7 @@ describe('Blank vote encoding', () => {
   })
 
   it('refuses a blank combined with another selection, with or without a protocol', () => {
-    const message = /cannot encode a ballot for this question: a blank vote cannot be combined with other selections/
+    const message = /cannot encode a ballot for this question: a blank vote must be the blank choice alone/
     expect(() => encodeQuestionBallot(dense, [0, 3])).toThrow(message)
     expect(() => encodeQuestionBallot({ ...dense, ballotProtocol: denseProtocol }, [0, 3])).toThrow(message)
   })
@@ -791,7 +790,7 @@ describe('Blank vote encoding, election level', () => {
       questions: [{ title: { default: 'Q0' }, choices }],
     }
     expect(() => encodeBallot(election, [[0, 2]])).toThrow(
-      /cannot encode a ballot for question 0: a blank vote cannot be combined with other selections/
+      /cannot encode a ballot for question 0: a blank vote must be the blank choice alone/
     )
   })
 })

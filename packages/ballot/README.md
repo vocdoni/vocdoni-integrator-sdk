@@ -183,6 +183,10 @@ is `maxValue === 1 && !uniqueValues` (one 0/1 field per choice), pick-slot is ev
 `maxCount > 1` multichoice (`uniqueValues: true`, or `maxValue >= 2`). A protocol-less named
 `multichoice` question decodes dense.
 
+A question's blank choice (`blank: true`) gets `blank: true` on its decoded row, for single-choice
+and dense layouts only; the flag follows the choice value, not the row position, and no other row
+carries the key. Pick-slot, ranked, budget and quadratic rows never set it.
+
 The budget/quadratic row is a single cell because `maxValue === 0` switches the
 scrutinizer to *discrete aggregation*: it accumulates `Σ amount × weight` into column
 0 instead of bucketing a histogram (vocdoni-node `vochain/results/results.go` —
@@ -396,6 +400,23 @@ export function castVotingPower(question: QuestionLike, results: string[][] | nu
 
 // Whether the multichoice abstain row is shown: headroom reserved, or a non-zero count.
 export function isAbstainVisible(question: QuestionLike, abstainVotes: number): boolean
+
+// The question's blank-vote choice (`blank: true`), or undefined when it has none.
+export function blankChoice(question: { choices: Choice[] }): Choice | undefined
+
+// True when `selections` is exactly the blank choice and nothing else. A blank vote is a
+// real vote, so it skips the `minChoices` check.
+export function isBlankSelection(question: { choices: Choice[] }, selections: number[]): boolean
+
+// Why the question's blank choice cannot be encoded, or undefined when it can (or there is
+// none): a blank needs a single-choice or dense (approval) layout, one blank per question,
+// and must not also be the openValue choice.
+export function blankChoiceReason(question: {
+  ballotProtocol?: BallotProtocol
+  type?: string
+  metadata?: Record<string, unknown>
+  choices: Choice[]
+}): string | undefined
 ```
 
 ## License

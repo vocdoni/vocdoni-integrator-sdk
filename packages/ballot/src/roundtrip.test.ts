@@ -198,4 +198,21 @@ describe('blank vote round-trip', () => {
     expect(decoded[3]).toEqual({ choice: 3, votes: 1, percentage: 100, blank: true })
     expect(decoded.slice(0, 3).every((row) => !('blank' in row))).toBe(true)
   })
+
+  it('flags the blank row by its value, not its position', () => {
+    const question = {
+      type: 'multichoice',
+      choices: [
+        { title: { default: 'A' }, value: 10 },
+        { title: { default: 'B' }, value: 20 },
+        { title: { default: 'Blank' }, value: 5, blank: true },
+      ],
+    }
+    const ballot = encodeQuestionBallot(question, [5])
+    expect(ballot).toEqual([0, 0, 1])
+    const results = ballot.map((cell) => (cell === 1 ? ['0', '1'] : ['1', '0']))
+    const decoded = decodeQuestionResults(question, results)
+    expect(decoded[2]).toEqual({ choice: 5, votes: 1, percentage: 100, blank: true })
+    expect(decoded.slice(0, 2).every((row) => !('blank' in row))).toBe(true)
+  })
 })

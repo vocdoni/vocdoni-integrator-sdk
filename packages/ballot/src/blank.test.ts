@@ -10,7 +10,6 @@ const choice = (value: number, extra: Partial<Choice> = {}): Choice => ({
 
 const dense = {
   type: 'multichoice',
-  typeSetup: { maxChoices: 3, minChoices: 2, uniqueChoices: false },
   choices: [choice(0), choice(1), choice(2), choice(3, { blank: true })],
 }
 
