@@ -77,7 +77,7 @@ export function validateSelections(
     }
   }
   // Judged as encodeBallot judges it, so a submit gate on this validator agrees with the encoder.
-  const blankRefusal = blankVoteRefusal(questions, perQuestion, () => ballotType)
+  const blankRefusal = blankVoteRefusal(questions, perQuestion, ballotType)
   if (blankRefusal) {
     throw new Error(`Question ${blankRefusal.question}: ${blankRefusal.reason}`)
   }

@@ -95,7 +95,7 @@ export function encodeBallot(
     }
   }
   const perQuestion = normalizeSelections(input, selections)
-  const blankRefusal = blankVoteRefusal(questions, perQuestion, () => ballotType)
+  const blankRefusal = blankVoteRefusal(questions, perQuestion, ballotType)
   if (blankRefusal) {
     throw new Error(`cannot encode a ballot for question ${blankRefusal.question}: ${blankRefusal.reason}`)
   }

@@ -795,3 +795,24 @@ describe('Blank vote encoding, election level', () => {
     )
   })
 })
+
+describe('Blank vote refused on a pick-slot election', () => {
+  it('refuses a blank choice on a pick-slot election', () => {
+    const election = {
+      voteType: { maxCount: 2, maxValue: 2, maxVoteOverwrites: 0, costExponent: 0, uniqueChoices: true, costFromWeight: false },
+      questions: [
+        {
+          title: { default: 'Q0' },
+          choices: [
+            { title: { default: 'A' }, value: 0 },
+            { title: { default: 'B' }, value: 1 },
+            { title: { default: 'Blank' }, value: 2, blank: true },
+          ],
+        },
+      ],
+    }
+    expect(() => encodeBallot(election, [[2]])).toThrow(
+      /cannot encode a ballot for question 0: .*not pick-slot multichoice/
+    )
+  })
+})

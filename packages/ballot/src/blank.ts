@@ -47,17 +47,15 @@ export function blankSelectionReason(question: { choices: Choice[] }, selections
 
 /**
  * The first blank-vote refusal across `questions`, or undefined. Shared by the election-level
- * encoder and validator so they judge alike. `layoutOf` gives the layout each question is
- * encoded under: the election's own for election-level callers.
+ * encoder and validator so they judge alike; `layout` is the election's inferred ballot type.
  */
 export function blankVoteRefusal(
   questions: BlankQuestion[],
   selections: number[][],
-  layoutOf: (question: BlankQuestion) => BallotType | undefined
+  layout: BallotType
 ): { question: number; reason: string } | undefined {
   for (const [q, question] of questions.entries()) {
-    const reason =
-      blankQuestionReason(question, layoutOf(question)) ?? blankSelectionReason(question, selections[q] ?? [])
+    const reason = blankQuestionReason(question, layout) ?? blankSelectionReason(question, selections[q] ?? [])
     if (reason) return { question: q, reason }
   }
   return undefined
