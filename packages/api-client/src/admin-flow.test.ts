@@ -311,23 +311,27 @@ describe('admin / integrator client methods', () => {
         )
       })
 
-      it('rejects a blank choice on a raw ballotProtocol question', async () => {
+      const singleProtocol = {
+        maxCount: 1,
+        maxValue: 2,
+        maxVoteOverwrites: 0,
+        costExponent: 1,
+        maxTotalCost: 0,
+        uniqueValues: false,
+        costFromWeight: false,
+      }
+
+      it('accepts a blank choice on a typed question that also carries its protocol, as a draft read does', async () => {
+        server.use(http.put(`${BASE_URL}/processes/draft-x`, () => HttpResponse.json({})))
         await expect(
-          client.elections.create(
-            blankDraft({
-              type: 'singlechoice',
-              ballotProtocol: {
-                maxCount: 1,
-                maxValue: 2,
-                maxVoteOverwrites: 0,
-                costExponent: 1,
-                maxTotalCost: 0,
-                uniqueValues: false,
-                costFromWeight: false,
-              },
-            }),
-          ),
-        ).rejects.toThrow(/Question 0: a blank choice requires type .* a raw ballotProtocol cannot carry one/)
+          client.elections.update('draft-x', blankDraft({ type: 'singlechoice', ballotProtocol: singleProtocol })),
+        ).resolves.not.toThrow()
+      })
+
+      it('rejects a blank choice on an untyped raw ballotProtocol question', async () => {
+        await expect(
+          client.elections.create(blankDraft({ type: undefined, ballotProtocol: singleProtocol })),
+        ).rejects.toThrow(/Question 0: a blank choice requires type 'singlechoice' or 'multichoice'/)
       })
 
       it('conservatively refuses a multichoice blank under legacy pick-slot metadata, though the backend derives dense', async () => {

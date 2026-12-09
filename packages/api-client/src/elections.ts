@@ -69,8 +69,8 @@ function toMultiLang(value: LocalizedInput | undefined): MultiLangString | undef
 }
 
 /**
- * The backend accepts a blank choice only on the named singlechoice and multichoice
- * types. A raw `ballotProtocol` question is stored untyped, so it is refused here, not at publish.
+ * The backend accepts a blank choice only on the singlechoice and multichoice types. A type
+ * is required here; a protocol sent alongside it (as a draft read returns) is judged by layout.
  */
 function validateBlankChoice(question: VotingProcessQuestionRequest, index: number): void {
   const choices = question.choices ?? []
@@ -78,9 +78,8 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
   if (blanks.length === 0) return
 
   const namedType = question.type === 'singlechoice' || question.type === 'multichoice'
-  if (question.ballotProtocol || !namedType) {
-    const raw = question.ballotProtocol ? '; a raw ballotProtocol cannot carry one' : ''
-    throw new Error(`Question ${index}: a blank choice requires type 'singlechoice' or 'multichoice'${raw}`)
+  if (!namedType) {
+    throw new Error(`Question ${index}: a blank choice requires type 'singlechoice' or 'multichoice'`)
   }
   // Shared with the ballot encoder. Legacy pick-slot metadata is refused even where the backend
   // derives a dense layout, since the encoder may read the published question as pick-slot.
