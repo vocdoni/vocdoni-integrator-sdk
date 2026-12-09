@@ -200,13 +200,13 @@ describe('ElectionsClient — voter CSP routes on /processes', () => {
       expect(res.signatures[1].code).toBe('already_consumed')
     })
 
-    it('surfaces proof_type_unsupported inline like other per-ballot failures', async () => {
+    it('surfaces election_misconfigured inline like other per-ballot failures', async () => {
       server.use(
         http.post(`${BASE_URL}/processes/${PROCESS_ID}/sign-batch`, () =>
           HttpResponse.json({
             signatures: [
               { upstreamId: 'aa'.repeat(32), signature: MOCK_CSP_SIGNATURE, weight: MOCK_WEIGHT_HEX },
-              { upstreamId: 'bb'.repeat(32), code: 'proof_type_unsupported', error: 'proof type not supported' },
+              { upstreamId: 'bb'.repeat(32), code: 'election_misconfigured', error: 'this election cannot be signed' },
             ],
           }),
         ),
@@ -222,7 +222,7 @@ describe('ElectionsClient — voter CSP routes on /processes', () => {
       })
       expect(res.signatures[0].signature).toBe(MOCK_CSP_SIGNATURE)
       expect(res.signatures[1].signature).toBeUndefined()
-      expect(res.signatures[1].code).toBe('proof_type_unsupported')
+      expect(res.signatures[1].code).toBe('election_misconfigured')
     })
   })
 

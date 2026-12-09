@@ -323,8 +323,8 @@ describe('signBlindCspBallots', () => {
     expect(signBody.proofTypes).toEqual([...CSP_PROOF_TYPES])
   })
 
-  it('reports a proof_type_unsupported code inline like other per-question failures', async () => {
-    const csp = fakeCsp({ signCodes: { [ELECTION_A]: 'proof_type_unsupported' } })
+  it('reports an election_misconfigured code inline like other per-question failures', async () => {
+    const csp = fakeCsp({ signCodes: { [ELECTION_A]: 'election_misconfigured' } })
     const results = await signBlindCspBallots({
       processId: PROCESS_ID,
       authToken: AUTH_TOKEN,
@@ -335,7 +335,7 @@ describe('signBlindCspBallots', () => {
       ],
     })
     expect(results[0].signature).toBeUndefined()
-    expect(results[0].code).toBe('proof_type_unsupported')
+    expect(results[0].code).toBe('election_misconfigured')
     expect(results[1].signature).toBeDefined()
   })
 })

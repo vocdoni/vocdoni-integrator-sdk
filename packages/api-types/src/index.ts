@@ -1115,7 +1115,7 @@ export interface SignRequest {
   tokenR?: string
   /**
    * Proof types the client can spend. Required for V3 elections: the backend
-   * refuses with `proof_type_unsupported` when the question's type is absent.
+   * refuses the whole request (400, code 40803) when a question's type is absent.
    */
   proofTypes?: CspProofType[]
 }
@@ -1132,7 +1132,9 @@ export interface SignRequest {
  * `invalid_blinded_message` (re-blind against the SAME blind point — the
  * one-time nonce is not consumed). Terminal: `already_consumed`,
  * `auth_invalid` (re-authenticate), `address_mismatch`,
- * `blind_request_missing` (request a blind point first).
+ * `blind_request_missing` (request a blind point first), `invalid_weight`
+ * (the voter's weight cannot be signed) and `election_misconfigured` (the
+ * server cannot sign the election; nothing was consumed).
  */
 export type SignFailureCode =
   | 'already_consumed'
@@ -1142,7 +1144,8 @@ export type SignFailureCode =
   | 'sign_failed'
   | 'blind_request_missing'
   | 'invalid_blinded_message'
-  | 'proof_type_unsupported'
+  | 'invalid_weight'
+  | 'election_misconfigured'
 
 /**
  * The `ProofCA.Type` name of the proof a CSP signature is spent as. The CSP
@@ -1175,7 +1178,7 @@ export interface SignBatchRequest {
   ballots: SignBatchBallot[]
   /**
    * Proof types the client can spend. Required for V3 elections: the backend
-   * refuses with `proof_type_unsupported` when the question's type is absent.
+   * refuses the whole request (400, code 40803) when a question's type is absent.
    */
   proofTypes?: CspProofType[]
 }
@@ -1230,7 +1233,7 @@ export interface BlindPointRequest {
   electionIds: string[]
   /**
    * Proof types the client can spend. Required for V3 elections: the backend
-   * refuses with `proof_type_unsupported` when the question's type is absent.
+   * refuses the whole request (400, code 40803) when a question's type is absent.
    */
   proofTypes?: CspProofType[]
 }
@@ -1273,7 +1276,7 @@ export interface BlindSignRequest {
   ballots: BlindSignBallot[]
   /**
    * Proof types the client can spend. Required for V3 elections: the backend
-   * refuses with `proof_type_unsupported` when the question's type is absent.
+   * refuses the whole request (400, code 40803) when a question's type is absent.
    */
   proofTypes?: CspProofType[]
 }
