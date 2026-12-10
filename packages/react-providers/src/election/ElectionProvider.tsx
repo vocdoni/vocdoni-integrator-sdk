@@ -1427,9 +1427,10 @@ export function ElectionProvider({
       }
 
       // Nothing to relay at all: nothing was consumed that a retry could not
-      // consume again, so this is a plain, fully-retryable error.
+      // consume again, so this is a plain, fully-retryable error. With `only`, a
+      // pending question outside it does not count: it goes out only with a named one.
       const items = [...reused, ...fresh].sort((a, b) => a.i - b.i)
-      if (items.length === 0) throw signFailures[0].error
+      if (!items.some(({ question }) => inSet(question))) throw signFailures[0].error
       if (only && !staleCast()) {
         const outside = items.filter(({ question }) => !inSet(question))
         setVoteStatus((st) => ({ ...st, ...Object.fromEntries(outside.map(({ question }) => [question.id, 'submitting'])) }))

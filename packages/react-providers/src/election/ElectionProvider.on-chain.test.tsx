@@ -3598,6 +3598,26 @@ describe('ElectionProvider — vote() with `only`', () => {
     expect(result.current.voteIds).toEqual({ 'q-0': NULLIFIER, 'q-1': q1Id })
   })
 
+  it('a CSP that signs none of `only` throws its error and does not re-send the pending one outside `only`', async () => {
+    const { result, batches } = await pendingOutsideOnly(() => ({}))
+    server.use(
+      http.post('http://localhost/processes/:processId/sign-batch', async ({ request }) => {
+        const body = (await request.json()) as { ballots: Array<{ upstreamId: string }> }
+        return HttpResponse.json({
+          signatures: body.ballots.map((b) => ({ upstreamId: b.upstreamId, code: 'sign_failed', error: 'csp down' })),
+        })
+      }),
+    )
+
+    // q-0's status from its failed connect re-send: this call does not send it, so it stays.
+    const before = result.current.voteStatus['q-0']
+    const err = await voteOrError(result, [[], [1]], ['q-1'])
+    expect(err).not.toBeInstanceOf(PartialVoteError)
+    expect(err.message).toMatch(/did not sign question 1/)
+    expect(batches).toEqual([['cafebabe']])
+    expect(result.current.voteStatus['q-0']).toBe(before)
+  })
+
   it('a partial failure keeps `voteId` off a question outside `only`', async () => {
     const { result } = await pendingOutsideOnly(() => ({}), {
       later: () => jobOf(['completed', 'failed'], [NULLIFIER, 'ff'.repeat(32)]),
