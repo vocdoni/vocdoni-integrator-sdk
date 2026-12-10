@@ -723,16 +723,32 @@ describe('Blank vote encoding', () => {
     expect(() => encodeQuestionBallot({ ...dense, ballotProtocol: denseProtocol }, [0, 3])).toThrow(message)
   })
 
-  it('encodes a single-choice blank at a middle position as its value', () => {
+  it('encodes a single-choice blank as its value', () => {
     const question = {
       type: 'singlechoice',
       choices: [
         { title: { default: 'A' }, value: 0 },
-        { title: { default: 'Blank' }, value: 1, blank: true },
         { title: { default: 'C' }, value: 2 },
+        { title: { default: 'Blank' }, value: 1, blank: true },
       ],
     }
     expect(encodeQuestionBallot(question, [1])).toEqual([1])
+  })
+
+  it('encodes the visible blank of a dense blank group as every blank field', () => {
+    const group = {
+      type: 'multichoice',
+      choices: [
+        { title: { default: 'A' }, value: 0 },
+        { title: { default: 'B' }, value: 1 },
+        { title: { default: 'C' }, value: 2 },
+        { title: { default: 'Blank' }, value: 3, blank: true },
+        { title: { default: 'Blank' }, value: 4, blank: true },
+      ],
+    }
+    expect(encodeQuestionBallot(group, [3])).toEqual([0, 0, 0, 1, 1])
+    expect(encodeQuestionBallot(group, [3, 4])).toEqual([0, 0, 0, 1, 1])
+    expect(encodeQuestionBallot(group, [4])).toEqual([0, 0, 0, 1, 1])
   })
 
   it('refuses a blank choice on a pick-slot multichoice question', () => {
@@ -790,6 +806,31 @@ describe('Blank vote encoding, election level', () => {
       questions: [{ title: { default: 'Q0' }, choices }],
     }
     expect(() => encodeBallot(election, [[0, 2]])).toThrow(
+      /cannot encode a ballot for question 0: a blank vote must be the blank choice alone/
+    )
+  })
+})
+
+describe('Blank vote group, election level', () => {
+  const group = [
+    { title: { default: 'A' }, value: 0 },
+    { title: { default: 'B' }, value: 1 },
+    { title: { default: 'C' }, value: 2 },
+    { title: { default: 'Blank' }, value: 3, blank: true },
+    { title: { default: 'Blank' }, value: 4, blank: true },
+  ]
+  const election = {
+    voteType: { maxCount: 5, maxValue: 1, maxVoteOverwrites: 0, costExponent: 1, uniqueChoices: false, costFromWeight: false },
+    questions: [{ title: { default: 'Q0' }, choices: group }],
+  }
+
+  it('encodes the visible blank, or any of the group, as every blank field', () => {
+    expect(encodeBallot(election, [[3]])).toEqual([0, 0, 0, 1, 1])
+    expect(encodeBallot(election, [[3, 4]])).toEqual([0, 0, 0, 1, 1])
+  })
+
+  it('refuses a blank value mixed with another pick', () => {
+    expect(() => encodeBallot(election, [[0, 3]])).toThrow(
       /cannot encode a ballot for question 0: a blank vote must be the blank choice alone/
     )
   })

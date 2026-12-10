@@ -3,7 +3,7 @@ import { BallotType, type BallotSelections } from './types'
 import { declaresRanked, electionNamesRanked, inferBallotType, inferQuestionBallotType, isPickSlotLayout } from './infer'
 import { normalizeSelections } from './selections'
 import { requiredAbstainMaxValue } from './abstain'
-import { blankChoiceReason, blankSelectionReason, blankVoteRefusal } from './blank'
+import { blankChoices, blankChoiceReason, blankSelectionReason, blankVoteRefusal, isBlankSelection } from './blank'
 import {
   assertEncodedBallot,
   duplicateRankedValuesReason,
@@ -108,7 +108,7 @@ export function encodeBallot(
       case BallotType.Approval:
         // approval: dense 0/1 vector, confirmed correct vs vochain scrutinizer
         // (NOT the legacy Form.tsx index list, which is buggy for >2 options)
-        return encodeApproval(questions[0], perQuestion[0] ?? [])
+        return encodeApproval(questions[0], denseFields(questions[0], perQuestion[0] ?? []))
 
       case BallotType.MultiChoice:
         return encodeMultiChoice(voteType, questions[0], perQuestion[0] ?? [])
@@ -171,6 +171,14 @@ function encodeSingleChoice(questions: Question[], selections: number[][]): numb
     // extras are ignored. Call validateSelections separately to reject that up front.
     return choices[0]
   })
+}
+
+/**
+ * The fields a dense ballot marks for `selections`. A blank vote marks the whole blank group,
+ * because the chain costs it as every blank field, so the visible blank alone expands to all of them.
+ */
+function denseFields(question: { choices: Choice[] }, selections: number[]): number[] {
+  return isBlankSelection(question, selections) ? blankChoices(question).map((choice) => choice.value) : selections
 }
 
 /**
@@ -456,7 +464,7 @@ export function encodeQuestionBallot(
         return [selections[0]]
 
       case BallotType.Approval:
-        return encodeApproval(fakeQuestion, selections)
+        return encodeApproval(fakeQuestion, denseFields(question, selections))
 
       case BallotType.MultiChoice: {
         const bp = question.ballotProtocol
@@ -478,7 +486,7 @@ export function encodeQuestionBallot(
               `multichoice: too many selections (${selections.length}); at most ${cap} allowed`
             )
           }
-          return encodeApproval(fakeQuestion, selections)
+          return encodeApproval(fakeQuestion, denseFields(question, selections))
         }
         if (!bp) {
           // Only reachable via a legacy pick-slot name on a protocol-less read. Pick-slot
