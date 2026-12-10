@@ -32,6 +32,7 @@ export {
   NoEligibleQuestionError,
   NoOpenQuestionError,
   PartialVoteError,
+  QuestionsAlreadyVotedError,
   UnconfirmedVoteError,
   useElection,
   type DroppedQuestion,

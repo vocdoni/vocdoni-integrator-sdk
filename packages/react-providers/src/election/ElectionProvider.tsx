@@ -183,7 +183,8 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * fail, throws {@link PartialVoteError} naming both sets; if nothing is left to
    * sign or re-send, throws {@link UnconfirmedVoteError}. With {@link VoteOptions.only}, only the
    * named questions are sent (their entries in `encodedBallots` and `memos` alone are read), the
-   * result is a named question's vote id, and it throws, re-sending nothing, when no named one can be sent.
+   * result is a named question's vote id, and it throws, re-sending nothing, when no named one can be sent
+   * ({@link QuestionsAlreadyVotedError} when every named one is already on chain).
    */
   vote(encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteOptions): Promise<string>
   /**
@@ -368,6 +369,17 @@ export class NoEligibleQuestionError extends Error {
   constructor(readonly questions: Array<{ questionId: string }>) {
     super(`No question eligible for this voter: ${questions.map((q) => q.questionId).join(', ')}`)
     this.name = 'NoEligibleQuestionError'
+  }
+}
+
+/**
+ * Thrown by `vote()` with {@link VoteOptions.only} when every question it names is already on chain.
+ * Nothing was signed or re-sent.
+ */
+export class QuestionsAlreadyVotedError extends Error {
+  constructor(readonly questions: Array<{ questionId: string }>) {
+    super('Every question named in `only` has already been voted')
+    this.name = 'QuestionsAlreadyVotedError'
   }
 }
 
@@ -1194,8 +1206,9 @@ export function ElectionProvider({
       const reusedCount = () => (only ? reused.filter(({ question }) => inSet(question)).length : reused.length)
       // Why nothing is left to sign or re-send among the questions this call handles.
       const noWorkError = (state: VoterState): Error => {
-        if (only && election.questions.filter(inSet).every((q) => state.states[q.id] === 'confirmed')) {
-          return new Error('Every question named in `only` has already been voted')
+        const named = election.questions.filter(inSet)
+        if (only && named.every((q) => state.states[q.id] === 'confirmed')) {
+          return new QuestionsAlreadyVotedError(named.map((q) => ({ questionId: q.id })))
         }
         const waiting = election.questions.filter(
           (q) => inSet(q) && (state.states[q.id] === 'open' || state.states[q.id] === 'pending'),

@@ -12,6 +12,7 @@ import {
   NoEligibleQuestionError,
   NoOpenQuestionError,
   PartialVoteError,
+  QuestionsAlreadyVotedError,
   UnconfirmedVoteError,
   useElection,
 } from './ElectionProvider'
@@ -3238,8 +3239,9 @@ describe('ElectionProvider — vote() with `only`', () => {
     const { result } = renderHook(useVoter, { wrapper })
     await connect(result)
     const err = await voteOrError(result, [[0], [1]], ['q-0'])
-    expect(err).not.toBeInstanceOf(UnconfirmedVoteError)
-    expect(err).not.toBeInstanceOf(NoEligibleQuestionError)
+    expect(err).toBeInstanceOf(QuestionsAlreadyVotedError)
+    expect(err.name).toBe('QuestionsAlreadyVotedError')
+    expect(err.questions).toEqual([{ questionId: 'q-0' }])
     expect(err.message).toBe('Every question named in `only` has already been voted')
     expect(signCalls.count).toBe(0)
     expect(batches).toHaveLength(0)
@@ -3394,8 +3396,9 @@ describe('ElectionProvider — vote() with `only`', () => {
     const { result } = renderHook(useVoter, { wrapper })
     await connect(result)
     const err = await voteOrError(result, [[0], [1], []], ['q-0'])
-    expect(err).not.toBeInstanceOf(UnconfirmedVoteError)
-    expect(err).not.toBeInstanceOf(NoEligibleQuestionError)
+    expect(err).toBeInstanceOf(QuestionsAlreadyVotedError)
+    expect(err.name).toBe('QuestionsAlreadyVotedError')
+    expect(err.questions).toEqual([{ questionId: 'q-0' }])
     expect(err.message).toBe('Every question named in `only` has already been voted')
     expect(signCalls.count).toBe(0)
     expect(batches).toHaveLength(0)
@@ -3414,6 +3417,8 @@ describe('ElectionProvider — vote() with `only`', () => {
     await waitFor(() => expect(result.current.voting).toBe(false))
     const relayed = batches.length
     const err = await voteOrError(result, [[0], [1]], ['q-0'])
+    expect(err).toBeInstanceOf(QuestionsAlreadyVotedError)
+    expect(err.name).toBe('QuestionsAlreadyVotedError')
     expect(err.message).toBe('Every question named in `only` has already been voted')
     expect(batches).toHaveLength(relayed)
     expect(signCalls.count).toBe(0)
@@ -3560,6 +3565,16 @@ describe('ElectionProvider — vote() with `only`', () => {
     expect(asked).toEqual([[UPSTREAM_B]])
     expect(batches).toEqual([['cafebabe']])
     expect(result.current.voteStatus['q-0']).toBe('failed')
+  })
+
+  it('every named question on chain throws QuestionsAlreadyVotedError and does not re-send the pending one outside `only`', async () => {
+    const { result, batches, signCalls } = await pendingOutsideOnly(() => ({ hasVoted: true }))
+    const err = await voteOrError(result, [[], [1]], ['q-1'])
+    expect(err).toBeInstanceOf(QuestionsAlreadyVotedError)
+    expect(err.name).toBe('QuestionsAlreadyVotedError')
+    expect(err.questions).toEqual([{ questionId: 'q-1' }])
+    expect(signCalls.count).toBe(0)
+    expect(batches).toEqual([['cafebabe']])
   })
 
   it('returns the named question’s vote id when a pending question outside `only` is re-sent with it', async () => {
