@@ -89,9 +89,10 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
   if (nonBlank === 0) {
     throw new Error(`Question ${index}: a blank choice needs at least one other choice`)
   }
-  // An encrypted ballot can't be checked at the relay, so nothing would keep blank exclusive.
-  if (question.secretUntilTheEnd) {
-    throw new Error(`Question ${index}: a secretUntilTheEnd question cannot have a blank choice`)
+  // An encrypted multichoice ballot can't be checked at the relay, so nothing would keep blank
+  // exclusive; a single-choice blank is one field like any other choice.
+  if (question.secretUntilTheEnd && question.type === 'multichoice') {
+    throw new Error(`Question ${index}: a secretUntilTheEnd multichoice question cannot have a blank choice`)
   }
   const blankValue = blanks[0].value ?? 0
   if (choices.some((choice) => choice.blank !== true && (choice.value ?? 0) === blankValue)) {

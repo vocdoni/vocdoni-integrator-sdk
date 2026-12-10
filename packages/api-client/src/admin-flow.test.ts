@@ -266,13 +266,26 @@ describe('admin / integrator client methods', () => {
         ],
       })
 
-      it('rejects a blank choice on a secretUntilTheEnd question', async () => {
-        await expect(client.elections.create(blankDraft({ secretUntilTheEnd: true }))).rejects.toThrow(
-          /Question 0: a secretUntilTheEnd question cannot have a blank choice/,
+      it('rejects a blank choice on a secretUntilTheEnd multichoice question', async () => {
+        const secretMulti = () =>
+          blankDraft({
+            type: 'multichoice',
+            secretUntilTheEnd: true,
+            typeSetup: { minChoices: 1, maxChoices: 2, uniqueChoices: false },
+          })
+        await expect(client.elections.create(secretMulti())).rejects.toThrow(
+          /Question 0: a secretUntilTheEnd multichoice question cannot have a blank choice/,
         )
-        await expect(client.elections.update('draft-x', blankDraft({ secretUntilTheEnd: true }))).rejects.toThrow(
-          /Question 0: a secretUntilTheEnd question cannot have a blank choice/,
+        await expect(client.elections.update('draft-x', secretMulti())).rejects.toThrow(
+          /Question 0: a secretUntilTheEnd multichoice question cannot have a blank choice/,
         )
+      })
+
+      it('accepts a blank choice on a secretUntilTheEnd single-choice question', async () => {
+        server.use(http.put(`${BASE_URL}/processes/draft-x`, () => HttpResponse.json({})))
+        await expect(
+          client.elections.update('draft-x', blankDraft({ secretUntilTheEnd: true })),
+        ).resolves.not.toThrow()
       })
 
       it('rejects a blank choice whose value repeats another choice', async () => {

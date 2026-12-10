@@ -374,7 +374,7 @@ const draftId = await client.elections.create({
       // A choice with blank: true is the explicit blank vote (needs saas-backend#963; older
       // backends drop the flag). One per question, named types only, never with openValue,
       // never the only choice, and a multichoice needs maxChoices <= the non-blank choices. Its value
-      // must be unique, and secretUntilTheEnd questions can't have one.
+      // must be unique, and a secretUntilTheEnd multichoice can't have one.
       type: 'singlechoice',
       choices: [{ title: 'No', value: 0 }, { title: 'Yes', value: 1 }],
     },

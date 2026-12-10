@@ -331,7 +331,7 @@ note in `SKILL.md`). Its selection must stand alone:
   ranked, budget or quadratic question, or on one whose type is unknown (`blankChoiceReason`).
 - The backend relay enforces `minChoices`/`maxChoices` on plaintext ballots and exempts a blank-only
   ballot; on chain a question with a blank choice publishes a minimum total cost of 1. A
-  `secretUntilTheEnd` question cannot have a blank choice, since encrypted ballots can't be checked.
+  `secretUntilTheEnd` multichoice cannot have a blank choice, since encrypted ballots can't be checked.
 - `decodeQuestionResults` sets `blank: true` on the blank choice's row for single-choice and dense
   layouts. Pick-slot, ranked, budget and quadratic results never set it.
 - The relay refuses a ballot that marks blank together with other fields (40187, see
