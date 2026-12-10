@@ -42,7 +42,7 @@ export {
   type ElectionQueryOptions,
   type ElectionResultsQueryOptions,
   type QuestionVoteStatus,
-  type VoteOptions,
+  type VoteCallOptions,
 } from './election/ElectionProvider'
 
 export {

@@ -90,13 +90,10 @@ const MAX_VOTE_BATCH = 100
 /** A question the last `vote()` call skipped as not votable now, per the check or a sign refusal. */
 export type DroppedQuestion = { questionId: string; reason?: ProcessQuestionStatus['reason'] | SignRefusal['reason'] }
 
-/** Options of {@link ElectionContextValue.vote}. */
-export interface VoteOptions {
-  /** Ids of the questions this call sends. An open question outside `only` gets no CSP signature, tx,
-   *  voteStatus entry (a previous one is cleared) or droppedQuestions entry, and stays answerable; the others
-   *  keep their usual status. A pending question outside `only` is re-sent (`submitting`) only by a call that
-   *  sends a named one, else the call throws first. If that re-send fails after the named ones landed, `vote()`
-   *  throws PartialVoteError: read its `succeeded` (or `voteIds`) to see whether the named ones landed. */
+/** Per-call options of {@link ElectionContextValue.vote}. */
+export interface VoteCallOptions {
+  /** Ids of the questions this call sends. An open question outside `only` gets no signature, tx or voteStatus
+   *  entry and stays answerable; a pending one outside it is re-sent only by a call that sends a named one. */
   only?: readonly string[]
 }
 
@@ -183,12 +180,12 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * confirmed only on on-chain evidence (the relay job, the check's `hasVoted`, or
    * `POST /votes/verify` for an anonymous census). If some votes land and others
    * fail, throws {@link PartialVoteError} naming both sets; if nothing is left to
-   * sign or re-send, throws {@link UnconfirmedVoteError}. With {@link VoteOptions.only}, only the
+   * sign or re-send, throws {@link UnconfirmedVoteError}. With {@link VoteCallOptions.only}, only the
    * named questions are sent (their entries in `encodedBallots` and `memos` alone are read), the
    * result is a named question's vote id, and it throws, re-sending nothing, when no named one can be sent
    * ({@link QuestionsAlreadyVotedError} when every named one is already on chain).
    */
-  vote(encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteOptions): Promise<string>
+  vote(encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteCallOptions): Promise<string>
   /**
    * true exactly while a `vote()` call is in flight — from entry until it
    * settles, whether it resolves or throws. Drive "processing your vote"
@@ -308,7 +305,9 @@ export type ElectionProviderProps = ElectionProviderBaseProps &
  * Thrown by `vote()` when some questions' votes landed on chain and others
  * failed. The voter is partially voted: calling `vote()` again with the same
  * ballots resumes — already-voted questions are skipped — so the UI should
- * offer a retry, not treat the whole cast as lost.
+ * offer a retry, not treat the whole cast as lost. With `only`, read `succeeded`
+ * to see what landed; if the failed ones are outside `only`, the retry must name
+ * them (or drop `only`), and a connect also re-sends them.
  */
 export class PartialVoteError extends Error {
   constructor(
@@ -375,7 +374,7 @@ export class NoEligibleQuestionError extends Error {
 }
 
 /**
- * Thrown by `vote()` with {@link VoteOptions.only} when every question it names is already on chain.
+ * Thrown by `vote()` with {@link VoteCallOptions.only} when every question it names is already on chain.
  * Nothing was signed or re-sent.
  */
 export class QuestionsAlreadyVotedError extends Error {
@@ -1092,7 +1091,7 @@ export function ElectionProvider({
   }, [session.authToken, session.owner, election?.id, status, questionStatuses, resync])
 
   const castVotes = useCallback(
-    async (encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteOptions): Promise<string> => {
+    async (encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteCallOptions): Promise<string> => {
       if (!election) throw new Error('Election not loaded')
       if (!session.connected) throw new Error('Voter is not authenticated for this election')
       // The session this cast belongs to: once it changes, the result is not written.
@@ -1472,7 +1471,7 @@ export function ElectionProvider({
   // clears on settle either way — including a PartialVoteError, where the UI
   // is expected to offer a retry, not stay stuck "processing".
   const vote = useCallback(
-    async (encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteOptions): Promise<string> => {
+    async (encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteCallOptions): Promise<string> => {
       if (castInFlightRef.current) {
         throw new Error(
           'A vote for this process is still being relayed — wait for it to settle before voting again',

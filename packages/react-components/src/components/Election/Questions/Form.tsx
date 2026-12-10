@@ -4,7 +4,7 @@ import { FieldValues, FormProvider, useForm, UseFormReturn } from 'react-hook-fo
 import { EnsureConfirmProvider } from '../../../confirm/ConfirmProvider'
 import { useConfirm } from '../../../confirm/useConfirm'
 import { useReactComponentsLocalize } from '../../../i18n/localize'
-import { useElection, type VoteOptions } from '@vocdoni/react-providers'
+import { useElection, type VoteCallOptions } from '@vocdoni/react-providers'
 import { QuestionsConfirmation } from './Confirmation'
 import { describeVoteError } from './vote-error'
 
@@ -43,7 +43,7 @@ export type QuestionsFormContextState = {
   fmethods: UseFormReturn<any>
   /** Casts the form's answers. `options.only` casts just those question ids; the rest are not encoded.
    *  The event type keeps `handleSubmit(vote)` compiling: an event carries no `only`. */
-  vote: (values: FieldValues, options?: VoteOptions | BaseSyntheticEvent) => Promise<string | false | void>
+  vote: (values: FieldValues, options?: VoteCallOptions | BaseSyntheticEvent) => Promise<string | false | void>
 }
 
 const QuestionsFormContext = createContext<QuestionsFormContextState | undefined>(undefined)
@@ -72,7 +72,7 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
   const { election, status, vote: baseVote, pendingVotes, voteStatus, voterQuestions } = useElection()
   const t = useReactComponentsLocalize()
 
-  const vote = async (values: FieldValues, options?: VoteOptions | BaseSyntheticEvent) => {
+  const vote = async (values: FieldValues, options?: VoteCallOptions | BaseSyntheticEvent) => {
     // Outside handleSubmit nothing else clears the last cast's error.
     fmethods.clearErrors('root.vote')
     if (!election) {

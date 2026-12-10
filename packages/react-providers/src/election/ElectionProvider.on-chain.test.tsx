@@ -3632,6 +3632,11 @@ describe('ElectionProvider — vote() with `only`', () => {
     let voteId: string | undefined
     // A readonly tuple type-checks as `only` (inline, `as const` passes even against `string[]`).
     const only = ['q-1'] as const
+    // Type-level only (never called): the relay-tuning options are not per-call options.
+    const neverCalled = () =>
+      // @ts-expect-error jobTimeoutMs is not a VoteCallOptions key
+      result.current.vote([[], [1]], undefined, { jobTimeoutMs: 1 })
+    void neverCalled
     let call: Promise<string | undefined> = Promise.resolve(undefined)
     act(() => {
       call = result.current.vote([[], [1]], undefined, { only })
