@@ -231,7 +231,7 @@ describe('ElectionResults', () => {
     expect(captured.questions[1].choices.map((c: any) => c.votes)).toEqual(['3', '4'])
   })
 
-  it('marks the blank choice row and keeps the percentages of a dense multichoice', () => {
+  it('shows one blank row for a blank group and keeps the percentages of a dense multichoice', () => {
     state.election = makeProcess({
       questions: [
         {
@@ -242,20 +242,50 @@ describe('ElectionResults', () => {
             { title: 'B', value: 1 },
             { title: 'C', value: 2 },
             { title: 'Blank', value: 3, blank: true },
+            { title: 'Blank', value: 4, blank: true },
           ],
-          ballotProtocol: { maxCount: 4, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+          ballotProtocol: { maxCount: 5, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
         },
       ],
     })
     state.status = 'RESULTS'
-    state.results = makeResults([{ results: [['4', '0'], ['4', '0'], ['4', '0'], ['0', '4']] }])
+    // Four voters picked the blank group: fields 3 and 4 both count them.
+    state.results = makeResults([{ results: [['4', '0'], ['4', '0'], ['4', '0'], ['0', '4'], ['0', '4']] }])
     renderWithComponents(<ElectionResults />, slots)
 
     const choices = captured.questions[0].choices
+    expect(choices).toHaveLength(4)
     expect(choices.map((c: any) => c.votes)).toEqual(['0', '0', '0', '4'])
     expect(choices.map((c: any) => c.percent)).toEqual(['0.0%', '0.0%', '0.0%', '100.0%'])
     expect(choices[3]).toMatchObject({ title: 'Blank', blank: true })
     expect(choices[0]).not.toHaveProperty('blank')
+  })
+
+  it('folds the extra blank rows a ballot peer returns and recomputes the percentages over the rest', () => {
+    state.election = makeProcess({
+      questions: [
+        {
+          title: 'Q1',
+          type: 'multichoice',
+          choices: [
+            { title: 'A', value: 0 },
+            { title: 'B', value: 1 },
+            { title: 'C', value: 2 },
+            { title: 'Blank', value: 3, blank: true },
+            { title: 'Blank', value: 4, blank: true },
+          ],
+          ballotProtocol: { maxCount: 5, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+        },
+      ],
+    })
+    state.status = 'RESULTS'
+    // A and C picked by one voter each, the blank group by two; the blank rows also repeat.
+    state.results = makeResults([{ results: [['1', '1'], ['2', '0'], ['1', '1'], ['0', '2'], ['0', '2']] }])
+    renderWithComponents(<ElectionResults />, slots)
+
+    const choices = captured.questions[0].choices
+    expect(choices.map((c: any) => c.votes)).toEqual(['1', '0', '1', '2'])
+    expect(choices.map((c: any) => c.percent)).toEqual(['25.0%', '0.0%', '25.0%', '50.0%'])
   })
 
   it('marks the blank choice on a question whose ballot type cannot be inferred', () => {

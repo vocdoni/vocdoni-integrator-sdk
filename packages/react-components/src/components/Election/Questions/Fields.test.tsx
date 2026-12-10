@@ -297,7 +297,8 @@ describe('the default choice slots keep component props off the DOM', () => {
 })
 
 describe('multichoice with a blank choice', () => {
-  // Dense multichoice: min is 2, but a blank vote is the lone pick of the blank value.
+  // Dense multichoice: min is 2, and a blank vote is the lone pick of the blank group. The
+  // backend expands one blank choice into K = minChoices blank choices, so both are here.
   const blankQuestion = {
     title: 'Q1',
     type: 'multichoice',
@@ -306,8 +307,9 @@ describe('multichoice with a blank choice', () => {
       { title: 'B', value: 1 },
       { title: 'C', value: 2 },
       { title: 'Blank', value: 3, blank: true },
+      { title: 'Blank', value: 4, blank: true },
     ],
-    ballotProtocol: { maxCount: 4, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+    ballotProtocol: { maxCount: 5, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
   }
 
   // The real default slots and the questions form, so the clicks are the voter's.
@@ -347,6 +349,11 @@ describe('multichoice with a blank choice', () => {
     expect(marked[0].textContent).toContain('Blank')
   })
 
+  it('offers the blank group as one card: the first blank only', () => {
+    const { boxes } = renderBlankQuestion()
+    expect(boxes().map((box) => box.value)).toEqual(['0', '1', '2', '3'])
+  })
+
   it('describes the blank choice as clearing the other picks, and the other choices with none', () => {
     const { boxes } = renderBlankQuestion()
     const describedBy = boxes()[3].getAttribute('aria-describedby')
@@ -370,7 +377,7 @@ describe('multichoice with a blank choice', () => {
     fireEvent.click(boxes[3])
     fireEvent.submit(container.querySelector('form')!)
 
-    await waitFor(() => expect(state.vote).toHaveBeenCalledWith([[0, 0, 0, 1]]))
+    await waitFor(() => expect(state.vote).toHaveBeenCalledWith([[0, 0, 0, 1, 1]]))
   })
 
   it('lets blank stand alone below the min of 2', async () => {

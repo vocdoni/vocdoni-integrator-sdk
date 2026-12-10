@@ -1,3 +1,4 @@
+import type { VotingProcessQuestion } from '@vocdoni/api-types'
 import { decodeQuestionResults, questionReservesAbstain, tryInferQuestionBallotType } from '@vocdoni/ballot'
 import { questionsEndedAt, resolveEndDate } from '@vocdoni/api-client'
 import { format } from 'date-fns'
@@ -9,6 +10,13 @@ import { useElection } from '@vocdoni/react-providers'
 import { resolveTitle } from '../../election/normalized'
 
 const formatPercent = (pct: number | null) => (pct ?? 0).toFixed(1) + '%'
+
+// A blank group counts the same voters on each of its values, so only the first is shown.
+const foldedBlankValues = (question: VotingProcessQuestion): number[] =>
+  question.choices
+    .filter((choice) => choice.blank === true)
+    .slice(1)
+    .map((choice) => choice.value)
 
 export type ElectionResultsProps = ComponentPropsWithoutRef<'div'> & {
   forceRender?: boolean
@@ -56,9 +64,10 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
     // results matrix cannot be read without knowing its layout, so list the choices
     // with no tally rather than guess one — or throw and take down every other question.
     if (tryInferQuestionBallotType(question) === undefined) {
+      const folded = foldedBlankValues(question)
       return {
         title,
-        choices: question.choices.map((choice) => ({
+        choices: question.choices.filter((choice) => !folded.includes(choice.value)).map((choice) => ({
           title: resolveTitle(choice.title),
           votes: '',
           percent: '',
@@ -71,36 +80,42 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
     const rawResults = resultsByQuestionId.get(question.id)?.results ?? []
     const decoded = decodeQuestionResults(question, rawResults)
     const choiceByValue = new Map(question.choices.map((choice) => [choice.value, choice]))
+    const folded = foldedBlankValues(question)
+    const shown = decoded
+      // Same rule as ballot's isAbstainVisible, inlined while the ballot peer range
+      // still admits releases without it.
+      .filter((row) => row.choice !== 'abstain' || row.votes > 0 || questionReservesAbstain(question))
+      // Folded blank rows repeat the shown blank's voters; some ballot peers still return them.
+      .filter((row) => row.choice === 'abstain' || !folded.includes(row.choice))
+    // Over the shown rows only: decode's own percentages still count the folded blank rows.
+    const shownTotal = shown.reduce((sum, row) => sum + row.votes, 0)
+    const percentOf = (votes: number) => (shownTotal > 0 ? (votes / shownTotal) * 100 : null)
 
     return {
       title,
-      choices: decoded
-        // Same rule as ballot's isAbstainVisible, inlined while the ballot peer range
-        // still admits releases without it.
-        .filter((row) => row.choice !== 'abstain' || row.votes > 0 || questionReservesAbstain(question))
-        .map((row) => {
-          if (row.choice === 'abstain') {
-            return {
-              title: localize('vote.abstain'),
-              votes: String(row.votes),
-              percent: formatPercent(row.percentage),
-              image: undefined,
-            }
-          }
-
-          // Read from the creator's choice, not the decoded row, so ballot peers without
-          // a blank flag still mark it.
-          const choice = choiceByValue.get(row.choice)
-          const image = choice?.meta?.image?.default
-
+      choices: shown.map((row) => {
+        if (row.choice === 'abstain') {
           return {
-            title: choice ? resolveTitle(choice.title) : String(row.choice),
+            title: localize('vote.abstain'),
             votes: String(row.votes),
-            percent: formatPercent(row.percentage),
-            image: linkifyIpfs(image),
-            ...(choice?.blank === true ? { blank: true } : {}),
+            percent: formatPercent(percentOf(row.votes)),
+            image: undefined,
           }
-        }),
+        }
+
+        // Read from the creator's choice, not the decoded row, so ballot peers without
+        // a blank flag still mark it.
+        const choice = choiceByValue.get(row.choice)
+        const image = choice?.meta?.image?.default
+
+        return {
+          title: choice ? resolveTitle(choice.title) : String(row.choice),
+          votes: String(row.votes),
+          percent: formatPercent(percentOf(row.votes)),
+          image: linkifyIpfs(image),
+          ...(choice?.blank === true ? { blank: true } : {}),
+        }
+      }),
     }
   })
 
