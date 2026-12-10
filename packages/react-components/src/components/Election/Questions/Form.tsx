@@ -40,12 +40,24 @@ export const lockedQuestionNotice = (
   return undefined
 }
 
-// Whether the question's layout refuses its own blank choice, judged by encoding the blank alone.
+// The values of the question's blank group: one blank choice, or the K the backend expands it to.
+const blankGroupValues = (question: VotingProcessQuestion): number[] =>
+  question.choices.filter((choice) => choice.blank === true).map((choice) => choice.value)
+
+// The form offers only the group's first value, so a blank pick stands for the whole group. The
+// chain needs every blank field set (minTotalCost = minChoices), and a ballot peer that encodes
+// each blank alone would otherwise set just the one.
+const expandBlankSelection = (question: VotingProcessQuestion, selections: number[]): number[] => {
+  const group = blankGroupValues(question)
+  return group.length > 0 && selections.length === 1 && selections[0] === group[0] ? group : selections
+}
+
+// Whether the question's layout refuses its own blank group, judged by encoding the whole group.
 const refusesBlankChoice = (question: VotingProcessQuestion): boolean => {
-  const blank = question.choices.find((choice) => choice.blank === true)
-  if (blank === undefined) return false
+  const group = blankGroupValues(question)
+  if (group.length === 0) return false
   try {
-    encodeQuestionSelections(question, [blank.value])
+    encodeQuestionSelections(question, group)
     return false
   } catch {
     return true
@@ -150,7 +162,7 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
         // encodeQuestionSelections, not encodeQuestionBallot: a ranked question's form
         // value is the voter's ordering; the wire transposition and its highest-is-best
         // orientation live in the ballot package, not in a per-type branch here.
-        encodedBallots.push(encodeQuestionSelections(question, selections[index] ?? []))
+        encodedBallots.push(encodeQuestionSelections(question, expandBlankSelection(question, selections[index] ?? [])))
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error)
         // Two very different failures land here and only one of them is the voter's to

@@ -90,7 +90,7 @@ describe('QuestionsFormProvider vote payload', () => {
     expect(state.vote).toHaveBeenCalledWith([[2, 0, 1]])
   })
 
-  it('multichoice with a blank choice: the blank value alone encodes as its own column', async () => {
+  it('multichoice with a blank group: a blank pick sets every blank field', async () => {
     const { result } = setup(
       makeProcess({
         questions: [
@@ -102,14 +102,16 @@ describe('QuestionsFormProvider vote payload', () => {
               { title: 'B', value: 1 },
               { title: 'C', value: 2 },
               { title: 'Blank', value: 3, blank: true },
+              { title: 'Blank', value: 4, blank: true },
             ],
-            ballotProtocol: { maxCount: 4, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+            ballotProtocol: { maxCount: 5, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
           },
         ],
       }),
     )
+    // The form only offers the first blank value; the encoder gets the whole group.
     await result.current.vote({ '0': ['3'] })
-    expect(state.vote).toHaveBeenCalledWith([[0, 0, 0, 1]])
+    expect(state.vote).toHaveBeenCalledWith([[0, 0, 0, 1, 1]])
   })
 
   it('multichoice (abstain): unfilled slots padded with the abstain sentinel', async () => {
