@@ -305,8 +305,8 @@ uniqueValues: false  →  maxValue >= numOptions - 1 + 1
 
 (The field is `ballotProtocol.uniqueValues`; the election-level `voteType` spells the same flag
 `uniqueChoices`. Most legacy pick-slot elections set it `true`, but `false` is valid here and
-takes the lower threshold.) A minimum pick count is enforced by the UI
-(`typeSetup.minChoices`), not the encoder. On decode, each option's tally is the **column
+takes the lower threshold.) A minimum pick count is enforced by the client form
+(`typeSetup.minChoices`) and by the relay on plaintext ballots, not by the encoder. On decode, each option's tally is the **column
 sum** across the pick-slots, plus a trailing `abstain` bucket — always present, but
 structurally always `0` when the protocol reserves no sentinel headroom (the matrix has no
 sentinel column to read). Use `questionReservesAbstain(question)` from `@vocdoni/ballot` to
@@ -319,6 +319,26 @@ votes is never hidden. The dense layout emits no bucket at all, so both layouts 
 
 `isAbstainVisible(question, abstainVotes)` is the rule `<ElectionResults />` uses to show the
 abstain row: shown when the protocol reserves headroom for it, or when it holds votes.
+
+### Blank vote (explicit blank choice)
+
+A choice with `blank: true` is a vote for blank, not an empty ballot (see the blank/empty/abstain
+note in `SKILL.md`). Its selection must stand alone:
+
+- On a single-choice question, `encodeQuestionBallot` / `encodeQuestionSelections` give `[blankValue]`.
+  On a dense multichoice (approval) it gives the 0/1 vector with only the blank field set, e.g. `[0, 0, 0, 1]`.
+- Mixing the blank value with another pick throws. So does a blank on a pick-slot multichoice,
+  ranked, budget or quadratic question, or on one whose type is unknown (`blankChoiceReason`).
+- The backend relay enforces `minChoices`/`maxChoices` on plaintext ballots and exempts a blank-only
+  ballot; on chain a question with a blank choice publishes a minimum total cost of 1. A
+  `secretUntilTheEnd` multichoice cannot have a blank choice, since encrypted ballots can't be checked.
+- `decodeQuestionResults` sets `blank: true` on the blank choice's row for single-choice and dense
+  layouts. Pick-slot, ranked, budget and quadratic results never set it.
+- The relay refuses a ballot that marks blank together with other fields (40187, see
+  `references/client.md`). A crafted ballot that got past it would count in every row it marks.
+
+`blankChoice(question)` and `isBlankSelection(question, selections)` from `@vocdoni/ballot` find the
+blank choice and test for a blank-only selection.
 
 ### Ranked / rated (unique values)
 

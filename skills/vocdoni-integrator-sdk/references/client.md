@@ -239,6 +239,12 @@ try {
 }
 ```
 
+The vote relay (`POST /vote` and the all-or-nothing batch `POST /votes`) answers 400 · 40187
+(`ApiErrorCode.InvalidBallot`) when a plaintext ballot breaks its question's rules: a multichoice
+pick count or value out of range, blank combined with another pick, or a singlechoice without exactly
+one known value. The error's detail names the rule. Encrypted (`secretUntilTheEnd`) questions are
+not checked, so the client's own checks still apply.
+
 ### Anonymous census: blind signing
 
 When `process.census.anonymous` is `true`, `sign`/`signBatch` are replaced by
@@ -365,6 +371,10 @@ const draftId = await client.elections.create({
       // every ballot at tally. create/update reject it, as the API does, and
       // throw on a raw ballotProtocol whose uniqueValues cannot be satisfied.
       // A ranked ballot uses a ballotProtocol instead. See references/voting.md.
+      // A choice with blank: true is the explicit blank vote (needs saas-backend#963; older
+      // backends drop the flag). One per question, named types only, never with openValue,
+      // never the only choice, and a multichoice needs maxChoices <= the non-blank choices. Its value
+      // must be unique, and a secretUntilTheEnd multichoice can't have one.
       type: 'singlechoice',
       choices: [{ title: 'No', value: 0 }, { title: 'Yes', value: 1 }],
     },

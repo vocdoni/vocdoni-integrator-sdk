@@ -299,6 +299,12 @@ export interface Choice {
    * {@link QuestionResults.memos}. Singlechoice, multichoice or cumulative only.
    */
   openValue?: boolean
+  /**
+   * The explicit blank-vote choice: an active vote, not an empty ballot.
+   * Singlechoice or multichoice only, one per question, never with `openValue`, never
+   * on a `secretUntilTheEnd` multichoice. Needs saas-backend#963; older backends drop it silently.
+   */
+  blank?: boolean
 }
 
 export interface Question {
@@ -769,10 +775,9 @@ export interface VotingProcessQuestionRequest {
    */
   type?: VotingProcessQuestionType
   /**
-   * Type-specific configuration. Required for `"multichoice"`, which validates
-   * `1 <= maxChoices <= choices.length` and `minChoices <= maxChoices`.
-   * `"singlechoice"` ignores it. See {@link QuestionTypeSetup.uniqueChoices} for
-   * why that one flag is rejected on multichoice.
+   * Type-specific configuration, required for `"multichoice"`: `1 <= maxChoices <=`
+   * the choice count (the non-blank count with a `blank` choice), `minChoices <= maxChoices`.
+   * `"singlechoice"` ignores it. Multichoice rejects `uniqueChoices`, see {@link QuestionTypeSetup.uniqueChoices}.
    */
   typeSetup?: QuestionTypeSetup
   secretUntilTheEnd?: boolean
@@ -1518,6 +1523,7 @@ export const ApiErrorCode = {
   VerificationMaxAttempts: 40017, // 400, rate limited, carries RateLimitedData
   AttemptCooldown: 40103, // 401, cooldown between attempts, carries AttemptCooldownData
   ZeroWeightVoter: 40801, // 401, the voter's census weight is zero
+  InvalidBallot: 40187, // 400, the relay refuses a plaintext ballot that breaks its question's rules
 } as const
 
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode]

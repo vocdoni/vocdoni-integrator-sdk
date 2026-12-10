@@ -45,7 +45,7 @@ import type {
   VotingProcessResultsResponse,
   VotingProcessValidateResponse,
 } from '@vocdoni/api-types'
-import { uncastableChoicesReason, unsatisfiableQuestionReason } from '@vocdoni/ballot'
+import { blankChoiceReason, uncastableChoicesReason, unsatisfiableQuestionReason } from '@vocdoni/ballot'
 import type { UpFetch } from 'up-fetch'
 import { normalizeQuestionChoiceMeta } from './choice-meta'
 import { normalizeQuestionStatus, normalizeVotingProcess } from './election-status'
@@ -66,6 +66,47 @@ function isEnqueued(res: PublishProcessResponse | EnqueuedResponse): res is Enqu
 function toMultiLang(value: LocalizedInput | undefined): MultiLangString | undefined {
   if (value == null) return undefined
   return typeof value === 'string' ? { default: value } : value
+}
+
+/**
+ * The backend accepts a blank choice only on the singlechoice and multichoice types. A type
+ * is required here; a protocol sent alongside it (as a draft read returns) is judged by layout.
+ */
+function validateBlankChoice(question: VotingProcessQuestionRequest, index: number): void {
+  const choices = question.choices ?? []
+  const blanks = choices.filter((choice) => choice.blank === true)
+  if (blanks.length === 0) return
+
+  const namedType = question.type === 'singlechoice' || question.type === 'multichoice'
+  if (!namedType) {
+    throw new Error(`Question ${index}: a blank choice requires type 'singlechoice' or 'multichoice'`)
+  }
+  // Shared with the ballot encoder. Legacy pick-slot metadata is refused even where the backend
+  // derives a dense layout, since the encoder may read the published question as pick-slot.
+  const shared = blankChoiceReason({ ...question, choices })
+  if (shared) throw new Error(`Question ${index}: ${shared}`)
+  const nonBlank = choices.length - blanks.length
+  if (nonBlank === 0) {
+    throw new Error(`Question ${index}: a blank choice needs at least one other choice`)
+  }
+  // An encrypted multichoice ballot can't be checked at the relay, so nothing would keep blank
+  // exclusive; a single-choice blank is one field like any other choice.
+  if (question.secretUntilTheEnd && question.type === 'multichoice') {
+    throw new Error(`Question ${index}: a secretUntilTheEnd multichoice question cannot have a blank choice`)
+  }
+  const blankValue = blanks[0].value ?? 0
+  if (choices.some((choice) => choice.blank !== true && (choice.value ?? 0) === blankValue)) {
+    throw new Error(`Question ${index}: the blank choice's value must not repeat another choice's value`)
+  }
+  // An unbounded multichoice would let a ballot mark blank together with every other choice.
+  if (question.type === 'multichoice' && !question.typeSetup?.maxChoices) {
+    throw new Error(`Question ${index}: a multichoice with a blank choice needs typeSetup.maxChoices`)
+  }
+  if (question.type === 'multichoice' && question.typeSetup && question.typeSetup.maxChoices > nonBlank) {
+    throw new Error(
+      `Question ${index}: typeSetup.maxChoices (${question.typeSetup.maxChoices}) exceeds the ${nonBlank} non-blank choices`,
+    )
+  }
 }
 
 /**
@@ -97,6 +138,8 @@ function toMultiLang(value: LocalizedInput | undefined): MultiLangString | undef
  *   (`multichoice`, whose dense layout is position-addressed).
  */
 function validateQuestionBallotConfig(question: VotingProcessQuestionRequest, index: number): void {
+  validateBlankChoice(question, index)
+
   if (question.ballotProtocol) {
     // The *question*-level rule: same pigeonhole check, plus the declared-ranked
     // maxValue: 0 case the protocol-level rule deliberately waves through.

@@ -43,7 +43,7 @@ const getQuestionLayout = (question: VotingProcessQuestion): QuestionLayout =>
  */
 const choiceDataAttrs = (
   layout: QuestionLayout,
-  { idBase, fieldName }: { idBase?: string; fieldName?: string } = {}
+  { idBase, fieldName, blank }: { idBase?: string; fieldName?: string; blank?: boolean } = {}
 ): Record<string, string> => ({
   'data-choice-card': '',
   'data-choice-control': '',
@@ -52,6 +52,7 @@ const choiceDataAttrs = (
   'data-layout': layout,
   ...(idBase !== undefined ? { 'data-choice-id-base': idBase } : {}),
   ...(fieldName !== undefined ? { 'data-choice-field-name': fieldName } : {}),
+  ...(blank ? { 'data-choice-blank': '' } : {}),
 })
 
 export const ElectionQuestion = ({ question, index }: QuestionProps) => {
@@ -279,6 +280,8 @@ const MultiChoice = ({
   // the number of choices, and the bound lives in maxTotalCost.
   const { max: maxCount } = questionSelectionRange(question)
   const disabled = status !== 'ONGOING' || !isAbleToVote
+  // A blank vote stands alone: picking it replaces the selection, and it is exempt from the min.
+  const blankValue = question.choices.find((choice) => choice.blank === true)?.value.toString()
 
   return (
     <Controller
@@ -288,6 +291,7 @@ const MultiChoice = ({
       rules={{
         validate: (value: string[]) => {
           const count = Array.isArray(value) ? value.length : 0
+          if (blankValue !== undefined && count === 1 && value[0] === blankValue) return true
           const { min, max } = questionSelectionRange(question)
           if (count >= min && count <= max) return true
           return min === max
@@ -301,12 +305,15 @@ const MultiChoice = ({
       }}
       render={({ field, fieldState }) => {
         const currentValues: string[] = Array.isArray(field.value) ? field.value : []
+        // Picking another choice drops a blank vote, so only the real picks count against the bound.
+        const otherPicks = currentValues.filter((currentValue) => currentValue !== blankValue)
 
         return (
           <>
             {question.choices.map((choice: Choice) => {
               const value = choice.value.toString()
-              const maxSelected = currentValues.length >= maxCount && !currentValues.includes(value)
+              const isBlank = value === blankValue
+              const maxSelected = !isBlank && otherPicks.length >= maxCount && !currentValues.includes(value)
 
               return (
                 <QuestionChoice
@@ -320,14 +327,16 @@ const MultiChoice = ({
                   dataAttrs={choiceDataAttrs(layout, {
                     idBase: `question-${index}-choice-${value}`,
                     fieldName: field.name,
+                    blank: choice.blank === true,
                   })}
+                  hint={isBlank ? t('vote.blank_exclusive') : undefined}
                   selected={currentValues.includes(value)}
                   disabled={disabled || maxSelected}
                   onSelect={(checked) => {
                     if (checked && maxSelected) return
 
                     const next = checked
-                      ? [...currentValues, value]
+                      ? [...(isBlank ? [] : otherPicks), value]
                       : currentValues.filter((currentValue) => currentValue !== value)
 
                     field.onChange(next)
@@ -435,7 +444,7 @@ const SingleChoice = ({
               selectionMode='single'
               presentation={presentation}
               compact={!hasChoiceImage(choice) && layout === 'list'}
-              dataAttrs={choiceDataAttrs(layout)}
+              dataAttrs={choiceDataAttrs(layout, { blank: choice.blank === true })}
               selected={field.value === choice.value.toString()}
               disabled={disabled}
               onSelect={(checked) => {

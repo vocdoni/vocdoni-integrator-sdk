@@ -63,6 +63,7 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
           votes: '',
           percent: '',
           image: linkifyIpfs(choice.meta?.image?.default),
+          ...(choice.blank === true ? { blank: true } : {}),
         })),
       }
     }
@@ -87,6 +88,8 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
             }
           }
 
+          // Read from the creator's choice, not the decoded row, so ballot peers without
+          // a blank flag still mark it.
           const choice = choiceByValue.get(row.choice)
           const image = choice?.meta?.image?.default
 
@@ -95,6 +98,7 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
             votes: String(row.votes),
             percent: formatPercent(row.percentage),
             image: linkifyIpfs(image),
+            ...(choice?.blank === true ? { blank: true } : {}),
           }
         }),
     }
