@@ -9,7 +9,7 @@ import { resolveTitle } from '../../../election/normalized'
 export type QuestionsConfirmationProps = {
   answers: FieldValues
   election: VotingProcessResponse
-  /** Indexes of the questions left out of the summary: locked ones the vote does not cast. */
+  /** Indexes of the questions left out of the summary: locked ones and those outside `only`, which the vote does not cast. */
   skip?: number[]
 }
 

@@ -32,6 +32,7 @@ export {
   NoEligibleQuestionError,
   NoOpenQuestionError,
   PartialVoteError,
+  QuestionsAlreadyVotedError,
   UnconfirmedVoteError,
   useElection,
   type DroppedQuestion,
@@ -41,6 +42,7 @@ export {
   type ElectionQueryOptions,
   type ElectionResultsQueryOptions,
   type QuestionVoteStatus,
+  type VoteCallOptions,
 } from './election/ElectionProvider'
 
 export {

@@ -1,19 +1,26 @@
 import { renderHook, waitFor } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { makeProcess } from '../../../test-utils'
+import type { QuestionsConfirmationProps } from './Confirmation'
 
 // Election + a spy vote() come from the (mocked) providers; confirm() is forced true.
 const state = vi.hoisted(() => ({
   election: null as ReturnType<typeof makeProcess> | null,
   vote: vi.fn(),
   confirmResult: true,
+  confirmed: null as ReactElement<QuestionsConfirmationProps> | null,
 }))
 vi.mock('@vocdoni/react-providers', () => ({
   useElection: () => ({ election: state.election, vote: state.vote }),
 }))
 vi.mock('../../../confirm/useConfirm', () => ({
-  useConfirm: () => ({ confirm: () => Promise.resolve(state.confirmResult) }),
+  useConfirm: () => ({
+    confirm: (node: ReactElement<QuestionsConfirmationProps>) => {
+      state.confirmed = node
+      return Promise.resolve(state.confirmResult)
+    },
+  }),
 }))
 
 import { I18nextProvider } from 'react-i18next'
@@ -39,6 +46,7 @@ function setup(election: ReturnType<typeof makeProcess> | null, confirmResult = 
   state.election = election
   state.vote = vi.fn().mockResolvedValue('vote-id')
   state.confirmResult = confirmResult
+  state.confirmed = null
   return renderHook(useQuestionsForm, { wrapper })
 }
 
@@ -104,6 +112,59 @@ describe('QuestionsFormProvider vote payload', () => {
     // Only question 0 carries a memo; empty strings are dropped, not sent.
     await result.current.vote({ '0': '1', '1': '0', memo: { '0': 'Other: neither', '1': '' } })
     expect(state.vote).toHaveBeenCalledWith([[1], [0]], ['Other: neither', undefined])
+  })
+
+  it('AC4: with `only`, confirms and encodes just the named question and forwards `only`', async () => {
+    const { result } = setup(makeProcess({ questions: twoQuestions }))
+    // Q2 is a single choice left unanswered, which the encoder refuses; its memo is not sent.
+    await result.current.vote({ '0': '1', '1': '', memo: { '1': 'Other: later' } }, { only: ['q-0'] })
+    expect(state.confirmed?.props.skip).toEqual([1])
+    expect(state.vote).toHaveBeenCalledWith([[1], []], undefined, { only: ['q-0'] })
+    expect(result.current.fmethods.formState.errors['1']).toBeUndefined()
+  })
+
+  it('with `only`, sends the set that was confirmed even if the caller changes its array meanwhile', async () => {
+    const { result } = setup(makeProcess({ questions: twoQuestions }))
+    const only = ['q-0']
+    const cast = result.current.vote({ '0': '1', '1': '' }, { only })
+    only.push('q-1')
+    await cast
+    expect(state.vote).toHaveBeenCalledWith([[1], []], undefined, { only: ['q-0'] })
+  })
+
+  it('with `only`, shows the translated already-voted sentence when the provider throws it', async () => {
+    const { result } = setup(makeProcess({ questions: twoQuestions }))
+    const error = new Error('Every question named in `only` has already been voted') as Error & { questions: unknown }
+    error.name = 'QuestionsAlreadyVotedError'
+    error.questions = [{ questionId: 'q-0' }]
+    state.vote.mockRejectedValue(error)
+    await expect(result.current.vote({ '0': '1', '1': '' }, { only: ['q-0'] })).resolves.toBe(false)
+    await waitFor(() =>
+      expect(result.current.fmethods.formState.errors.root?.vote?.message).toBe(
+        'You have already voted on this question.'
+      )
+    )
+  })
+
+  it('accepts a readonly `only`', async () => {
+    const { result } = setup(makeProcess({ questions: twoQuestions }))
+    // Hoisted: an inline `as const` also type-checks against `string[]`.
+    const only = ['q-0'] as const
+    await result.current.vote({ '0': '1', '1': '' }, { only })
+    expect(state.vote).toHaveBeenCalledWith([[1], []], undefined, { only: ['q-0'] })
+  })
+
+  it.each([
+    ['a non-array', null],
+    ['an empty array', []],
+    ['an unknown id', ['q-9']],
+  ])('with %s `only`, throws before the confirmation and calls neither', async (_label, only) => {
+    const { result } = setup(makeProcess({ questions: twoQuestions }))
+    await expect(result.current.vote({ '0': '1', '1': '0' }, { only: only as unknown as string[] })).rejects.toThrow(
+      "`only` must be a non-empty array of this process's question ids"
+    )
+    expect(state.confirmed).toBeNull()
+    expect(state.vote).not.toHaveBeenCalled()
   })
 
   it('does not vote when the confirmation is declined', async () => {
