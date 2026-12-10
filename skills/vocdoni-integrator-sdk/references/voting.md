@@ -323,20 +323,27 @@ abstain row: shown when the protocol reserves headroom for it, or when it holds 
 ### Blank vote (explicit blank choice)
 
 A choice with `blank: true` is a vote for blank, not an empty ballot (see the blank/empty/abstain
-note in `SKILL.md`). Its selection must stand alone:
+note in `SKILL.md`). Creation sends one trailing blank choice. On a multichoice question the backend
+expands it to a group of K = max(minChoices, 1) trailing blank choices, and every read returns the
+whole group. The SDK's `blankChoice` returns the visible (first) one. A blank vote marks every field
+of the group, and nothing else:
 
 - On a single-choice question, `encodeQuestionBallot` / `encodeQuestionSelections` give `[blankValue]`.
-  On a dense multichoice (approval) it gives the 0/1 vector with only the blank field set, e.g. `[0, 0, 0, 1]`.
+  On a dense multichoice (approval) with a two-field group (values 3 and 4), passing `[3]` gives
+  `[0, 0, 0, 1, 1]`. Encode from the read-back question, which carries the whole group.
 - Mixing the blank value with another pick throws. So does a blank on a pick-slot multichoice,
   ranked, budget or quadratic question, or on one whose type is unknown (`blankChoiceReason`).
-- The backend relay enforces `minChoices`/`maxChoices` on plaintext ballots and exempts a blank-only
-  ballot. The chain enforces only a minimum total cost (1 on a question with a blank choice). Encrypted
-  ballots are checked by neither, so clients still enforce `minChoices` themselves.
-- `decodeQuestionResults` sets `blank: true` on the blank choice's row for single-choice and dense
-  layouts. Pick-slot, ranked, budget and quadratic results never set it.
-- The relay refuses a plaintext ballot that marks blank together with other fields (40187, see
-  `references/client.md`). An encrypted ballot is not checked, so it counts in every row it marks,
-  blank included.
+- The relay refuses a plaintext ballot with 40187 (see `references/client.md`) when it mixes blank
+  with another pick, marks only part of the group, or has fewer than `minChoices` or more than
+  `maxChoices` picks. Encrypted (`secretUntilTheEnd`) ballots are not checked.
+- The minimum is enforced in two places. The relay checks `minChoices` on plaintext ballots. The chain
+  will enforce `minTotalCost = minChoices` once saas-backend#898 lands; until then it enforces no minimum.
+  Encrypted ballots rely on that chain check alone, so a crafted encrypted ballot can meet the minimum
+  by marking one real choice plus hidden blank fields (not the visible one). It then decodes as just
+  that real choice, while the blank-voter count stays exact.
+- `decodeQuestionResults` shows one blank row for the visible choice, with `blank: true`, and drops
+  the hidden copies, which repeat its count. Each blank voter is counted once, in that row. Single-choice
+  and dense layouts only: pick-slot, ranked, budget and quadratic results never set it.
 
 `blankChoice(question)` and `isBlankSelection(question, selections)` from `@vocdoni/ballot` find the
 blank choice and test for a blank-only selection.
