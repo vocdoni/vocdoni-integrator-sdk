@@ -376,7 +376,9 @@ const draftId = await client.elections.create({
       // expands it to K = max(minChoices, 1) blank fields and reads return all K, so echoing
       // that group back on update is fine.
       // Named types only, never with openValue, never the only choice; a multichoice needs
-      // maxChoices <= the non-blank choices.
+      // maxChoices <= the non-blank choices. The blank value must not repeat another choice's
+      // value; on a secretUntilTheEnd question a multichoice needs minChoices <= 1; and a
+      // multichoice with a blank group caps at 64 fields (non-blank + K).
       type: 'singlechoice',
       choices: [{ title: 'No', value: 0 }, { title: 'Yes', value: 1 }],
     },

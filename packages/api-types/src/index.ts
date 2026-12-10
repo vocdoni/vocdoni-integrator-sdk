@@ -304,7 +304,8 @@ export interface Choice {
    * multichoice only, never with `openValue`. Clients send one trailing blank choice; on
    * multichoice the backend expands it to K = max(minChoices, 1) trailing blank choices, and
    * reads return the whole group; clients show the first. A blank vote sets every blank field.
-   * Needs saas-backend#963; older backends drop it silently.
+   * Needs saas-backend#963; older backends drop it silently. A secretUntilTheEnd multichoice
+   * blank needs minChoices <= 1, and a multichoice blank group counts toward 64 fields.
    */
   blank?: boolean
 }

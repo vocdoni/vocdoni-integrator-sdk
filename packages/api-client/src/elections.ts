@@ -68,6 +68,9 @@ function toMultiLang(value: LocalizedInput | undefined): MultiLangString | undef
   return typeof value === 'string' ? { default: value } : value
 }
 
+/** Most fields a multichoice ballot may carry, blank group included. */
+const MAX_BALLOT_FIELDS = 64
+
 /**
  * The backend accepts a blank choice only on the singlechoice and multichoice types. A type
  * is required here; a protocol sent alongside it (as a draft read returns) is judged by layout.
@@ -97,6 +100,22 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
     throw new Error(
       `Question ${index}: typeSetup.maxChoices (${question.typeSetup.maxChoices}) exceeds the ${nonBlank} non-blank choices`,
     )
+  }
+  if (blanks.some((blank) => choices.filter((choice) => choice.value === blank.value).length > 1)) {
+    throw new Error(`Question ${index}: a blank choice's value must not repeat another choice's value`)
+  }
+  // On encrypted ballots nothing can stop a partial blank group from meeting the minimum.
+  if (question.secretUntilTheEnd && question.type === 'multichoice' && (question.typeSetup?.minChoices ?? 0) > 1) {
+    throw new Error(`Question ${index}: a blank choice on a secretUntilTheEnd question needs typeSetup.minChoices <= 1`)
+  }
+  if (question.type === 'multichoice') {
+    // The backend expands the blank choice to K = max(minChoices, 1) fields before it checks the cap.
+    const fields = nonBlank + Math.max(question.typeSetup?.minChoices ?? 0, 1)
+    if (fields > MAX_BALLOT_FIELDS) {
+      throw new Error(
+        `Question ${index}: a multichoice ballot with its blank group needs ${fields} fields, more than the ${MAX_BALLOT_FIELDS} allowed`,
+      )
+    }
   }
 }
 

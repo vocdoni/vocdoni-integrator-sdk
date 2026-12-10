@@ -334,6 +334,94 @@ describe('admin / integrator client methods', () => {
         ).resolves.not.toThrow()
       })
 
+      it('rejects a blank value that repeats another choice value', async () => {
+        await expect(
+          client.elections.create(
+            blankDraft({
+              choices: [
+                { title: 'Yes', value: 0 },
+                { title: 'No', value: 1 },
+                { title: 'Blank', value: 1, blank: true },
+              ],
+            }),
+          ),
+        ).rejects.toThrow(/Question 0: a blank choice's value must not repeat another choice's value/)
+      })
+
+      it('rejects a secret election blank multichoice whose minChoices exceeds 1 on create', async () => {
+        await expect(
+          client.elections.create(
+            blankDraft({
+              type: 'multichoice',
+              secretUntilTheEnd: true,
+              typeSetup: { minChoices: 2, maxChoices: 2, uniqueChoices: false },
+            }),
+          ),
+        ).rejects.toThrow(/Question 0: a blank choice on a secretUntilTheEnd question needs typeSetup.minChoices <= 1/)
+      })
+
+      it('rejects a secret election blank multichoice whose minChoices exceeds 1 on update', async () => {
+        await expect(
+          client.elections.update(
+            'draft-x',
+            blankDraft({
+              type: 'multichoice',
+              secretUntilTheEnd: true,
+              typeSetup: { minChoices: 2, maxChoices: 2, uniqueChoices: false },
+            }),
+          ),
+        ).rejects.toThrow(/Question 0: a blank choice on a secretUntilTheEnd question needs typeSetup.minChoices <= 1/)
+      })
+
+      it('accepts a secret election blank multichoice with minChoices 1', async () => {
+        server.use(http.post(`${BASE_URL}/processes`, () => HttpResponse.json({ processId: 'draft-secret' })))
+        await expect(
+          client.elections.create(
+            blankDraft({
+              type: 'multichoice',
+              secretUntilTheEnd: true,
+              typeSetup: { minChoices: 1, maxChoices: 1, uniqueChoices: false },
+            }),
+          ),
+        ).resolves.toBe('draft-secret')
+      })
+
+      it('accepts a non-secret blank multichoice with minChoices 2', async () => {
+        server.use(http.post(`${BASE_URL}/processes`, () => HttpResponse.json({ processId: 'draft-open' })))
+        await expect(
+          client.elections.create(
+            blankDraft({ type: 'multichoice', typeSetup: { minChoices: 2, maxChoices: 2, uniqueChoices: false } }),
+          ),
+        ).resolves.toBe('draft-open')
+      })
+
+      it('accepts 63 non-blank choices plus a blank group of one', async () => {
+        server.use(http.post(`${BASE_URL}/processes`, () => HttpResponse.json({ processId: 'draft-cap' })))
+        const options = Array.from({ length: 63 }, (_, value) => ({ title: `Option ${value}`, value }))
+        await expect(
+          client.elections.create(
+            blankDraft({
+              type: 'multichoice',
+              choices: [...options, { title: 'Blank', value: 63, blank: true }],
+              typeSetup: { minChoices: 1, maxChoices: 2, uniqueChoices: false },
+            }),
+          ),
+        ).resolves.toBe('draft-cap')
+      })
+
+      it('rejects 63 non-blank choices when the blank group expands to two fields', async () => {
+        const options = Array.from({ length: 63 }, (_, value) => ({ title: `Option ${value}`, value }))
+        await expect(
+          client.elections.create(
+            blankDraft({
+              type: 'multichoice',
+              choices: [...options, { title: 'Blank', value: 63, blank: true }],
+              typeSetup: { minChoices: 2, maxChoices: 2, uniqueChoices: false },
+            }),
+          ),
+        ).rejects.toThrow(/Question 0: a multichoice ballot with its blank group needs 65 fields, more than the 64 allowed/)
+      })
+
       it('rejects a choice that is both blank and openValue', async () => {
         await expect(
           client.elections.create({
