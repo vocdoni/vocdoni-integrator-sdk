@@ -1,6 +1,6 @@
 {
   "name": "@vocdoni/react-components",
-  "version": "4.4.1",
+  "version": "4.5.0",
   "license": "LGPL-3.0-or-later",
   "description": "React UI components for Vocdoni voting",
   "keywords": [

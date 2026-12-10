@@ -1,5 +1,18 @@
 # @vocdoni/api-client
 
+## 2.10.0
+
+### Minor Changes
+
+- 75d12ea: Add `Choice.blank` for the explicit blank-vote choice, and have `elections.create` and `elections.update` reject misplaced blank choices before sending them. The vote relay's refusal of a plaintext ballot that breaks its question's rules is now `ApiErrorCode.InvalidBallot` (40187).
+
+### Patch Changes
+
+- Updated dependencies [75d12ea]
+- Updated dependencies [75d12ea]
+  - @vocdoni/ballot@1.5.0
+  - @vocdoni/api-types@2.8.0
+
 ## 2.9.0
 
 ### Minor Changes
