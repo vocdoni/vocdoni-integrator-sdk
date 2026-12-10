@@ -93,7 +93,8 @@ export type DroppedQuestion = { questionId: string; reason?: ProcessQuestionStat
 /** Options of {@link ElectionContextValue.vote}. */
 export interface VoteOptions {
   /** Ids of the questions this call sends. The rest get no CSP signature, no tx and no
-   *  voteStatus/droppedQuestions entry, and stay answerable. Pending questions are re-sent regardless. */
+   *  voteStatus/droppedQuestions entry, and stay answerable. A pending question outside `only` is re-sent
+   *  only by a call that sends a named one; a call that can send none throws first and re-sends nothing. */
   only?: string[]
 }
 
@@ -181,8 +182,8 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * `POST /votes/verify` for an anonymous census). If some votes land and others
    * fail, throws {@link PartialVoteError} naming both sets; if nothing is left to
    * sign or re-send, throws {@link UnconfirmedVoteError}. With {@link VoteOptions.only}, only the
-   * named questions are sent (their entries in `encodedBallots` and `memos` alone are read), and
-   * it throws when every named one is already on chain.
+   * named questions are sent (their entries in `encodedBallots` and `memos` alone are read), the
+   * result is a named question's vote id, and it throws, re-sending nothing, when no named one can be sent.
    */
   vote(encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteOptions): Promise<string>
   /**
@@ -1188,24 +1189,29 @@ export function ElectionProvider({
       let reused = pendingItems(vs)
       let open = election.questions.map((question, i) => ({ question, i })).filter(({ question }) => signable(question))
       if (!staleCast()) setDroppedQuestions(droppedOf(vs))
-      // Checked before the re-send branch: a pending question outside `only` must not
-      // turn this into a successful call that casts nothing the caller named.
-      if (only && election.questions.filter(inSet).every((q) => stateOf(q) === 'confirmed')) {
-        throw new Error('Every question named in `only` has already been voted')
-      }
-      if (reused.length + open.length === 0) {
-        const waiting = election.questions.filter((q) => (stateOf(q) === 'open' && inSet(q)) || stateOf(q) === 'pending')
-        if (waiting.length > 0) throw noOpenQuestionError(waiting, vs, isBeforeStart(election.startDate))
+      // With `only`, a pending question outside it is re-sent only along with a named one: a call
+      // that sends nothing named must throw before it re-sends anything.
+      const reusedCount = () => (only ? reused.filter(({ question }) => inSet(question)).length : reused.length)
+      // Why nothing is left to sign or re-send among the questions this call handles.
+      const noWorkError = (state: VoterState): Error => {
+        if (only && election.questions.filter(inSet).every((q) => state.states[q.id] === 'confirmed')) {
+          return new Error('Every question named in `only` has already been voted')
+        }
+        const waiting = election.questions.filter(
+          (q) => inSet(q) && (state.states[q.id] === 'open' || state.states[q.id] === 'pending'),
+        )
+        if (waiting.length > 0) return noOpenQuestionError(waiting, state, isBeforeStart(election.startDate))
         const unconfirmed = election.questions.flatMap((q) => {
-          const st = stateOf(q)
+          const st = state.states[q.id]
           return inSet(q) && (st === 'unconfirmed' || st === 'signed') ? [{ questionId: q.id, status: st }] : []
         })
-        const ineligible = election.questions.filter((q) => inSet(q) && stateOf(q) === 'ineligible')
+        const ineligible = election.questions.filter((q) => inSet(q) && state.states[q.id] === 'ineligible')
         if (unconfirmed.length === 0 && ineligible.length > 0) {
-          throw new NoEligibleQuestionError(ineligible.map((q) => ({ questionId: q.id })))
+          return new NoEligibleQuestionError(ineligible.map((q) => ({ questionId: q.id })))
         }
-        throw new UnconfirmedVoteError(unconfirmed)
+        return new UnconfirmedVoteError(unconfirmed)
       }
+      if (reusedCount() + open.length === 0) throw noWorkError(vs)
       // Fail before consuming any CSP signature: the batch endpoint hard-caps
       // at 100 envelopes and would reject the whole relay.
       if (reused.length + open.length > MAX_VOTE_BATCH) {
@@ -1243,11 +1249,18 @@ export function ElectionProvider({
       // Only the questions this call handles: a skipped one (not open) would
       // otherwise sit at 'signing'/'submitting' with nothing to settle it.
       if (!staleCast()) {
-        setVoteStatus(
+        setVoteStatus((prev) =>
           Object.fromEntries(
             election.questions
               .filter((q) => (stateOf(q) === 'open' ? signable(q) : stateOf(q) !== 'pending' || isOpen(q)))
-              .map((q) => [q.id, initialStatus[stateOf(q)]]),
+              // A pending question outside `only` keeps its status until it goes out with a named one.
+              .flatMap((q): Array<[string, QuestionVoteStatus]> =>
+                stateOf(q) === 'pending' && !inSet(q)
+                  ? q.id in prev
+                    ? [[q.id, prev[q.id]]]
+                    : []
+                  : [[q.id, initialStatus[stateOf(q)]]],
+              ),
           ),
         )
       }
@@ -1288,7 +1301,7 @@ export function ElectionProvider({
             const rest = open.filter(({ question }) => !refused.has(question.id))
             // Nothing left to sign or re-send: a NoOpenQuestionError, as when the check reads every
             // open question not votable now, only if each reason says why the question is not open.
-            if (rest.length + reused.length === 0 && ![...refused.values()].every((r) => NOT_VOTABLE_STATUS.has(r))) {
+            if (rest.length + reusedCount() === 0 && ![...refused.values()].every((r) => NOT_VOTABLE_STATUS.has(r))) {
               throw err
             }
             const removed = open.filter(({ question }) => refused.has(question.id))
@@ -1308,11 +1321,8 @@ export function ElectionProvider({
             })
             if (open.length > 0) {
               signed = await signSet(open)
-            } else if (reused.length === 0) {
-              const waiting = election.questions.filter(
-                (q) => (vs.states[q.id] === 'open' && inSet(q)) || vs.states[q.id] === 'pending',
-              )
-              throw noOpenQuestionError(waiting, vs, isBeforeStart(election.startDate))
+            } else if (reusedCount() === 0) {
+              throw noWorkError(vs)
             }
           } else {
             // A backend that does not say why: re-check once and sign what is still votable.
@@ -1352,11 +1362,8 @@ export function ElectionProvider({
             }
             if (open.length > 0) {
               signed = await signSet(open)
-            } else if (reused.length === 0) {
-              const waiting = election.questions.filter(
-                (q) => (next.states[q.id] === 'open' && inSet(q)) || next.states[q.id] === 'pending',
-              )
-              throw noOpenQuestionError(waiting, next, isBeforeStart(election.startDate))
+            } else if (reusedCount() === 0) {
+              throw noWorkError(next)
             }
           }
         }
@@ -1410,23 +1417,32 @@ export function ElectionProvider({
       // consume again, so this is a plain, fully-retryable error.
       const items = [...reused, ...fresh].sort((a, b) => a.i - b.i)
       if (items.length === 0) throw signFailures[0].error
+      if (only && !staleCast()) {
+        const outside = items.filter(({ question }) => !inSet(question))
+        setVoteStatus((st) => ({ ...st, ...Object.fromEntries(outside.map(({ question }) => [question.id, 'submitting'])) }))
+      }
 
       const { succeeded, failed: relayFailed } = await relay(items, staleCast)
       // Questions the CSP refused start out failed: they were never relayed.
       const failed = [...signFailures, ...relayFailed]
       if (!staleCast()) applyRelayResult(vs, succeeded)
+      // With `only`, the result is a named question's id, in question order; `voteIds` keeps them all.
+      const indexOf = (s: { questionId: string }) => election.questions.findIndex((q) => q.id === s.questionId)
+      const ours = only
+        ? succeeded.filter((s) => only.has(s.questionId)).sort((a, b) => indexOf(a) - indexOf(b))
+        : succeeded
 
       if (failed.length > 0) {
         // `voteId` is null-or-a-real-nullifier; '' would break that for every
         // consumer that treats it as "the vote id we have".
-        const firstVoteId = succeeded.find((s) => !!s.voteId)?.voteId
+        const firstVoteId = ours.find((s) => !!s.voteId)?.voteId
         if (firstVoteId && !staleCast()) setVoteId((prev) => prev ?? firstVoteId)
         throw new PartialVoteError(succeeded, failed)
       }
 
       // The first cast question's vote id (on a resumed call, the first of the
       // questions cast by THIS call).
-      const resultVoteId = succeeded[0]?.voteId ?? ''
+      const resultVoteId = ours[0]?.voteId ?? ''
       if (resultVoteId && !staleCast()) setVoteId(resultVoteId)
       return resultVoteId
     },

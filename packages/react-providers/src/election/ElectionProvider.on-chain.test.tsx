@@ -3460,4 +3460,136 @@ describe('ElectionProvider — vote() with `only`', () => {
     expect(signed.map((b) => b.upstreamId)).toEqual([UPSTREAM_A])
     expect(batches).toEqual([[expect.any(String)]])
   })
+
+  /**
+   * q-0 pending outside `only` (its connect re-send failed) and q-1 as `q1()` says. `later` answers
+   * the relays after the connect one; by default they fail.
+   */
+  async function pendingOutsideOnly(
+    q1: () => Partial<Q>,
+    {
+      anonymous = false,
+      statuses = ['READY', 'READY'],
+      later = (txs) => jobOf(txs.map(() => 'failed')),
+    }: {
+      anonymous?: boolean
+      statuses?: [string, string]
+      later?: (txs: string[], signed: Array<{ upstreamId: string; address: string }>) => object
+    } = {},
+  ) {
+    useTwoQuestions(anonymous, statuses, FUTURE_END)
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B, q1())])
+    if (anonymous) mockVerify(() => [])
+    else mockSignInfo(() => [{ questionId: 'q-0', nullifier: NULLIFIER }])
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    const records = mockSignAndRelay((txs) =>
+      records.batches.length === 1 ? jobOf(txs.map(() => 'failed')) : later(txs, records.signed),
+    )
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.voteStatus['q-0']).toBe('failed'))
+    await waitFor(() => expect(result.current.voting).toBe(false))
+    expect(records.batches).toEqual([['cafebabe']])
+    return { result, ...records }
+  }
+
+  it('a named question that is unconfirmed throws UnconfirmedVoteError and does not re-send the pending one outside `only`', async () => {
+    const { result, batches, signCalls } = await pendingOutsideOnly(() => ({ hasSigned: true }))
+    const err = await voteOrError(result, [[], [1]], ['q-1'])
+    expect(err).toBeInstanceOf(UnconfirmedVoteError)
+    expect(err.questions).toEqual([{ questionId: 'q-1', status: 'unconfirmed' }])
+    expect(signCalls.count).toBe(0)
+    expect(batches).toEqual([['cafebabe']])
+    expect(result.current.voteStatus['q-0']).toBe('failed')
+  })
+
+  it('a named question that is signed (anonymous census) throws UnconfirmedVoteError and does not re-send the pending one outside `only`', async () => {
+    const { result, batches, signCalls } = await pendingOutsideOnly(() => ({ hasSigned: true }), { anonymous: true })
+    const err = await voteOrError(result, [[], [1]], ['q-1'])
+    expect(err).toBeInstanceOf(UnconfirmedVoteError)
+    expect(err.questions).toEqual([{ questionId: 'q-1', status: 'signed' }])
+    expect(signCalls.count).toBe(0)
+    expect(batches).toEqual([['cafebabe']])
+  })
+
+  it('a named question that is ineligible throws NoEligibleQuestionError and does not re-send the pending one outside `only`', async () => {
+    const { result, batches, signCalls } = await pendingOutsideOnly(() => ({ canVote: false }))
+    const err = await voteOrError(result, [[], []], ['q-1'])
+    expect(err).toBeInstanceOf(NoEligibleQuestionError)
+    expect(err.questions).toEqual([{ questionId: 'q-1' }])
+    expect(signCalls.count).toBe(0)
+    expect(batches).toEqual([['cafebabe']])
+  })
+
+  it('a named question that is not open throws NoOpenQuestionError and does not re-send the pending one outside `only`', async () => {
+    const { result, batches, signCalls } = await pendingOutsideOnly(() => ({}), { statuses: ['READY', 'PAUSED'] })
+    const err = await voteOrError(result, [[], [1]], ['q-1'])
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect(err.questions).toEqual([{ questionId: 'q-1', status: 'PAUSED' }])
+    expect(signCalls.count).toBe(0)
+    expect(batches).toEqual([['cafebabe']])
+  })
+
+  it('a 401 naming the one question of `only` as paused does not re-send the pending one outside `only`', async () => {
+    const { result, batches } = await pendingOutsideOnly(() => ({}))
+    refuseWith('sign-batch', { ballots: [{ index: 0, upstreamId: UPSTREAM_B, reason: 'paused' }] })
+    const asked = recordSignBatches()
+
+    const err = await voteOrError(result, [[], [1]], ['q-1'])
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect(err.questions).toEqual([{ questionId: 'q-1', status: 'PAUSED', reason: 'paused' }])
+    expect(asked).toEqual([[UPSTREAM_B]])
+    expect(batches).toEqual([['cafebabe']])
+    expect(result.current.voteStatus['q-0']).toBe('failed')
+  })
+
+  it('a 401 without data whose re-check pauses the one question of `only` does not re-send the pending one outside `only`', async () => {
+    let paused = false
+    const { result, batches } = await pendingOutsideOnly(() => (paused ? { votableNow: false, reason: 'paused' } : {}))
+    refuseWith('sign-batch', undefined, 1, {
+      onRefuse: () => {
+        paused = true
+      },
+    })
+    const asked = recordSignBatches()
+
+    const err = await voteOrError(result, [[], [1]], ['q-1'])
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect(err.questions).toEqual([{ questionId: 'q-1', status: 'PAUSED', reason: 'paused' }])
+    expect(asked).toEqual([[UPSTREAM_B]])
+    expect(batches).toEqual([['cafebabe']])
+    expect(result.current.voteStatus['q-0']).toBe('failed')
+  })
+
+  it('returns the named question’s vote id when a pending question outside `only` is re-sent with it', async () => {
+    const { result, batches, signed } = await pendingOutsideOnly(() => ({}), {
+      later: (txs, signed) =>
+        jobOf(
+          txs.map(() => 'completed'),
+          [NULLIFIER, strip0x(nullifierOf(signed[0]))],
+        ),
+    })
+    let voteId: string | undefined
+    await act(async () => {
+      voteId = await result.current.vote([[], [1]], undefined, { only: ['q-1'] })
+    })
+    const q1Id = strip0x(nullifierOf(signed[0]))
+    expect(batches).toEqual([['cafebabe'], ['cafebabe', expect.any(String)]])
+    expect(voteId).toBe(q1Id)
+    expect(result.current.voteId).toBe(q1Id)
+    expect(result.current.voteIds).toEqual({ 'q-0': NULLIFIER, 'q-1': q1Id })
+  })
+
+  it('a partial failure keeps `voteId` off a question outside `only`', async () => {
+    const { result } = await pendingOutsideOnly(() => ({}), {
+      later: () => jobOf(['completed', 'failed'], [NULLIFIER, 'ff'.repeat(32)]),
+    })
+    const err = await voteOrError(result, [[], [1]], ['q-1'])
+    expect(err).toBeInstanceOf(PartialVoteError)
+    expect(err.succeeded).toEqual([{ questionId: 'q-0', voteId: NULLIFIER }])
+    expect(err.failed.map((f: { questionId: string }) => f.questionId)).toEqual(['q-1'])
+    expect(result.current.voteId).toBeNull()
+    expect(result.current.voteIds).toEqual({ 'q-0': NULLIFIER })
+  })
 })
