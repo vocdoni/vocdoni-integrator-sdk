@@ -1,5 +1,5 @@
 import { act, fireEvent, waitFor } from '@testing-library/react'
-import { questionSelectionRange } from '@vocdoni/ballot'
+import { encodeQuestionSelections, questionSelectionRange } from '@vocdoni/ballot'
 import type { ReactNode } from 'react'
 import { FormProvider, useForm } from 'react-hook-form'
 import { describe, expect, it, vi } from 'vitest'
@@ -22,6 +22,11 @@ vi.mock('@vocdoni/react-providers', () => ({
 vi.mock('../../../confirm/useConfirm', () => ({
   useConfirm: () => ({ confirm: () => Promise.resolve(true) }),
 }))
+// Spies on the encoder, keeping its behaviour: the selections it is handed are the contract.
+vi.mock('@vocdoni/ballot', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@vocdoni/ballot')>()
+  return { ...actual, encodeQuestionSelections: vi.fn(actual.encodeQuestionSelections) }
+})
 
 import { ElectionQuestion } from './Fields'
 import { QuestionsFormProvider, useQuestionsForm } from './Form'
@@ -370,6 +375,8 @@ describe('multichoice with a blank choice', () => {
       questions: [{ ...election.questions[0], typeSetup: { minChoices: 2, maxChoices: 3, uniqueChoices: false } }],
     }
     state.vote = vi.fn().mockResolvedValue('vote-id')
+    const encode = vi.mocked(encodeQuestionSelections)
+    encode.mockClear()
     const { container } = renderWithComponents(<ElectionQuestions />)
     const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
 
@@ -378,6 +385,8 @@ describe('multichoice with a blank choice', () => {
     fireEvent.submit(container.querySelector('form')!)
 
     await waitFor(() => expect(state.vote).toHaveBeenCalledWith([[0, 0, 0, 1, 1]]))
+    // Older ballot peers encode each blank field alone, so the group is what they must receive.
+    expect(encode).toHaveBeenCalledWith(expect.anything(), [3, 4])
   })
 
   it('lets blank stand alone below the min of 2', async () => {

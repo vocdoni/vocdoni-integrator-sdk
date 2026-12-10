@@ -87,7 +87,7 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
       .filter((row) => row.choice !== 'abstain' || row.votes > 0 || questionReservesAbstain(question))
       // Folded blank rows repeat the shown blank's voters; some ballot peers still return them.
       .filter((row) => row.choice === 'abstain' || !folded.includes(row.choice))
-    // Over the shown rows only: decode's own percentages still count the folded blank rows.
+    // Over the shown rows only: older ballot peers count the folded blank rows in their percentages.
     const shownTotal = shown.reduce((sum, row) => sum + row.votes, 0)
     const percentOf = (votes: number) => (shownTotal > 0 ? (votes / shownTotal) * 100 : null)
 

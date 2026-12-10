@@ -1,13 +1,27 @@
 import type { QuestionStatus, VotingProcessResultsResponse } from '@vocdoni/api-types'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeProcess, makeResults, renderWithComponents } from '../../test-utils'
 
 const state = vi.hoisted(() => ({
   election: null as ReturnType<typeof makeProcess> | null,
   status: null as QuestionStatus | null,
   results: null as VotingProcessResultsResponse | null,
+  // Replaces the ballot decoder for one test, to play an older ballot peer's rows.
+  decodeRows: null as null | ((...args: any[]) => any),
 }))
 vi.mock('@vocdoni/react-providers', () => ({ useElection: () => state }))
+vi.mock('@vocdoni/ballot', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@vocdoni/ballot')>()
+  return {
+    ...actual,
+    decodeQuestionResults: (...args: Parameters<typeof actual.decodeQuestionResults>) =>
+      state.decodeRows ? state.decodeRows(...args) : actual.decodeQuestionResults(...args),
+  }
+})
+
+afterEach(() => {
+  state.decodeRows = null
+})
 
 import { ElectionResults } from './Results'
 
@@ -261,7 +275,7 @@ describe('ElectionResults', () => {
     expect(choices[0]).not.toHaveProperty('blank')
   })
 
-  it('folds the extra blank rows a ballot peer returns and recomputes the percentages over the rest', () => {
+  it('folds the blank rows an older ballot peer returns and recomputes the percentages over the rest', () => {
     state.election = makeProcess({
       questions: [
         {
@@ -279,11 +293,19 @@ describe('ElectionResults', () => {
       ],
     })
     state.status = 'RESULTS'
-    // A and C picked by one voter each, the blank group by two; the blank rows also repeat.
     state.results = makeResults([{ results: [['1', '1'], ['2', '0'], ['1', '1'], ['0', '2'], ['0', '2']] }])
+    // An older peer decodes every blank value as its own row, with percentages over all six votes.
+    state.decodeRows = () => [
+      { choice: 0, votes: 1, percentage: 100 / 6 },
+      { choice: 1, votes: 0, percentage: 0 },
+      { choice: 2, votes: 1, percentage: 100 / 6 },
+      { choice: 3, votes: 2, percentage: 200 / 6 },
+      { choice: 4, votes: 2, percentage: 200 / 6 },
+    ]
     renderWithComponents(<ElectionResults />, slots)
 
     const choices = captured.questions[0].choices
+    expect(choices).toHaveLength(4)
     expect(choices.map((c: any) => c.votes)).toEqual(['1', '0', '1', '2'])
     expect(choices.map((c: any) => c.percent)).toEqual(['25.0%', '0.0%', '25.0%', '50.0%'])
   })
@@ -297,6 +319,7 @@ describe('ElectionResults', () => {
           choices: [
             { title: 'A', value: 0 },
             { title: 'Blank', value: 1, blank: true },
+            { title: 'Blank', value: 2, blank: true },
           ],
         },
       ],
@@ -304,10 +327,11 @@ describe('ElectionResults', () => {
     const legacy = { ...election.questions[0], type: '', ballotProtocol: undefined } as unknown as (typeof election.questions)[number]
     state.election = { ...election, questions: [legacy] }
     state.status = 'RESULTS'
-    state.results = makeResults([{ results: [['1', '0'], ['0', '1']] }])
+    state.results = makeResults([{ results: [['1', '0'], ['0', '1'], ['0', '1']] }])
     renderWithComponents(<ElectionResults />, slots)
 
     const choices = captured.questions[0].choices
+    expect(choices.map((c: any) => c.title)).toEqual(['A', 'Blank'])
     expect(choices.map((c: any) => c.votes)).toEqual(['', ''])
     expect(choices[1]).toMatchObject({ title: 'Blank', blank: true })
     expect(choices[0]).not.toHaveProperty('blank')
