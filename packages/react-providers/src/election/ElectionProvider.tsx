@@ -95,7 +95,7 @@ export interface VoteOptions {
   /** Ids of the questions this call sends. The rest get no CSP signature, no tx and no
    *  voteStatus/droppedQuestions entry, and stay answerable. A pending question outside `only` is re-sent
    *  only by a call that sends a named one; a call that can send none throws first and re-sends nothing. */
-  only?: string[]
+  only?: readonly string[]
 }
 
 /**

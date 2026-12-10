@@ -3586,8 +3586,10 @@ describe('ElectionProvider — vote() with `only`', () => {
         ),
     })
     let voteId: string | undefined
+    // A readonly tuple type-checks as `only` (inline, `as const` passes even against `string[]`).
+    const only = ['q-1'] as const
     await act(async () => {
-      voteId = await result.current.vote([[], [1]], undefined, { only: ['q-1'] })
+      voteId = await result.current.vote([[], [1]], undefined, { only })
     })
     const q1Id = strip0x(nullifierOf(signed[0]))
     expect(batches).toEqual([['cafebabe'], ['cafebabe', expect.any(String)]])
