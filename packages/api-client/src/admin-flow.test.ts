@@ -275,20 +275,6 @@ describe('admin / integrator client methods', () => {
         )
       })
 
-      it('rejects a blank choice that is not the last choice', async () => {
-        await expect(
-          client.elections.create(
-            blankDraft({
-              choices: [
-                { title: 'Blank', value: 2, blank: true },
-                { title: 'Yes', value: 0 },
-                { title: 'No', value: 1 },
-              ],
-            }),
-          ),
-        ).rejects.toThrow(/Question 0: the blank choice must be the last choice/)
-      })
-
       it('rejects a blank choice whose value repeats another choice', async () => {
         await expect(
           client.elections.create(

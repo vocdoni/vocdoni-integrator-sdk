@@ -301,7 +301,7 @@ export interface Choice {
   openValue?: boolean
   /**
    * The explicit blank-vote choice: an active vote, not an empty ballot.
-   * Singlechoice or multichoice only, one per question and last, never with `openValue`, never
+   * Singlechoice or multichoice only, one per question, never with `openValue`, never
    * on a `secretUntilTheEnd` question. Needs saas-backend#963; older backends drop it silently.
    */
   blank?: boolean

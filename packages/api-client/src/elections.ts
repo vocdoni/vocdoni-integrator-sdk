@@ -93,9 +93,6 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
   if (question.secretUntilTheEnd) {
     throw new Error(`Question ${index}: a secretUntilTheEnd question cannot have a blank choice`)
   }
-  if (choices[choices.length - 1]?.blank !== true) {
-    throw new Error(`Question ${index}: the blank choice must be the last choice`)
-  }
   const blankValue = blanks[0].value ?? 0
   if (choices.some((choice) => choice.blank !== true && (choice.value ?? 0) === blankValue)) {
     throw new Error(`Question ${index}: the blank choice's value must not repeat another choice's value`)
