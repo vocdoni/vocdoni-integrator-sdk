@@ -1262,19 +1262,19 @@ export function ElectionProvider({
       // Only the questions this call handles: a skipped one (not open) would
       // otherwise sit at 'signing'/'submitting' with nothing to settle it.
       if (!staleCast()) {
+        const handled = election.questions.filter((q) =>
+          stateOf(q) === 'open' ? signable(q) : stateOf(q) !== 'pending' || isOpen(q),
+        )
+        // A pending question outside `only` keeps its status until it goes out with a named one.
+        const kept = handled.filter((q) => stateOf(q) === 'pending' && !inSet(q)).map((q) => q.id)
+        const initial = handled
+          .filter((q) => !kept.includes(q.id))
+          .map((q): [string, QuestionVoteStatus] => [q.id, initialStatus[stateOf(q)]])
         setVoteStatus((prev) =>
-          Object.fromEntries(
-            election.questions
-              .filter((q) => (stateOf(q) === 'open' ? signable(q) : stateOf(q) !== 'pending' || isOpen(q)))
-              // A pending question outside `only` keeps its status until it goes out with a named one.
-              .flatMap((q): Array<[string, QuestionVoteStatus]> =>
-                stateOf(q) === 'pending' && !inSet(q)
-                  ? q.id in prev
-                    ? [[q.id, prev[q.id]]]
-                    : []
-                  : [[q.id, initialStatus[stateOf(q)]]],
-              ),
-          ),
+          Object.fromEntries([
+            ...initial,
+            ...kept.flatMap((id): Array<[string, QuestionVoteStatus]> => (id in prev ? [[id, prev[id]]] : [])),
+          ]),
         )
       }
 
