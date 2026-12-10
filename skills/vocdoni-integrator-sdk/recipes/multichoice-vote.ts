@@ -53,8 +53,9 @@
  *   selections = the option indexes the voter picked, e.g. [1, 3]
  *   Ballots may be shorter than maxCount: encodeQuestionBallot pads unpicked slots
  *   with abstain sentinels when maxValue reserves room for them, and returns the
- *   short ballot as-is otherwise (the chain accepts it; the vochain enforces only
- *   the upper bound). The minimum pick count is a UI concern (typeSetup.minChoices).
+ *   short ballot as-is otherwise (the chain accepts it). The minimum pick count is
+ *   enforced by the client form (typeSetup.minChoices) and by the relay on plaintext
+ *   ballots, not by the encoder.
  *   Only produced by passing a raw ballotProtocol — the named `multichoice`
  *   type always derives Format B.
  *
@@ -115,6 +116,10 @@ const SELECTIONS_BY_QUESTION: Record<string, number[]> = {
 
   // Format D — legacy pick-slot multichoice: pick options 1 and 3
   // '<questionId>': [1, 3],
+
+  // Blank vote — the choice with blank: true, alone on the ballot. Mixing it with
+  // other picks throws, and only single-choice or dense multichoice questions take one.
+  // '<questionId>': [3],
 }
 
 // ─── CSP sign — ALL questions in one call ──────────────────────────────────

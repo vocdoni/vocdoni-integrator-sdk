@@ -156,9 +156,10 @@ refused outright — a ranking fills the whole ballot, so rank per question inst
   repeated value `choices.length` when `uniqueChoices` is `false`, or distinct ascending
   values `choices.length, choices.length + 1, …` when `uniqueChoices` is `true` — but only when
   the election reserves enough room (`maxValue >= choices.length - 1 + (uniqueChoices ?
-  maxCount : 1)`). With no reserved room the ballot is sent **short**: the vochain enforces
-  only the upper bound, and the legacy SDK sends short ballots unpadded. A minimum pick count
-  is the UI's job (`typeSetup.minChoices`), not the encoder's. On the way back,
+  maxCount : 1)`). With no reserved room the ballot is sent **short**: the vochain enforces only
+  its published bounds, and the legacy SDK sends short ballots unpadded. A minimum pick count
+  is enforced by the client form (`typeSetup.minChoices`) and by the relay on plaintext ballots,
+  not by the encoder. On the way back,
   `decodeResults` **unifies** all sentinel columns into a single trailing
   `{ choice: 'abstain', … }` bucket per multichoice question. That bucket is always present
   for multichoice; when the protocol reserves no headroom the matrix has no sentinel column
@@ -182,6 +183,10 @@ The decoder tells dense and pick-slot multichoice apart from the protocol, not a
 is `maxValue === 1 && !uniqueValues` (one 0/1 field per choice), pick-slot is every other
 `maxCount > 1` multichoice (`uniqueValues: true`, or `maxValue >= 2`). A protocol-less named
 `multichoice` question decodes dense.
+
+A question's blank choice (`blank: true`) gets `blank: true` on its decoded row, for single-choice
+and dense layouts only; the flag follows the choice value, not the row position, and no other row
+carries the key. Pick-slot, ranked, budget and quadratic rows never set it.
 
 The budget/quadratic row is a single cell because `maxValue === 0` switches the
 scrutinizer to *discrete aggregation*: it accumulates `Σ amount × weight` into column
@@ -396,6 +401,23 @@ export function castVotingPower(question: QuestionLike, results: string[][] | nu
 
 // Whether the multichoice abstain row is shown: headroom reserved, or a non-zero count.
 export function isAbstainVisible(question: QuestionLike, abstainVotes: number): boolean
+
+// The question's blank-vote choice (`blank: true`), or undefined when it has none.
+export function blankChoice(question: { choices: Choice[] }): Choice | undefined
+
+// True when `selections` is exactly the blank choice and nothing else. A blank vote is a
+// real vote, so it skips the `minChoices` check.
+export function isBlankSelection(question: { choices: Choice[] }, selections: number[]): boolean
+
+// Why the question's blank choice cannot be encoded, or undefined when it can (or there is
+// none): a blank needs a single-choice or dense (approval) layout, one blank per question,
+// and must not also be the openValue choice.
+export function blankChoiceReason(question: {
+  ballotProtocol?: BallotProtocol
+  type?: string
+  metadata?: Record<string, unknown>
+  choices: Choice[]
+}): string | undefined
 ```
 
 ## License

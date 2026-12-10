@@ -1,5 +1,16 @@
 # @vocdoni/ballot
 
+## 1.5.0
+
+### Minor Changes
+
+- 75d12ea: Add the explicit blank-vote choice: `blankChoice`, `blankChoiceReason` and `isBlankSelection`. Encoding and validation accept a blank choice only alone on a single-choice or dense (approval/multichoice) question, and decoded results flag its row with `blank: true`.
+
+### Patch Changes
+
+- Updated dependencies [75d12ea]
+  - @vocdoni/api-types@2.8.0
+
 ## 1.4.2
 
 ### Patch Changes

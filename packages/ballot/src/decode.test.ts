@@ -534,3 +534,77 @@ describe('decodeQuestionResults', () => {
     expect(questionReservesAbstain({ ballotProtocol: noHeadroom, choices })).toBe(false)
   })
 })
+
+describe('blank choice decoding', () => {
+  const blankChoices = [
+    { title: { default: 'A' }, value: 0 },
+    { title: { default: 'B' }, value: 1 },
+    { title: { default: 'C' }, value: 2 },
+    { title: { default: 'Blank' }, value: 3, blank: true },
+  ]
+
+  it('flags only the blank row on a dense multichoice question', () => {
+    const question = { type: 'multichoice', choices: blankChoices }
+    const decoded = decodeQuestionResults(question, [
+      ['4', '0'],
+      ['4', '0'],
+      ['4', '0'],
+      ['0', '4'],
+    ])
+    expect(decoded[3]).toEqual({ choice: 3, votes: 4, percentage: 100, blank: true })
+    expect(decoded.slice(0, 3)).toEqual([
+      { choice: 0, votes: 0, percentage: 0 },
+      { choice: 1, votes: 0, percentage: 0 },
+      { choice: 2, votes: 0, percentage: 0 },
+    ])
+  })
+
+  it('flags the blank row on a single-choice question', () => {
+    const question = {
+      type: 'singlechoice',
+      choices: [
+        { title: { default: 'A' }, value: 0 },
+        { title: { default: 'Blank' }, value: 1, blank: true },
+        { title: { default: 'C' }, value: 2 },
+      ],
+    }
+    expect(decodeQuestionResults(question, [['0', '3', '1']])).toEqual([
+      { choice: 0, votes: 0, percentage: 0 },
+      { choice: 1, votes: 3, percentage: 75, blank: true },
+      { choice: 2, votes: 1, percentage: 25 },
+    ])
+  })
+
+  it('counts a crafted blank-plus-other ballot in every row it marks', () => {
+    const question = { type: 'multichoice', choices: blankChoices }
+    const decoded = decodeQuestionResults(question, [
+      ['3', '1'],
+      ['4', '0'],
+      ['4', '0'],
+      ['0', '1'],
+    ])
+    expect(decoded[0]).toMatchObject({ choice: 0, votes: 1 })
+    expect(decoded[3]).toMatchObject({ choice: 3, votes: 1, blank: true })
+  })
+
+  it('never flags a row on a pick-slot question', () => {
+    const question = {
+      type: 'multichoice',
+      ballotProtocol: {
+        maxCount: 2,
+        maxValue: 4,
+        uniqueValues: true,
+        costExponent: 0,
+        costFromWeight: false,
+        maxTotalCost: 0,
+        maxVoteOverwrites: 0,
+      },
+      choices: blankChoices,
+    }
+    const decoded = decodeQuestionResults(question, [
+      ['0', '1', '0', '0'],
+      ['0', '0', '0', '1'],
+    ])
+    expect(decoded.filter((row) => 'blank' in row)).toEqual([])
+  })
+})

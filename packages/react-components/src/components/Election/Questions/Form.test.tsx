@@ -98,6 +98,28 @@ describe('QuestionsFormProvider vote payload', () => {
     expect(state.vote).toHaveBeenCalledWith([[2, 0, 1]])
   })
 
+  it('multichoice with a blank choice: the blank value alone encodes as its own column', async () => {
+    const { result } = setup(
+      makeProcess({
+        questions: [
+          {
+            title: 'Q1',
+            type: 'multichoice',
+            choices: [
+              { title: 'A', value: 0 },
+              { title: 'B', value: 1 },
+              { title: 'C', value: 2 },
+              { title: 'Blank', value: 3, blank: true },
+            ],
+            ballotProtocol: { maxCount: 4, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+          },
+        ],
+      }),
+    )
+    await result.current.vote({ '0': ['3'] })
+    expect(state.vote).toHaveBeenCalledWith([[0, 0, 0, 1]])
+  })
+
   it('multichoice (abstain): unfilled slots padded with the abstain sentinel', async () => {
     const { result } = setup(
       makeProcess({ questions: fourChoices, voteType: { maxCount: 3, maxValue: 4 } }),
@@ -218,6 +240,64 @@ describe('QuestionsFormProvider vote payload', () => {
       const { result } = setup(makeProcess({ questions: oneIndexed }))
       await result.current.vote({ '0': '1' })
       expect(state.vote).toHaveBeenCalledWith([[1]])
+    })
+  })
+
+  describe('a blank choice the encoder refuses', () => {
+    // A pick-slot multichoice cannot hold a blank vote, but another client can still publish one.
+    const pickSlotWithBlank = [
+      {
+        title: 'Q1',
+        type: 'multichoice',
+        choices: [
+          { title: 'A', value: 0 },
+          { title: 'B', value: 1 },
+          { title: 'C', value: 2 },
+          { title: 'Blank', value: 3, blank: true },
+        ],
+        ballotProtocol: { maxCount: 3, maxValue: 3, uniqueValues: true, costExponent: 1, maxTotalCost: 3 },
+      },
+    ]
+
+    it('shows the voter the not-votable message and logs the encoder detail', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { result } = setup(makeProcess({ questions: pickSlotWithBlank }))
+      expect(await result.current.vote({ '0': ['3'] })).toBe(false)
+      expect(state.vote).not.toHaveBeenCalled()
+
+      await waitFor(() => expect(result.current.fmethods.formState.errors['0']).toBeDefined())
+      expect(result.current.fmethods.formState.errors['0']?.message).toBe(
+        "This question can't accept votes: one of its options was set up in a way the ledger can't record. " +
+          'Your vote has not been cast. Please contact the organizer.',
+      )
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('blank choice'))
+      error.mockRestore()
+    })
+
+    it('shows the encoder detail, not the not-votable message, when a valid blank is ticked with another pick', async () => {
+      // Dense layout: the blank choice is encodable, so the refusal is the voter's own pick mix.
+      const dense = [
+        {
+          title: 'Q1',
+          type: 'multichoice',
+          choices: [
+            { title: 'A', value: 0 },
+            { title: 'B', value: 1 },
+            { title: 'C', value: 2 },
+            { title: 'Blank', value: 3, blank: true },
+          ],
+          ballotProtocol: { maxCount: 4, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+        },
+      ]
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { result } = setup(makeProcess({ questions: dense }))
+      expect(await result.current.vote({ '0': ['0', '3'] })).toBe(false)
+      expect(state.vote).not.toHaveBeenCalled()
+
+      await waitFor(() => expect(result.current.fmethods.formState.errors['0']).toBeDefined())
+      expect(result.current.fmethods.formState.errors['0']?.message).toMatch(/blank vote must be the blank choice alone/)
+      expect(error).not.toHaveBeenCalled()
+      error.mockRestore()
     })
   })
 })

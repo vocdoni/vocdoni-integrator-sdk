@@ -231,6 +231,58 @@ describe('ElectionResults', () => {
     expect(captured.questions[1].choices.map((c: any) => c.votes)).toEqual(['3', '4'])
   })
 
+  it('marks the blank choice row and keeps the percentages of a dense multichoice', () => {
+    state.election = makeProcess({
+      questions: [
+        {
+          title: 'Q1',
+          type: 'multichoice',
+          choices: [
+            { title: 'A', value: 0 },
+            { title: 'B', value: 1 },
+            { title: 'C', value: 2 },
+            { title: 'Blank', value: 3, blank: true },
+          ],
+          ballotProtocol: { maxCount: 4, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+        },
+      ],
+    })
+    state.status = 'RESULTS'
+    state.results = makeResults([{ results: [['4', '0'], ['4', '0'], ['4', '0'], ['0', '4']] }])
+    renderWithComponents(<ElectionResults />, slots)
+
+    const choices = captured.questions[0].choices
+    expect(choices.map((c: any) => c.votes)).toEqual(['0', '0', '0', '4'])
+    expect(choices.map((c: any) => c.percent)).toEqual(['0.0%', '0.0%', '0.0%', '100.0%'])
+    expect(choices[3]).toMatchObject({ title: 'Blank', blank: true })
+    expect(choices[0]).not.toHaveProperty('blank')
+  })
+
+  it('marks the blank choice on a question whose ballot type cannot be inferred', () => {
+    // Same legacy shape as UninferableQuestion.test: no type, no protocol.
+    const election = makeProcess({
+      questions: [
+        {
+          title: 'Q1',
+          choices: [
+            { title: 'A', value: 0 },
+            { title: 'Blank', value: 1, blank: true },
+          ],
+        },
+      ],
+    })
+    const legacy = { ...election.questions[0], type: '', ballotProtocol: undefined } as unknown as (typeof election.questions)[number]
+    state.election = { ...election, questions: [legacy] }
+    state.status = 'RESULTS'
+    state.results = makeResults([{ results: [['1', '0'], ['0', '1']] }])
+    renderWithComponents(<ElectionResults />, slots)
+
+    const choices = captured.questions[0].choices
+    expect(choices.map((c: any) => c.votes)).toEqual(['', ''])
+    expect(choices[1]).toMatchObject({ title: 'Blank', blank: true })
+    expect(choices[0]).not.toHaveProperty('blank')
+  })
+
   it('renders nothing for a canceled election', () => {
     state.election = makeProcess({ questions: [question] })
     state.status = 'CANCELED'

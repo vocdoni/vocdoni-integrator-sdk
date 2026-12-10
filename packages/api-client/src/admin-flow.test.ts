@@ -221,6 +221,235 @@ describe('admin / integrator client methods', () => {
       ])
     })
 
+    it('sends the blank choice flag through untouched', async () => {
+      let body: any
+      server.use(
+        http.post(`${BASE_URL}/processes`, async ({ request }) => {
+          body = await request.json()
+          return HttpResponse.json({ processId: 'draft-blank' })
+        }),
+      )
+
+      await client.elections.create({
+        orgAddress: ORG,
+        title: 'Blank value',
+        questions: [
+          {
+            title: 'Question?',
+            choices: [
+              { title: 'Yes', value: 0 },
+              { title: 'Blank', value: 1, blank: true },
+            ],
+            type: 'singlechoice',
+          },
+        ],
+      })
+
+      expect(body.questions[0].choices.map((c: { blank?: boolean }) => c.blank)).toEqual([undefined, true])
+    })
+
+    describe('blank choice ballot config', () => {
+      const blankDraft = (question: Record<string, unknown>) => ({
+        orgAddress: ORG,
+        title: 'Blank',
+        questions: [
+          {
+            title: 'Question?',
+            choices: [
+              { title: 'Yes', value: 0 },
+              { title: 'No', value: 1 },
+              { title: 'Blank', value: 2, blank: true },
+            ],
+            type: 'singlechoice' as const,
+            ...question,
+          },
+        ],
+      })
+
+      it('rejects a blank choice on a secretUntilTheEnd multichoice question', async () => {
+        const secretMulti = () =>
+          blankDraft({
+            type: 'multichoice',
+            secretUntilTheEnd: true,
+            typeSetup: { minChoices: 1, maxChoices: 2, uniqueChoices: false },
+          })
+        await expect(client.elections.create(secretMulti())).rejects.toThrow(
+          /Question 0: a secretUntilTheEnd multichoice question cannot have a blank choice/,
+        )
+        await expect(client.elections.update('draft-x', secretMulti())).rejects.toThrow(
+          /Question 0: a secretUntilTheEnd multichoice question cannot have a blank choice/,
+        )
+      })
+
+      it('accepts a blank choice on a secretUntilTheEnd single-choice question', async () => {
+        server.use(http.put(`${BASE_URL}/processes/draft-x`, () => HttpResponse.json({})))
+        await expect(
+          client.elections.update('draft-x', blankDraft({ secretUntilTheEnd: true })),
+        ).resolves.not.toThrow()
+      })
+
+      it('rejects a blank choice whose value repeats another choice', async () => {
+        await expect(
+          client.elections.create(
+            blankDraft({
+              choices: [
+                { title: 'Yes', value: 0 },
+                { title: 'No', value: 1 },
+                { title: 'Blank', value: 0, blank: true },
+              ],
+            }),
+          ),
+        ).rejects.toThrow(/Question 0: the blank choice's value must not repeat another choice's value/)
+      })
+
+      it('rejects more than one blank choice in a question', async () => {
+        await expect(
+          client.elections.create({
+            orgAddress: ORG,
+            title: 'Two blanks',
+            questions: [
+              {
+                title: 'Question?',
+                choices: [
+                  { title: 'Yes', value: 0 },
+                  { title: 'Blank', value: 1, blank: true },
+                  { title: 'Blank too', value: 2, blank: true },
+                ],
+                type: 'singlechoice',
+              },
+            ],
+          }),
+        ).rejects.toThrow(/Question 0: a question may have at most one blank choice/)
+      })
+
+      it('rejects a choice that is both blank and openValue', async () => {
+        await expect(
+          client.elections.create({
+            orgAddress: ORG,
+            title: 'Blank open',
+            questions: [
+              {
+                title: 'Question?',
+                choices: [
+                  { title: 'Yes', value: 0 },
+                  { title: 'Both', value: 1, blank: true, openValue: true },
+                ],
+                type: 'singlechoice',
+              },
+            ],
+          }),
+        ).rejects.toThrow(/Question 0: a blank choice cannot also be the openValue choice/)
+      })
+
+      it('rejects a blank choice on a question with no named type', async () => {
+        await expect(client.elections.create(blankDraft({ type: undefined }))).rejects.toThrow(
+          /Question 0: a blank choice requires type 'singlechoice' or 'multichoice'/,
+        )
+      })
+
+      const singleProtocol = {
+        maxCount: 1,
+        maxValue: 2,
+        maxVoteOverwrites: 0,
+        costExponent: 1,
+        maxTotalCost: 0,
+        uniqueValues: false,
+        costFromWeight: false,
+      }
+
+      it('accepts a blank choice on a typed question that also carries its protocol, as a draft read does', async () => {
+        server.use(http.put(`${BASE_URL}/processes/draft-x`, () => HttpResponse.json({})))
+        await expect(
+          client.elections.update('draft-x', blankDraft({ type: 'singlechoice', ballotProtocol: singleProtocol })),
+        ).resolves.not.toThrow()
+      })
+
+      it('rejects a blank choice on an untyped raw ballotProtocol question', async () => {
+        await expect(
+          client.elections.create(blankDraft({ type: undefined, ballotProtocol: singleProtocol })),
+        ).rejects.toThrow(/Question 0: a blank choice requires type 'singlechoice' or 'multichoice'/)
+      })
+
+      it('conservatively refuses a multichoice blank under legacy pick-slot metadata, though the backend derives dense', async () => {
+        await expect(
+          client.elections.create(
+            blankDraft({
+              type: 'multichoice',
+              metadata: { type: { name: 'multiple-choice' } },
+              typeSetup: { minChoices: 0, maxChoices: 2, uniqueChoices: false },
+            }),
+          ),
+        ).rejects.toThrow(/Question 0: a blank choice needs a single-choice or dense .* not pick-slot multichoice/)
+      })
+
+      it('rejects a multichoice maxChoices above the non-blank choice count', async () => {
+        await expect(
+          client.elections.create(
+            blankDraft({ type: 'multichoice', typeSetup: { minChoices: 0, maxChoices: 3, uniqueChoices: false } }),
+          ),
+        ).rejects.toThrow(/Question 0: typeSetup.maxChoices \(3\) exceeds the 2 non-blank choices/)
+      })
+
+      it('rejects a question whose only choice is blank', async () => {
+        await expect(
+          client.elections.create(blankDraft({ choices: [{ title: 'Blank', value: 0, blank: true }] })),
+        ).rejects.toThrow(/Question 0: a blank choice needs at least one other choice/)
+      })
+
+      it('rejects a multichoice blank without a bounded maxChoices', async () => {
+        await expect(
+          client.elections.create(
+            blankDraft({ type: 'multichoice', typeSetup: { minChoices: 0, maxChoices: 0, uniqueChoices: false } }),
+          ),
+        ).rejects.toThrow(/Question 0: a multichoice with a blank choice needs typeSetup.maxChoices/)
+      })
+
+      it('rejects a bad blank choice on update too, not just create', async () => {
+        await expect(
+          client.elections.update(
+            'draft-x',
+            blankDraft({ type: 'multichoice', typeSetup: { minChoices: 0, maxChoices: 3, uniqueChoices: false } }),
+          ),
+        ).rejects.toThrow(/Question 0: typeSetup.maxChoices \(3\) exceeds the 2 non-blank choices/)
+      })
+
+      it('accepts a multichoice blank choice alongside the non-blank choices', async () => {
+        let body: any
+        server.use(
+          http.post(`${BASE_URL}/processes`, async ({ request }) => {
+            body = await request.json()
+            return HttpResponse.json({ processId: 'draft-blank-mc' })
+          }),
+        )
+
+        await client.elections.create({
+          orgAddress: ORG,
+          title: 'Blank multichoice',
+          questions: [
+            {
+              title: 'Pick up to 3',
+              choices: [
+                { title: 'A', value: 0 },
+                { title: 'B', value: 1 },
+                { title: 'C', value: 2 },
+                { title: 'Blank', value: 3, blank: true },
+              ],
+              type: 'multichoice',
+              typeSetup: { minChoices: 2, maxChoices: 3, uniqueChoices: false },
+            },
+          ],
+        })
+
+        expect(body.questions[0].choices.map((c: { blank?: boolean }) => c.blank)).toEqual([
+          undefined,
+          undefined,
+          undefined,
+          true,
+        ])
+        expect(body.questions[0].typeSetup).toEqual({ minChoices: 2, maxChoices: 3, uniqueChoices: false })
+      })
+    })
+
     describe('multichoice ballot config', () => {
       // The backend derives the dense 0/1 layout for `multichoice` but still maps
       // typeSetup.uniqueChoices onto the on-chain uniqueValues, which the

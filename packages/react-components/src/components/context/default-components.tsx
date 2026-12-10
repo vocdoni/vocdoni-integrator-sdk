@@ -186,6 +186,7 @@ export const defaultComponents: ComponentsDefinition = {
     hasImage: _hasImage,
     canOpenImageModal,
     dataAttrs,
+    hint,
     presentation,
     selectionMode,
     selected,
@@ -195,6 +196,7 @@ export const defaultComponents: ComponentsDefinition = {
     ...props
   }) => {
     const id = `choice-${choice.value}`
+    const hintId = useId()
     const imageSrc = image?.thumbnail ?? image?.default
 
     return (
@@ -203,6 +205,7 @@ export const defaultComponents: ComponentsDefinition = {
         data-presentation={presentation}
         data-selection-mode={selectionMode}
         data-choice-card={dataAttrs?.['data-choice-card']}
+        data-choice-blank={dataAttrs?.['data-choice-blank']}
         data-layout={dataAttrs?.['data-layout']}
       >
         <input
@@ -213,6 +216,7 @@ export const defaultComponents: ComponentsDefinition = {
           disabled={disabled}
           onChange={(event) => onSelect(event.target.checked)}
           data-choice-control={dataAttrs?.['data-choice-control']}
+          aria-describedby={hint ? hintId : undefined}
         />
         {imageSrc ? (
           <img
@@ -226,6 +230,11 @@ export const defaultComponents: ComponentsDefinition = {
           {label}
         </span>
         <PlainText text={description} />
+        {hint ? (
+          <span id={hintId} hidden>
+            {hint}
+          </span>
+        ) : null}
       </label>
     )
   },
@@ -344,7 +353,7 @@ export const defaultComponents: ComponentsDefinition = {
         <section key={question.title}>
           <h3>{question.title}</h3>
           {question.choices.map((choice) => (
-            <div key={choice.title}>
+            <div key={choice.title} data-blank={choice.blank ? '' : undefined}>
               <strong>{choice.title}</strong>
               {/* Empty for a question whose results could not be decoded. */}
               {choice.votes ? ` ${choice.votes} (${choice.percent})` : null}

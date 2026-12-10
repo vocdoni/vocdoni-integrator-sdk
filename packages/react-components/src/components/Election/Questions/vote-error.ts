@@ -1,4 +1,4 @@
-import { signRefusal } from '@vocdoni/api-client'
+import { ApiErrorCode, isApiError, signRefusal } from '@vocdoni/api-client'
 
 /** One question's failure, as carried by `PartialVoteError.failed`. */
 type FailedQuestion = { questionId: string; error: unknown }
@@ -124,6 +124,8 @@ export const describeVoteError = (error: unknown, t: VoteErrorTranslate): string
   }
   // By name too: an ineligible question turned eligible since the ballot was shown.
   if (error instanceof Error && error.name === 'EligibilityChangedError') return t('errors.vote_eligibility_changed')
+  // The relay refused the ballot itself: the backend's detail names the rule, which the voter cannot act on.
+  if (isApiError(error, ApiErrorCode.InvalidBallot)) return t('errors.invalid_ballot')
   if (isPartialVoteError(error)) {
     const cast = error.succeeded?.length ?? 0
     const failed = error.failed ?? []

@@ -69,6 +69,7 @@ export const QuestionChoice = ({
   value,
   compact,
   dataAttrs,
+  hint,
   selectionMode,
   presentation,
   selected,
@@ -81,6 +82,7 @@ export const QuestionChoice = ({
   value: string
   compact: boolean
   dataAttrs?: { [key: string]: string | undefined }
+  hint?: string
   selectionMode: QuestionSelectionMode
   presentation: QuestionChoicePresentation
   selected: boolean
@@ -98,6 +100,7 @@ export const QuestionChoice = ({
       value={value}
       compact={compact}
       dataAttrs={dataAttrs}
+      hint={hint}
       selectionMode={selectionMode}
       presentation={presentation}
       selected={selected}

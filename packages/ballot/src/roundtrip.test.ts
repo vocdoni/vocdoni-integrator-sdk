@@ -179,3 +179,40 @@ describe('encode ↔ decode round-trip', () => {
     expect(votesOf(election, ballot)).toEqual([[2, 2, 2, 0]])
   })
 })
+
+describe('blank vote round-trip', () => {
+  it('decodes an encoded blank vote back onto the blank row', () => {
+    const question = {
+      type: 'multichoice',
+      choices: [
+        { title: { default: 'A' }, value: 0 },
+        { title: { default: 'B' }, value: 1 },
+        { title: { default: 'C' }, value: 2 },
+        { title: { default: 'Blank' }, value: 3, blank: true },
+      ],
+    }
+    const ballot = encodeQuestionBallot(question, [3])
+    // One voter: each option's field is a one-hot histogram over {0, 1}.
+    const results = ballot.map((cell) => (cell === 1 ? ['0', '1'] : ['1', '0']))
+    const decoded = decodeQuestionResults(question, results)
+    expect(decoded[3]).toEqual({ choice: 3, votes: 1, percentage: 100, blank: true })
+    expect(decoded.slice(0, 3).every((row) => !('blank' in row))).toBe(true)
+  })
+
+  it('flags the blank row by its value, not its position', () => {
+    const question = {
+      type: 'multichoice',
+      choices: [
+        { title: { default: 'A' }, value: 10 },
+        { title: { default: 'B' }, value: 20 },
+        { title: { default: 'Blank' }, value: 5, blank: true },
+      ],
+    }
+    const ballot = encodeQuestionBallot(question, [5])
+    expect(ballot).toEqual([0, 0, 1])
+    const results = ballot.map((cell) => (cell === 1 ? ['0', '1'] : ['1', '0']))
+    const decoded = decodeQuestionResults(question, results)
+    expect(decoded[2]).toEqual({ choice: 5, votes: 1, percentage: 100, blank: true })
+    expect(decoded.slice(0, 2).every((row) => !('blank' in row))).toBe(true)
+  })
+})
