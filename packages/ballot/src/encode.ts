@@ -199,8 +199,8 @@ function encodeApproval(question: Question, selections: number[]): number[] {
  * Throws only when there are more selections than `maxCount`. Fewer than `maxCount` is
  * always allowed: padded with abstain sentinels when the config reserves enough room (the
  * reservation formula `maxValue >= choices.length - 1 + (uniqueChoices ? maxCount : 1)`),
- * otherwise returned short — the vochain accepts it, and a minimum-pick count is the UI's
- * concern (`typeSetup.minChoices`), not the encoder's (there is no on-chain minimum).
+ * otherwise returned short — the vochain accepts it, and a minimum-pick count is enforced by
+ * the client form (`typeSetup.minChoices`) and the relay, not the encoder.
  */
 function encodeMultiChoice(voteType: VoteType, question: Question, selections: number[]): number[] {
   const numChoices = question.choices.length

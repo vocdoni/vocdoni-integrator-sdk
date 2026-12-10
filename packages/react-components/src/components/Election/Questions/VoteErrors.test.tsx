@@ -1,3 +1,4 @@
+import { VocdoniApiError } from '@vocdoni/api-client'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -105,6 +106,18 @@ describe('a failed vote is reported to the voter', () => {
     expect(message).toHaveTextContent('Your vote could not be cast')
     // The chain's reason survives: it is the only account of why it failed.
     expect(message).toHaveTextContent(NOT_STARTED)
+  })
+
+  it("says the ballot broke its question's rules instead of showing the relay detail", async () => {
+    // The relay's 40187 names the rule in its detail; the voter gets the fix to make, not the detail.
+    state.vote = vi
+      .fn()
+      .mockRejectedValue(new VocdoniApiError(400, null, 'ballot does not follow the question\'s rules', 40187))
+    const { container } = render()
+    submit(container)
+
+    expect(await screen.findByText(/doesn't follow the question's rules/)).toBeInTheDocument()
+    expect(screen.queryByText(/could not be cast/)).toBeNull()
   })
 
   it('marks the message as a form-level error, not a field one', async () => {

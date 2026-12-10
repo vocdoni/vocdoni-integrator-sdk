@@ -239,6 +239,12 @@ try {
 }
 ```
 
+The vote relay (`POST /vote` and the all-or-nothing batch `POST /votes`) answers 400 · 40187
+(`ApiErrorCode.InvalidBallot`) when a plaintext ballot breaks its question's rules: a multichoice
+pick count or value out of range, blank combined with another pick, or a singlechoice without exactly
+one known value. The error's detail names the rule. Encrypted (`secretUntilTheEnd`) questions are
+not checked, so the client's own checks still apply.
+
 ### Anonymous census: blind signing
 
 When `process.census.anonymous` is `true`, `sign`/`signBatch` are replaced by

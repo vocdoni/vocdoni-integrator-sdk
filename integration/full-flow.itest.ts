@@ -1,3 +1,4 @@
+import { ApiErrorCode, isApiError } from '@vocdoni/api-client'
 import type { OrgMember, VotingProcessQuestion } from '@vocdoni/api-types'
 import { EphemeralSigner, ProofCA_Type, signBlindCspBallots, VotingClient } from '@vocdoni/api-voting'
 import { decodeQuestionResults, encodeQuestionBallot, unsatisfiableQuestionReason } from '@vocdoni/ballot'
@@ -209,7 +210,7 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
             // "A" (0) and "C" (2) encode to the dense 0/1 vector [1, 0, 1].
             // 4 voters all pick A and C: A = 4, B = 0, C = 4.
             { title: 'Pick options', choices: [0, 2], tally: [VOTERS.length, 0, VOTERS.length] },
-            // A blank-only ballot under minChoices 2: the chain has no minimum pick count.
+            // A blank-only ballot passes minChoices 2: the relay exempts it and the chain's minimum cost is 1.
             { title: 'Pick options (with blank)', choices: [3], tally: [0, 0, 0, VOTERS.length] },
           ],
           body: {
@@ -603,6 +604,42 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
       // read (saas-backend#599) — the fully-public voter path.
       const nullifiers = new Set<string>()
       const questionCount = processes.reduce((n, p) => n + p.questions.length, 0)
+
+      // The encoder cannot build these ballots, so they are hand-built. They come from
+      // members outside VOTERS who never vote validly: the tallies below then also prove
+      // neither refusal was counted.
+      const multi = processes.find((p) => p.label === 'multi-choice')!
+      const blankQuestion = multi.questions.find((q) => q.title?.default === 'Pick options (with blank)')!
+      const refusals = [
+        { memberNumber: '5', choices: [0, 1, 0, 1], reason: 'blank marked with another pick' },
+        { memberNumber: '6', choices: [1, 0, 0, 0], reason: 'one pick under minChoices 2' },
+      ]
+      for (const { memberNumber, choices, reason } of refusals) {
+        const auth = await voterClient.elections.authStep0(multi.draftId, { memberNumber })
+        const signer = new EphemeralSigner()
+        const { signatures } = await voterClient.elections.signBatch(multi.draftId, {
+          authToken: auth.authToken!,
+          ballots: [{ upstreamId: blankQuestion.upstreamId!, address: signer.address }],
+        })
+        const sign = signatures.find((s) => s.upstreamId === blankQuestion.upstreamId)
+        expect(sign?.signature, `no CSP signature for the refusal (${reason})`).toBeTruthy()
+
+        let refusal: unknown
+        try {
+          await voting.vote({
+            processId: blankQuestion.upstreamId!,
+            choices,
+            chainId: chainId!,
+            signer,
+            cspSignature: sign!.signature!,
+            cspWeight: sign!.weight,
+          })
+        } catch (err) {
+          refusal = err
+        }
+        expect(isApiError(refusal, ApiErrorCode.InvalidBallot), `relay accepted a ballot: ${reason}`).toBe(true)
+        step(`6a. relay refused a plaintext ballot (${reason}) with 40187`)
+      }
       for (const memberNumber of VOTERS) {
         for (const p of processes) {
           const auth = await voterClient.elections.authStep0(p.draftId, { memberNumber })

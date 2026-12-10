@@ -156,9 +156,10 @@ refused outright — a ranking fills the whole ballot, so rank per question inst
   repeated value `choices.length` when `uniqueChoices` is `false`, or distinct ascending
   values `choices.length, choices.length + 1, …` when `uniqueChoices` is `true` — but only when
   the election reserves enough room (`maxValue >= choices.length - 1 + (uniqueChoices ?
-  maxCount : 1)`). With no reserved room the ballot is sent **short**: the vochain enforces
-  only the upper bound, and the legacy SDK sends short ballots unpadded. A minimum pick count
-  is the UI's job (`typeSetup.minChoices`), not the encoder's. On the way back,
+  maxCount : 1)`). With no reserved room the ballot is sent **short**: the vochain enforces only
+  its published bounds, and the legacy SDK sends short ballots unpadded. A minimum pick count
+  is enforced by the client form (`typeSetup.minChoices`) and by the relay on plaintext ballots,
+  not by the encoder. On the way back,
   `decodeResults` **unifies** all sentinel columns into a single trailing
   `{ choice: 'abstain', … }` bucket per multichoice question. That bucket is always present
   for multichoice; when the protocol reserves no headroom the matrix has no sentinel column
