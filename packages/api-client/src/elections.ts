@@ -89,6 +89,17 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
   if (nonBlank === 0) {
     throw new Error(`Question ${index}: a blank choice needs at least one other choice`)
   }
+  // An encrypted ballot can't be checked at the relay, so nothing would keep blank exclusive.
+  if (question.secretUntilTheEnd) {
+    throw new Error(`Question ${index}: a secretUntilTheEnd question cannot have a blank choice`)
+  }
+  if (choices[choices.length - 1]?.blank !== true) {
+    throw new Error(`Question ${index}: the blank choice must be the last choice`)
+  }
+  const blankValue = blanks[0].value ?? 0
+  if (choices.some((choice) => choice.blank !== true && (choice.value ?? 0) === blankValue)) {
+    throw new Error(`Question ${index}: the blank choice's value must not repeat another choice's value`)
+  }
   // An unbounded multichoice would let a ballot mark blank together with every other choice.
   if (question.type === 'multichoice' && !question.typeSetup?.maxChoices) {
     throw new Error(`Question ${index}: a multichoice with a blank choice needs typeSetup.maxChoices`)
