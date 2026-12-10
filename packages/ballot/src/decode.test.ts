@@ -587,48 +587,6 @@ describe('blank choice decoding', () => {
     expect(decoded[3]).toMatchObject({ choice: 3, votes: 1, blank: true })
   })
 
-  it('shows one blank row for a blank group and counts a blank voter once', () => {
-    const question = {
-      type: 'multichoice',
-      choices: [
-        { title: { default: 'A' }, value: 0 },
-        { title: { default: 'B' }, value: 1 },
-        { title: { default: 'C' }, value: 2 },
-        { title: { default: 'Blank' }, value: 3, blank: true },
-        { title: { default: 'Blank' }, value: 4, blank: true },
-      ],
-    }
-    const decoded = decodeQuestionResults(question, [
-      ['4', '0'],
-      ['4', '0'],
-      ['4', '0'],
-      ['0', '4'],
-      ['0', '4'],
-    ])
-    expect(decoded).toEqual([
-      { choice: 0, votes: 0, percentage: 0 },
-      { choice: 1, votes: 0, percentage: 0 },
-      { choice: 2, votes: 0, percentage: 0 },
-      { choice: 3, votes: 4, percentage: 100, blank: true },
-    ])
-  })
-
-  it('keeps every row of a single-choice question with two blank choices', () => {
-    const question = {
-      type: 'singlechoice',
-      choices: [
-        { title: { default: 'A' }, value: 0 },
-        { title: { default: 'Blank' }, value: 1, blank: true },
-        { title: { default: 'C' }, value: 2 },
-        { title: { default: 'Blank' }, value: 3, blank: true },
-      ],
-    }
-    const decoded = decodeQuestionResults(question, [['0', '3', '1', '2']])
-    expect(decoded.map((row) => row.choice)).toEqual([0, 1, 2, 3])
-    expect(decoded.map((row) => row.votes)).toEqual([0, 3, 1, 2])
-    expect(decoded.filter((row) => 'blank' in row).map((row) => row.choice)).toEqual([1])
-  })
-
   it('never flags a row on a pick-slot question', () => {
     const question = {
       type: 'multichoice',

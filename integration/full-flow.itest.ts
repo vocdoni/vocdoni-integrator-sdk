@@ -101,18 +101,6 @@ const specFor = (p: ProcessSpec, questionId: string) => {
   return spec
 }
 
-/**
- * The blank group the backend returns for a multichoice question created with one blank
- * choice: K = max(minChoices, 1) = 2 trailing blank fields, values 3 and 4 here.
- */
-const expectBlankGroup = (choices: Array<{ value: number; blank?: boolean }>, label: string) => {
-  expect(choices.map((c) => c.value), `${label} lost the blank group`).toEqual([0, 1, 2, 3, 4])
-  expect(
-    choices.filter((c) => c.blank === true).map((c) => c.value),
-    `${label} blank group is not the two trailing fields`,
-  ).toEqual([3, 4])
-}
-
 suite('full election lifecycle (live — creates an org, processes and votes)', () => {
   it(
     'runs the whole organizer→voter flow and resolves a nullifier per vote',
@@ -222,7 +210,7 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
             // "A" (0) and "C" (2) encode to the dense 0/1 vector [1, 0, 1].
             // 4 voters all pick A and C: A = 4, B = 0, C = 4.
             { title: 'Pick options', choices: [0, 2], tally: [VOTERS.length, 0, VOTERS.length] },
-            // A blank vote marks the whole two-field blank group, so it meets minChoices 2 too.
+            // A blank-only ballot passes minChoices 2: the relay exempts it and the chain's minimum cost is 1.
             { title: 'Pick options (with blank)', choices: [3], tally: [0, 0, 0, VOTERS.length] },
           ],
           body: {
@@ -468,10 +456,6 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
         for (const q of info.questions) {
           expect(q.upstreamId, `${d.label} question has no upstreamId`).toMatch(/^[0-9a-f]{64}$/i)
         }
-        // The manager read carries the whole blank group, not the one choice that was sent.
-        for (const q of info.questions.filter((q) => q.title?.default === 'Pick options (with blank)')) {
-          expectBlankGroup(q.choices, `${d.label} manager read`)
-        }
         step(
           `5. process published — ${d.label} → ${info.questions.map((q) => q.upstreamId).join(', ')}`,
         )
@@ -627,9 +611,8 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
       const multi = processes.find((p) => p.label === 'multi-choice')!
       const blankQuestion = multi.questions.find((q) => q.title?.default === 'Pick options (with blank)')!
       const refusals = [
-        { memberNumber: '5', choices: [0, 1, 0, 1, 1], reason: 'blank group marked with another pick' },
-        { memberNumber: '6', choices: [1, 0, 0, 0, 0], reason: 'one pick under minChoices 2' },
-        { memberNumber: '7', choices: [0, 0, 0, 1, 0], reason: 'only one of the two blank fields' },
+        { memberNumber: '5', choices: [0, 1, 0, 1], reason: 'blank marked with another pick' },
+        { memberNumber: '6', choices: [1, 0, 0, 0], reason: 'one pick under minChoices 2' },
       ]
       for (const { memberNumber, choices, reason } of refusals) {
         const auth = await voterClient.elections.authStep0(multi.draftId, { memberNumber })
@@ -833,18 +816,17 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
             ).toEqual(specFor(p, q.questionId).tally)
 
             // The raw matrix and tally run first: they prove the chain counted the blank-only
-            // ballot in every field of its group even on a backend that drops the flag (needs saas-backend#963).
+            // ballot in its own row even on a backend that drops the flag (needs saas-backend#963).
             if (question!.title?.default === 'Pick options (with blank)') {
               expect(q.results, 'blank-only ballot: raw matrix differs').toEqual([
                 [String(VOTES_PER_QUESTION), '0'],
                 [String(VOTES_PER_QUESTION), '0'],
                 [String(VOTES_PER_QUESTION), '0'],
                 ['0', String(VOTES_PER_QUESTION)],
-                ['0', String(VOTES_PER_QUESTION)],
               ])
-              expectBlankGroup(question!.choices, 'published question')
-              // The hidden copy (value 4) is folded into the visible blank row, not listed.
-              expect(decoded.map((row) => row.choice), 'decode lists a hidden blank copy').toEqual([0, 1, 2, 3])
+              expect(question!.choices.find((c) => c.value === 3)?.blank, 'published question lost the blank flag').toBe(
+                true,
+              )
               expect(decoded.find((row) => row.choice === 3), 'decoded blank row is not flagged').toMatchObject({
                 blank: true,
               })
@@ -924,7 +906,7 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
             VOTES_PER_QUESTION,
           )
           if (q.title?.default === 'Pick options (with blank)') {
-            expectBlankGroup(q.choices, `${p.label} public read`)
+            expect(q.choices.find((c) => c.value === 3)?.blank, `${p.label} public read lost the blank flag`).toBe(true)
           }
           if (p.secret) continue
           const expected = specFor(p, q.id).tally
@@ -947,7 +929,9 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
             `${p.label} / "${q.title?.default}" question-read tally differs from /results`,
           ).toEqual(expected)
           if (q.title?.default === 'Pick options (with blank)') {
-            expectBlankGroup(pubQ.choices, `${p.label} question read`)
+            expect(pubQ.choices.find((c) => c.value === 3)?.blank, `${p.label} question read lost the blank flag`).toBe(
+              true,
+            )
           }
         }
         step(`7. live results verified — ${p.label} (${VOTES_PER_QUESTION} votes per question)`)

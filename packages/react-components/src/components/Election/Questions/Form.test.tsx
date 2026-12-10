@@ -1,5 +1,4 @@
 import { renderHook, waitFor } from '@testing-library/react'
-import { encodeQuestionSelections } from '@vocdoni/ballot'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { makeProcess } from '../../../test-utils'
@@ -16,11 +15,6 @@ vi.mock('@vocdoni/react-providers', () => ({
 vi.mock('../../../confirm/useConfirm', () => ({
   useConfirm: () => ({ confirm: () => Promise.resolve(state.confirmResult) }),
 }))
-// Spies on the encoder, keeping its behaviour: the selections it is handed are the contract.
-vi.mock('@vocdoni/ballot', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@vocdoni/ballot')>()
-  return { ...actual, encodeQuestionSelections: vi.fn(actual.encodeQuestionSelections) }
-})
 
 import { I18nextProvider } from 'react-i18next'
 import { lockedQuestionNotice, QuestionsFormProvider, useQuestionsForm } from './Form'
@@ -96,7 +90,7 @@ describe('QuestionsFormProvider vote payload', () => {
     expect(state.vote).toHaveBeenCalledWith([[2, 0, 1]])
   })
 
-  it('multichoice with a blank group: a blank pick sets every blank field', async () => {
+  it('multichoice with a blank choice: the blank value alone encodes as its own column', async () => {
     const { result } = setup(
       makeProcess({
         questions: [
@@ -108,41 +102,14 @@ describe('QuestionsFormProvider vote payload', () => {
               { title: 'B', value: 1 },
               { title: 'C', value: 2 },
               { title: 'Blank', value: 3, blank: true },
-              { title: 'Blank', value: 4, blank: true },
             ],
-            ballotProtocol: { maxCount: 5, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+            ballotProtocol: { maxCount: 4, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
           },
         ],
       }),
     )
-    // The form only offers the first blank value; the encoder gets the whole group.
-    const encode = vi.mocked(encodeQuestionSelections)
-    encode.mockClear()
     await result.current.vote({ '0': ['3'] })
-    expect(encode).toHaveBeenCalledWith(expect.anything(), [3, 4])
-    expect(state.vote).toHaveBeenCalledWith([[0, 0, 0, 1, 1]])
-  })
-
-  it('single-choice blank: the encoder gets the blank value alone', async () => {
-    const encode = vi.mocked(encodeQuestionSelections)
-    encode.mockClear()
-    const { result } = setup(
-      makeProcess({
-        questions: [
-          {
-            title: 'Q1',
-            type: 'singlechoice',
-            choices: [
-              { title: 'A', value: 0 },
-              { title: 'Blank', value: 1, blank: true },
-            ],
-            ballotProtocol: { maxCount: 1, maxValue: 1, uniqueValues: false, costExponent: 1, maxTotalCost: 1 },
-          },
-        ],
-      }),
-    )
-    await result.current.vote({ '0': '1' })
-    expect(encode).toHaveBeenCalledWith(expect.anything(), [1])
+    expect(state.vote).toHaveBeenCalledWith([[0, 0, 0, 1]])
   })
 
   it('multichoice (abstain): unfilled slots padded with the abstain sentinel', async () => {

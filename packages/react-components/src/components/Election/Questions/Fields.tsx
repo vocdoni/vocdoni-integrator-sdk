@@ -282,10 +282,6 @@ const MultiChoice = ({
   const disabled = status !== 'ONGOING' || !isAbleToVote
   // A blank vote stands alone: picking it replaces the selection, and it is exempt from the min.
   const blankValue = question.choices.find((choice) => choice.blank === true)?.value.toString()
-  // A blank group reads as one choice to the voter, so only its first value is offered.
-  const visibleChoices = question.choices.filter(
-    (choice) => choice.blank !== true || choice.value.toString() === blankValue
-  )
 
   return (
     <Controller
@@ -314,7 +310,7 @@ const MultiChoice = ({
 
         return (
           <>
-            {visibleChoices.map((choice: Choice) => {
+            {question.choices.map((choice: Choice) => {
               const value = choice.value.toString()
               const isBlank = value === blankValue
               const maxSelected = !isBlank && otherPicks.length >= maxCount && !currentValues.includes(value)

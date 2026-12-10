@@ -241,8 +241,8 @@ try {
 
 The vote relay (`POST /vote` and the all-or-nothing batch `POST /votes`) answers 400 · 40187
 (`ApiErrorCode.InvalidBallot`) when a plaintext ballot breaks its question's rules: a multichoice
-pick count or value out of range, a blank vote that mixes with another pick or marks only some of the
-blank group (K fields, see `references/voting.md`), or a singlechoice without exactly one known value. The error's detail names the rule. Encrypted (`secretUntilTheEnd`) questions are
+pick count or value out of range, blank combined with another pick, or a singlechoice without exactly
+one known value. The error's detail names the rule. Encrypted (`secretUntilTheEnd`) questions are
 not checked, so the client's own checks still apply.
 
 ### Anonymous census: blind signing
@@ -372,13 +372,8 @@ const draftId = await client.elections.create({
       // throw on a raw ballotProtocol whose uniqueValues cannot be satisfied.
       // A ranked ballot uses a ballotProtocol instead. See references/voting.md.
       // A choice with blank: true is the explicit blank vote (needs saas-backend#963; older
-      // backends drop the flag). Send one, last (singlechoice takes exactly one): multichoice
-      // expands it to K = max(minChoices, 1) blank fields and reads return all K, so echoing
-      // that group back on update is fine.
-      // Named types only, never with openValue, never the only choice; a multichoice needs
-      // maxChoices <= the non-blank choices. The blank value must not repeat another choice's
-      // value; on a secretUntilTheEnd question a multichoice needs minChoices <= 1; and a
-      // multichoice with a blank group caps at 64 fields (non-blank + K).
+      // backends drop the flag). One per question, named types only, never with openValue,
+      // never the only choice, and a multichoice needs maxChoices <= the non-blank choices.
       type: 'singlechoice',
       choices: [{ title: 'No', value: 0 }, { title: 'Yes', value: 1 }],
     },

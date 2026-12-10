@@ -183,8 +183,7 @@ maintainer's `/integration` comment can.
    size, and — for cleartext questions — the **decoded per-choice tally**
    matches the expected result exactly (a secret question's matrix stays hidden
    until key reveal). The multi-choice process also has a blank-only question:
-   its blank group reads back as two flagged fields, the decoded tally shows one
-   blank row with `blank: true`, and the relay refuses ballots that mark only part of the group.
+   its `blank` choice reads back flagged, and the decoded row carries `blank: true`.
 
 ### Why decoded tallies, not just `voteCount`
 

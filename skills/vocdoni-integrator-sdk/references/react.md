@@ -503,11 +503,10 @@ throwing — they use `tryInferQuestionBallotType` from `@vocdoni/ballot` and:
 Custom slots receiving `ElectionResultChoice` should handle the empty `votes`/`percent`.
 Code of your own that runs at render time should use `tryInferQuestionBallotType` too.
 
-**Blank choice.** A question's blank choices (see `references/voting.md`) are one group. `<ElectionQuestions />`
-shows one Blank card for the group (the first blank choice); ticking it replaces the other picks and marks
-every field of the group, and the card (single-choice too) carries `data-choice-blank`. Ticking another choice drops it.
-`<ElectionResults />` shows one blank row, marked `ElectionResultChoice.blank: true` and rendered with `data-blank`;
-the group's hidden copies are not listed and the percentages count each blank voter once.
+**Blank choice.** A question's `blank` choice (see `references/voting.md`) is marked
+`ElectionResultChoice.blank: true` in `<ElectionResults />`; the default slot renders that row with
+`data-blank`. In `<ElectionQuestions />` a multichoice blank replaces the other picks when ticked,
+is exempt from `minChoices`, and its card (single-choice too) carries `data-choice-blank`. Ticking another choice drops it.
 The blank card gets `hint` set to `vote.blank_exclusive` (it clears the other choices); a custom `QuestionChoice`
 slot should expose it through `aria-describedby` on its control.
 

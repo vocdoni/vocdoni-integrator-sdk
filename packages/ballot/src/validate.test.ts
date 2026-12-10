@@ -202,31 +202,6 @@ describe('validateSelections blank vote', () => {
   })
 })
 
-describe('validateSelections blank vote group', () => {
-  const groupQuestion = {
-    title: { default: 'Question 0' },
-    choices: [
-      { title: { default: 'A' }, value: 0 },
-      { title: { default: 'B' }, value: 1 },
-      { title: { default: 'Blank' }, value: 2, blank: true },
-      { title: { default: 'Blank' }, value: 3, blank: true },
-    ],
-  }
-  const dense: Pick<Election, 'questions' | 'voteType'> = {
-    voteType: { maxCount: 2, maxValue: 1, maxVoteOverwrites: 0, costExponent: 1, uniqueChoices: false, costFromWeight: false },
-    questions: [groupQuestion],
-  }
-
-  it('accepts the visible blank, or any of the group, alone', () => {
-    expect(() => validateSelections(dense, [[2]])).not.toThrow()
-    expect(() => validateSelections(dense, [[2, 3]])).not.toThrow()
-  })
-
-  it('refuses a blank value mixed with another pick', () => {
-    expect(() => validateSelections(dense, [[0, 3]])).toThrow(/Question 0: a blank vote must be the blank choice alone/)
-  })
-})
-
 describe('validateSelections blank vote on a pick-slot election', () => {
   it('refuses a blank choice on a pick-slot election', () => {
     const election: Pick<Election, 'questions' | 'voteType'> = {

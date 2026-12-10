@@ -300,12 +300,9 @@ export interface Choice {
    */
   openValue?: boolean
   /**
-   * The explicit blank-vote choice: an active vote, not an empty ballot. Singlechoice or
-   * multichoice only, never with `openValue`. Clients send one trailing blank choice; on
-   * multichoice the backend expands it to K = max(minChoices, 1) trailing blank choices, and
-   * reads return the whole group; clients show the first. A blank vote sets every blank field.
-   * Needs saas-backend#963; older backends drop it silently. A secretUntilTheEnd multichoice
-   * blank needs minChoices <= 1, and a multichoice blank group counts toward 64 fields.
+   * The explicit blank-vote choice: an active vote, not an empty ballot.
+   * Singlechoice or multichoice only, at most one per question, never with `openValue`.
+   * Needs saas-backend#963; older backends drop it silently.
    */
   blank?: boolean
 }

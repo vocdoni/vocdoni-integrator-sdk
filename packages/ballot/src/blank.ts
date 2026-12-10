@@ -10,31 +10,22 @@ type BlankQuestion = {
   choices: Choice[]
 }
 
-/**
- * The question's blank-vote choices, in order. A dense multichoice carries a group of them:
- * the first is the visible one, the rest are hidden copies the backend adds so a blank vote
- * marks every field it costs (see {@link blankChoice}).
- */
-export function blankChoices(question: { choices: Choice[] }): Choice[] {
-  return question.choices.filter((choice) => choice.blank === true)
-}
-
-/** The question's visible blank-vote choice (the first of its group), or undefined when it has none. */
+/** The question's explicit blank-vote choice, or undefined when it has none. */
 export function blankChoice(question: { choices: Choice[] }): Choice | undefined {
-  return blankChoices(question)[0]
+  return question.choices.find((choice) => choice.blank === true)
 }
 
 /**
- * True when `selections` are only blank values: the visible blank alone, or any of the group,
- * and nothing else. A blank vote is a real vote, so callers skip the minChoices check for it.
+ * True when `selections` is exactly the blank choice and nothing else. A blank vote is a
+ * real vote, so callers skip the minChoices check for it.
  */
 export function isBlankSelection(question: { choices: Choice[] }, selections: number[]): boolean {
-  const values = blankChoices(question).map((choice) => choice.value)
-  return selections.length > 0 && selections.every((value) => values.includes(value))
+  const blank = blankChoice(question)
+  return blank !== undefined && selections.length === 1 && selections[0] === blank.value
 }
 
 /**
- * Why a question's blank choices cannot be encoded, or undefined when they can (or there are
+ * Why a question's blank choice cannot be encoded, or undefined when it can (or there is
  * none). The layout is the question's own, so a dense multichoice reads as approval.
  */
 export function blankChoiceReason(question: BlankQuestion): string | undefined {
@@ -42,15 +33,13 @@ export function blankChoiceReason(question: BlankQuestion): string | undefined {
 }
 
 /**
- * Why `selections` cannot be a blank vote because they mix a blank value with another pick,
- * or undefined. The chain records what a ballot holds, so a blank plus any other pick would
- * count as a vote for that pick too.
+ * Why `selections` cannot be a blank vote because they mix the blank choice with another
+ * pick, or undefined. The chain records what a ballot holds, so a blank plus any other
+ * pick would count as a vote for that pick too.
  */
 export function blankSelectionReason(question: { choices: Choice[] }, selections: number[]): string | undefined {
-  const values = blankChoices(question).map((choice) => choice.value)
-  const hasBlank = selections.some((value) => values.includes(value))
-  const hasOther = selections.some((value) => !values.includes(value))
-  if (hasBlank && hasOther) {
+  const blank = blankChoice(question)
+  if (blank !== undefined && selections.length > 1 && selections.includes(blank.value)) {
     return 'a blank vote must be the blank choice alone'
   }
   return undefined
@@ -82,17 +71,10 @@ function questionLayout(question: BlankQuestion): BallotType | undefined {
 }
 
 function blankQuestionReason(question: { choices: Choice[] }, layout: BallotType | undefined): string | undefined {
-  const blanks = blankChoices(question)
+  const blanks = question.choices.filter((choice) => choice.blank === true)
   if (blanks.length === 0) return undefined
-  if (blanks.some((choice) => choice.openValue)) return 'a blank choice cannot also be the openValue choice'
-  // The group sits at the end, so the backend's expansion and a read's echo of it line up.
-  const tail = question.choices.slice(question.choices.length - blanks.length)
-  if (!tail.every((choice) => choice.blank === true)) {
-    return 'blank choices must be a trailing contiguous group, at the end of the choices'
-  }
-  if (layout === BallotType.SingleChoice && blanks.length > 1) {
-    return 'a single-choice question has exactly one blank choice'
-  }
+  if (blanks.length > 1) return 'a question may have at most one blank choice'
+  if (blanks[0].openValue) return 'a blank choice cannot also be the openValue choice'
 
   // Only single-choice and dense (approval) layouts give the blank field a plain 0/1 or
   // one-of-N meaning. Election-level MultiChoice is always pick-slot, as dense resolves to Approval.

@@ -1,5 +1,5 @@
 import { act, fireEvent, waitFor } from '@testing-library/react'
-import { encodeQuestionSelections, questionSelectionRange } from '@vocdoni/ballot'
+import { questionSelectionRange } from '@vocdoni/ballot'
 import type { ReactNode } from 'react'
 import { FormProvider, useForm } from 'react-hook-form'
 import { describe, expect, it, vi } from 'vitest'
@@ -22,11 +22,6 @@ vi.mock('@vocdoni/react-providers', () => ({
 vi.mock('../../../confirm/useConfirm', () => ({
   useConfirm: () => ({ confirm: () => Promise.resolve(true) }),
 }))
-// Spies on the encoder, keeping its behaviour: the selections it is handed are the contract.
-vi.mock('@vocdoni/ballot', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@vocdoni/ballot')>()
-  return { ...actual, encodeQuestionSelections: vi.fn(actual.encodeQuestionSelections) }
-})
 
 import { ElectionQuestion } from './Fields'
 import { QuestionsFormProvider, useQuestionsForm } from './Form'
@@ -302,8 +297,7 @@ describe('the default choice slots keep component props off the DOM', () => {
 })
 
 describe('multichoice with a blank choice', () => {
-  // Dense multichoice: min is 2, and a blank vote is the lone pick of the blank group. The
-  // backend expands one blank choice into K = minChoices blank choices, so both are here.
+  // Dense multichoice: min is 2, but a blank vote is the lone pick of the blank value.
   const blankQuestion = {
     title: 'Q1',
     type: 'multichoice',
@@ -312,9 +306,8 @@ describe('multichoice with a blank choice', () => {
       { title: 'B', value: 1 },
       { title: 'C', value: 2 },
       { title: 'Blank', value: 3, blank: true },
-      { title: 'Blank', value: 4, blank: true },
     ],
-    ballotProtocol: { maxCount: 5, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+    ballotProtocol: { maxCount: 4, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
   }
 
   // The real default slots and the questions form, so the clicks are the voter's.
@@ -354,11 +347,6 @@ describe('multichoice with a blank choice', () => {
     expect(marked[0].textContent).toContain('Blank')
   })
 
-  it('offers the blank group as one card: the first blank only', () => {
-    const { boxes } = renderBlankQuestion()
-    expect(boxes().map((box) => box.value)).toEqual(['0', '1', '2', '3'])
-  })
-
   it('describes the blank choice as clearing the other picks, and the other choices with none', () => {
     const { boxes } = renderBlankQuestion()
     const describedBy = boxes()[3].getAttribute('aria-describedby')
@@ -375,8 +363,6 @@ describe('multichoice with a blank choice', () => {
       questions: [{ ...election.questions[0], typeSetup: { minChoices: 2, maxChoices: 3, uniqueChoices: false } }],
     }
     state.vote = vi.fn().mockResolvedValue('vote-id')
-    const encode = vi.mocked(encodeQuestionSelections)
-    encode.mockClear()
     const { container } = renderWithComponents(<ElectionQuestions />)
     const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
 
@@ -384,9 +370,7 @@ describe('multichoice with a blank choice', () => {
     fireEvent.click(boxes[3])
     fireEvent.submit(container.querySelector('form')!)
 
-    await waitFor(() => expect(state.vote).toHaveBeenCalledWith([[0, 0, 0, 1, 1]]))
-    // Older ballot peers encode each blank field alone, so the group is what they must receive.
-    expect(encode).toHaveBeenCalledWith(expect.anything(), [3, 4])
+    await waitFor(() => expect(state.vote).toHaveBeenCalledWith([[0, 0, 0, 1]]))
   })
 
   it('lets blank stand alone below the min of 2', async () => {
