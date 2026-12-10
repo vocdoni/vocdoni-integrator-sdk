@@ -184,7 +184,7 @@ const {
                  //   @vocdoni/react-providers
   isAbleToVote,  // boolean — connected && isInCensus && !hasVoted && some eligible, open (ONGOING)
                  //   question is not signed yet or pending a re-send
-  vote,          // (encodedBallots: number[][], memos?, { only?: string[] }?) => Promise<string> — per-question ballots
+  vote,          // (encodedBallots: number[][], memos?, { only?: readonly string[] }?) => Promise<string> — per-question ballots
                  //   (with only, just the named question ids are signed and relayed; see "Casting a subset")
                  //   (a pending question's ballot is ignored: its stored tx is re-sent). Only open
                  //   (ONGOING) questions are signed and relayed; the ballots of paused/upcoming/ended
@@ -297,7 +297,7 @@ await auth1('123456')
 
 `vote(encodedBallots, memos?)` takes one pre-encoded `number[]` per question (plus optional per-question memo strings — free-text notes like an open "Other" answer, max 256 UTF-8 bytes each, validated pre-flight; ⚠️ memos ride the envelope in cleartext even for secret questions), casts a separate Vochain vote for each, and returns the first nullifier cast by the call. In `react-components`, registering reserved `memo.{index}` fields (`memo.0`, `memo.1`, …) in the questions form collects memos automatically.
 
-**Casting a subset.** `vote(encodedBallots, memos, { only: questionIds })` (`VoteOptions`, exported from `@vocdoni/react-providers`) signs and relays only the named questions; the rest get no CSP signature, tx, `voteStatus` or `droppedQuestions` entry, and stay answerable by a later call (`hasVoted` stays false until every question is done). `encodedBallots` still has one entry per question: pass `[]` for the others, whose entries and memos are ignored (memos are not even size-checked). `only` must be a non-empty array of this process's question ids, else `vote()` throws before anything is checked or signed; it is copied on entry. A named question that is not signable now (on chain, ineligible, not open, not votable) is handled as without `only`, and when every named one is already on chain `vote()` throws `` Every question named in `only` has already been voted ``, even if an unrelated question is pending (the next call or a connect re-sends it). Otherwise a pending question (stored tx) is re-sent even when it is outside `only`. `useQuestionsForm().vote(values, { only })` throws the same invalid-`only` error before opening the confirmation, instead of showing it as `root.vote`. A 401 refusal never widens the set: both the named-refusal and the re-check paths sign only questions in `only`. Without `only`, nothing changes.
+**Casting a subset.** `vote(encodedBallots, memos, { only: questionIds })` (`VoteOptions`, exported from `@vocdoni/react-providers`) signs and relays only the named questions; the rest get no CSP signature, tx, `voteStatus` or `droppedQuestions` entry, and stay answerable by a later call (`hasVoted` stays false until every question is done). `encodedBallots` still has one entry per question: pass `[]` for the others, whose entries and memos are ignored (memos are not even size-checked). `only` must be a non-empty array of this process's question ids, else `vote()` throws before anything is checked or signed; it is copied on entry. A named question that is not signable now (on chain, ineligible, not open, not votable) is handled as without `only`, and when every named one is already on chain `vote()` throws `QuestionsAlreadyVotedError` (`questions: {questionId}[]`, exported from `@vocdoni/react-providers`), even if an unrelated question is pending. A pending question (stored tx) outside `only` is re-sent only by a call that sends at least one named question; a call that can send none throws first and re-sends nothing (the next call or a connect re-sends it). `useQuestionsForm().vote(values, { only })` throws the same invalid-`only` error before opening the confirmation, instead of showing it as `root.vote`. A 401 refusal never widens the set: both the named-refusal and the re-check paths sign only questions in `only`. Without `only`, nothing changes.
 
 Casting is **phased** so a failure can never half-vote silently:
 
@@ -535,6 +535,7 @@ not open yet, `errors.vote_no_open_questions` for several, and `errors.vote_clos
 open again. A question the check reads not votable for a reason other than those (`zero_weight`, `unavailable`…), or with no reason,
 while its process runs keeps its wire status and reads `errors.vote_not_votable_question` / `errors.vote_not_votable_questions` ("cannot be voted right now"), not the not-open wording.
 Before the start date it reads `UPCOMING` instead; a reason that maps to a status (`paused` → `PAUSED`) keeps that status.
+A `QuestionsAlreadyVotedError` reads `errors.vote_already_voted_question` for one question and `errors.vote_already_voted_questions` for several.
 A `NoEligibleQuestionError` reads `errors.vote_ineligible_question` for one question
 and `errors.vote_ineligible_questions` for several, and an `EligibilityChangedError` reads `errors.vote_eligibility_changed`.
 A sign refusal thrown by `vote()` (read with `signRefusal()`) reads by its reasons: `closed`/`canceled` ballots as closed, `paused`/`not_started`/`not_published`
@@ -585,7 +586,7 @@ if (await fmethods.trigger(indexes)) await vote(fmethods.getValues(), { only })
 ```
 
 Known limits: `PartialVoteError.failed` may name a pending question outside `only`, since
-its stored tx is re-sent with the subset. On an anonymous census a question cast from
+its stored tx is re-sent by a call that sends a named question. On an anonymous census a question cast from
 another device reads `signed`, so `hasVoted` stays false on this one even after every
 question has been cast.
 
