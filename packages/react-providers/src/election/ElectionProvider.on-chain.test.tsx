@@ -3248,6 +3248,35 @@ describe('ElectionProvider — vote() with `only`', () => {
     expect(result.current.hasVoted).toBe(false)
   })
 
+  it('AC6: `only` with every question of the process on chain throws the already-voted error for the named ones', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasVoted: true }), q('q-1', UPSTREAM_B, { hasVoted: true })])
+    mockSignInfo(() => [])
+    const { signCalls, batches } = mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const err = await voteOrError(result, [[0], [1]], ['q-0'])
+    expect(err).toBeInstanceOf(QuestionsAlreadyVotedError)
+    expect(err.questions).toEqual([{ questionId: 'q-0' }])
+    expect(signCalls.count).toBe(0)
+    expect(batches).toHaveLength(0)
+    expect(result.current.hasVoted).toBe(true)
+  })
+
+  it('AC6: without `only`, a process fully on chain still throws the plain already-voted error', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasVoted: true }), q('q-1', UPSTREAM_B, { hasVoted: true })])
+    mockSignInfo(() => [])
+    mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const err = await voteOrError(result, [[0], [1]], undefined)
+    expect(err).not.toBeInstanceOf(QuestionsAlreadyVotedError)
+    expect(err.message).toBe('Every question of this process has already been voted')
+  })
+
   it('AC6: `only` naming an ineligible question throws NoEligibleQuestionError for it alone', async () => {
     useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
     mockCheck(() => [q('q-0', UPSTREAM_A, { canVote: false }), q('q-1', UPSTREAM_B)])

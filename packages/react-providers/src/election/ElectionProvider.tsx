@@ -1187,23 +1187,6 @@ export function ElectionProvider({
       }
 
       const stateOf = (question: Question) => vs.states[question.id]
-      const doneStates = election.questions.map((q) =>
-        doneState(
-          stateOf(q),
-          vs.checked.questions.find((c) => c.questionId === q.id)?.canVote,
-          shownIneligibleRef.current.has(q.id),
-        ),
-      )
-      if (isVoterDone(doneStates)) {
-        if (!staleCast()) setHasVoted(true)
-        throw new Error('Every question of this process has already been voted')
-      }
-      let reused = pendingItems(vs)
-      let open = election.questions.map((question, i) => ({ question, i })).filter(({ question }) => signable(question))
-      if (!staleCast()) setDroppedQuestions(droppedOf(vs))
-      // With `only`, a pending question outside it is re-sent only along with a named one: a call
-      // that sends nothing named must throw before it re-sends anything.
-      const reusedCount = () => (only ? reused.filter(({ question }) => inSet(question)).length : reused.length)
       // Why nothing is left to sign or re-send among the questions this call handles.
       const noWorkError = (state: VoterState): Error => {
         const named = election.questions.filter(inSet)
@@ -1224,6 +1207,24 @@ export function ElectionProvider({
         }
         return new UnconfirmedVoteError(unconfirmed)
       }
+      const doneStates = election.questions.map((q) =>
+        doneState(
+          stateOf(q),
+          vs.checked.questions.find((c) => c.questionId === q.id)?.canVote,
+          shownIneligibleRef.current.has(q.id),
+        ),
+      )
+      if (isVoterDone(doneStates)) {
+        if (!staleCast()) setHasVoted(true)
+        if (only) throw noWorkError(vs)
+        throw new Error('Every question of this process has already been voted')
+      }
+      let reused = pendingItems(vs)
+      let open = election.questions.map((question, i) => ({ question, i })).filter(({ question }) => signable(question))
+      if (!staleCast()) setDroppedQuestions(droppedOf(vs))
+      // With `only`, a pending question outside it is re-sent only along with a named one: a call
+      // that sends nothing named must throw before it re-sends anything.
+      const reusedCount = () => (only ? reused.filter(({ question }) => inSet(question)).length : reused.length)
       if (reusedCount() + open.length === 0) throw noWorkError(vs)
       // Fail before consuming any CSP signature: the batch endpoint hard-caps
       // at 100 envelopes and would reject the whole relay.
