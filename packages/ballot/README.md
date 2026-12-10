@@ -184,9 +184,10 @@ is `maxValue === 1 && !uniqueValues` (one 0/1 field per choice), pick-slot is ev
 `maxCount > 1` multichoice (`uniqueValues: true`, or `maxValue >= 2`). A protocol-less named
 `multichoice` question decodes dense.
 
-A question's blank choice (`blank: true`) gets `blank: true` on its decoded row, for single-choice
-and dense layouts only; the flag follows the choice value, not the row position, and no other row
-carries the key. Pick-slot, ranked, budget and quadratic rows never set it.
+A question's blank choices (`blank: true`) form a trailing group. Only the visible one (the first) keeps a row:
+it gets `blank: true`, for single-choice and dense layouts only, and follows the choice value, not the row position.
+The hidden copies of the group are dropped from the output, and percentages cover the visible rows only, so a
+blank voter counts once. Pick-slot, ranked, budget and quadratic rows never set it.
 
 The budget/quadratic row is a single cell because `maxValue === 0` switches the
 scrutinizer to *discrete aggregation*: it accumulates `Σ amount × weight` into column
@@ -402,16 +403,19 @@ export function castVotingPower(question: QuestionLike, results: string[][] | nu
 // Whether the multichoice abstain row is shown: headroom reserved, or a non-zero count.
 export function isAbstainVisible(question: QuestionLike, abstainVotes: number): boolean
 
-// The question's blank-vote choice (`blank: true`), or undefined when it has none.
+// The question's visible blank-vote choice (the first `blank: true` choice), or undefined when it has none.
 export function blankChoice(question: { choices: Choice[] }): Choice | undefined
 
-// True when `selections` is exactly the blank choice and nothing else. A blank vote is a
-// real vote, so it skips the `minChoices` check.
+// Every blank-vote choice of the question, in order: the visible one, then its hidden copies.
+export function blankChoices(question: { choices: Choice[] }): Choice[]
+
+// True when `selections` are only blank values: the visible blank alone, or any of the group. A blank vote
+// is a real vote, so it skips the `minChoices` check.
 export function isBlankSelection(question: { choices: Choice[] }, selections: number[]): boolean
 
-// Why the question's blank choice cannot be encoded, or undefined when it can (or there is
-// none): a blank needs a single-choice or dense (approval) layout, one blank per question,
-// and must not also be the openValue choice.
+// Why the question's blank choices cannot be encoded, or undefined when they can (or there are none). The
+// blank choices must be a trailing contiguous group; single-choice takes exactly one, a dense (approval)
+// layout any number; a blank choice cannot also be the openValue choice.
 export function blankChoiceReason(question: {
   ballotProtocol?: BallotProtocol
   type?: string

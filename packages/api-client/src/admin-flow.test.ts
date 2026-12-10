@@ -266,7 +266,7 @@ describe('admin / integrator client methods', () => {
         ],
       })
 
-      it('rejects more than one blank choice in a question', async () => {
+      it('rejects two blank choices on a single-choice question', async () => {
         await expect(
           client.elections.create({
             orgAddress: ORG,
@@ -283,7 +283,55 @@ describe('admin / integrator client methods', () => {
               },
             ],
           }),
-        ).rejects.toThrow(/Question 0: a question may have at most one blank choice/)
+        ).rejects.toThrow(/Question 0: a single-choice question has exactly one blank choice/)
+      })
+
+      it('rejects a blank choice that is not in a trailing contiguous group', async () => {
+        await expect(
+          client.elections.create(
+            blankDraft({
+              type: 'multichoice',
+              choices: [
+                { title: 'Yes', value: 0 },
+                { title: 'Blank', value: 1, blank: true },
+                { title: 'No', value: 2 },
+              ],
+              typeSetup: { minChoices: 0, maxChoices: 1, uniqueChoices: false },
+            }),
+          ),
+        ).rejects.toThrow(/Question 0: blank choices must be a trailing contiguous group/)
+      })
+
+      it('accepts one trailing blank choice on a multichoice question', async () => {
+        server.use(http.post(`${BASE_URL}/processes`, () => HttpResponse.json({ processId: 'draft-one-blank' })))
+        await expect(
+          client.elections.create(
+            blankDraft({ type: 'multichoice', typeSetup: { minChoices: 0, maxChoices: 2, uniqueChoices: false } }),
+          ),
+        ).resolves.not.toThrow()
+      })
+
+      it('accepts an echoed trailing blank group on a draft update', async () => {
+        server.use(http.put(`${BASE_URL}/processes/draft-x`, () => HttpResponse.json({})))
+        await expect(
+          client.elections.update('draft-x', {
+            orgAddress: ORG,
+            title: 'Echoed group',
+            questions: [
+              {
+                title: 'Question?',
+                choices: [
+                  { title: 'Yes', value: 0 },
+                  { title: 'No', value: 1 },
+                  { title: 'Blank', value: 2, blank: true },
+                  { title: 'Blank', value: 3, blank: true },
+                ],
+                type: 'multichoice',
+                typeSetup: { minChoices: 0, maxChoices: 2, uniqueChoices: false },
+              },
+            ],
+          }),
+        ).resolves.not.toThrow()
       })
 
       it('rejects a choice that is both blank and openValue', async () => {

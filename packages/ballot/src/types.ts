@@ -59,8 +59,9 @@ export interface DecodedChoiceResult {
   /** The percentage of total votes (0-100), or null if not computable */
   percentage: number | null
   /**
-   * `true` only on the explicit blank choice's row. A crafted ballot marking blank plus other
-   * fields is counted in every row it marks; the chain cannot prevent it.
+   * `true` only on the visible blank choice's row. The hidden copies of a blank group are
+   * dropped from the output, so a blank voter counts once. A crafted ballot marking blank
+   * plus other fields is counted in every row it marks; the chain cannot prevent it.
    */
   blank?: true
 }

@@ -1,6 +1,7 @@
 import type { BallotProtocol, Choice, Election, Question } from '@vocdoni/api-types'
 import { BallotType, type DecodedResults, type DecodedQuestionResults } from './types'
 import { inferBallotType, inferQuestionBallotType, isPickSlotLayout } from './infer'
+import { blankChoice } from './blank'
 
 /**
  * Decode a raw Vocdoni results matrix into per-question / per-choice tallies.
@@ -17,6 +18,7 @@ import { inferBallotType, inferQuestionBallotType, isPickSlotLayout } from './in
  * Every branch returns the same shape (one array per question, one entry per choice)
  * so consumers render all types uniformly. Missing / empty results decode to zeroes
  * rather than throwing, so the returned structure is always fully populated.
+ * A blank group's hidden copies are left out of the rows: only the visible blank choice keeps one.
  */
 export function decodeResults(input: Pick<Election, 'questions' | 'voteType' | 'results'> & { type?: string; meta?: Record<string, unknown> }): DecodedResults {
   const { questions, results } = input
@@ -169,7 +171,16 @@ function toInt(cell: string | undefined): number {
  * is a real vote (single-choice, approval); pick-slot, ranked and budget never flag it.
  */
 function withBlankFlag(question: Question, rows: DecodedQuestionResults): DecodedQuestionResults {
-  return rows.map((row, i) => (question.choices[i]?.blank === true ? { ...row, blank: true } : row))
+  const blankValue = blankChoice(question)?.value
+  return rows.map((row) => (row.choice === blankValue ? { ...row, blank: true } : row))
+}
+
+/**
+ * A hidden copy of the blank group: every blank choice after the visible one. A blank vote
+ * marks the whole group, so each copy repeats the visible count and must not add to it.
+ */
+function isHiddenBlank(question: Question, choice: Choice): boolean {
+  return choice.blank === true && choice !== blankChoice(question)
 }
 
 /**
@@ -177,20 +188,24 @@ function withBlankFlag(question: Question, rows: DecodedQuestionResults): Decode
  *
  * When `abstain` is provided (multichoice), it is included in the denominator and
  * appended as a single `{ choice: 'abstain' }` bucket so choices + abstain share one
- * total. Other ballot types omit it entirely.
+ * total. Other ballot types omit it entirely. Hidden blank copies are dropped from both
+ * the rows and the total.
  */
 function withPercentages(
   question: Question,
   counts: number[],
   abstain?: number
 ): DecodedQuestionResults {
-  const total = counts.reduce((acc, n) => acc + n, 0) + (abstain ?? 0)
+  const shown = question.choices
+    .map((choice, i) => ({ choice, votes: counts[i] }))
+    .filter(({ choice }) => !isHiddenBlank(question, choice))
+  const total = shown.reduce((acc, { votes }) => acc + votes, 0) + (abstain ?? 0)
   const pct = (n: number) => (total > 0 ? (n / total) * 100 : null)
 
-  const results: DecodedQuestionResults = question.choices.map((c, i) => ({
-    choice: c.value,
-    votes: counts[i],
-    percentage: pct(counts[i]),
+  const results: DecodedQuestionResults = shown.map(({ choice, votes }) => ({
+    choice: choice.value,
+    votes,
+    percentage: pct(votes),
   }))
 
   if (abstain !== undefined) {

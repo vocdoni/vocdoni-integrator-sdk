@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { Choice } from '@vocdoni/api-types'
-import { blankChoice, blankChoiceReason, isBlankSelection } from './blank'
+import { blankChoice, blankChoiceReason, blankChoices, blankSelectionReason, isBlankSelection } from './blank'
 
 const choice = (value: number, extra: Partial<Choice> = {}): Choice => ({
   title: { default: `C${value}` },
@@ -8,32 +8,43 @@ const choice = (value: number, extra: Partial<Choice> = {}): Choice => ({
   ...extra,
 })
 
+// A dense multichoice with a blank group of two, as the backend expands K = max(minChoices, 1).
 const dense = {
   type: 'multichoice',
-  choices: [choice(0), choice(1), choice(2), choice(3, { blank: true })],
+  choices: [choice(0), choice(1), choice(2), choice(3, { blank: true }), choice(4, { blank: true })],
 }
 
 const single = {
   type: 'singlechoice',
-  choices: [choice(0), choice(1, { blank: true }), choice(2)],
+  choices: [choice(0), choice(2), choice(1, { blank: true })],
 }
 
-describe('blankChoice', () => {
-  it('returns the explicit blank choice', () => {
+describe('blankChoices and blankChoice', () => {
+  it('returns every blank choice in order', () => {
+    expect(blankChoices(dense).map((c) => c.value)).toEqual([3, 4])
+  })
+
+  it('returns the first blank choice as the visible one', () => {
     expect(blankChoice(dense)?.value).toBe(3)
   })
 
-  it('returns undefined when no choice is blank', () => {
+  it('returns no blank choices, and no visible one, when none is blank', () => {
+    expect(blankChoices({ choices: [choice(0), choice(1)] })).toEqual([])
     expect(blankChoice({ choices: [choice(0), choice(1)] })).toBeUndefined()
   })
 })
 
 describe('isBlankSelection', () => {
-  it('is true only for exactly the blank value', () => {
+  it('is true for the visible blank alone', () => {
     expect(isBlankSelection(dense, [3])).toBe(true)
   })
 
-  it('is false for the blank value combined with another pick', () => {
+  it('is true for any or all of the blank group', () => {
+    expect(isBlankSelection(dense, [4])).toBe(true)
+    expect(isBlankSelection(dense, [3, 4])).toBe(true)
+  })
+
+  it('is false for a blank value combined with another pick', () => {
     expect(isBlankSelection(dense, [0, 3])).toBe(false)
   })
 
@@ -41,6 +52,17 @@ describe('isBlankSelection', () => {
     expect(isBlankSelection(dense, [1])).toBe(false)
     expect(isBlankSelection(dense, [])).toBe(false)
     expect(isBlankSelection({ choices: [choice(0)] }, [0])).toBe(false)
+  })
+})
+
+describe('blankSelectionReason', () => {
+  it('refuses a blank value mixed with another pick', () => {
+    expect(blankSelectionReason(dense, [0, 3])).toMatch(/a blank vote must be the blank choice alone/)
+  })
+
+  it('accepts any selection of the blank group alone', () => {
+    expect(blankSelectionReason(dense, [3, 4])).toBeUndefined()
+    expect(blankSelectionReason(dense, [1, 2])).toBeUndefined()
   })
 })
 
@@ -54,9 +76,21 @@ describe('blankChoiceReason', () => {
     expect(blankChoiceReason(dense)).toBeUndefined()
   })
 
-  it('refuses more than one blank choice', () => {
-    const question = { type: 'singlechoice', choices: [choice(0, { blank: true }), choice(1, { blank: true })] }
-    expect(blankChoiceReason(question)).toMatch(/at most one blank choice/)
+  it('accepts a dense multichoice with a blank group of any size', () => {
+    const question = { type: 'multichoice', choices: [choice(0), choice(1), choice(2, { blank: true }), choice(3, { blank: true }), choice(4, { blank: true })] }
+    expect(blankChoiceReason(question)).toBeUndefined()
+  })
+
+  it('refuses a blank choice that is not in a trailing contiguous group', () => {
+    const middle = { type: 'multichoice', choices: [choice(0), choice(1, { blank: true }), choice(2)] }
+    expect(blankChoiceReason(middle)).toMatch(/trailing contiguous group/)
+    const gapped = { type: 'multichoice', choices: [choice(0, { blank: true }), choice(1), choice(2, { blank: true })] }
+    expect(blankChoiceReason(gapped)).toMatch(/trailing contiguous group/)
+  })
+
+  it('refuses two blank choices on single-choice', () => {
+    const question = { type: 'singlechoice', choices: [choice(0), choice(1, { blank: true }), choice(2, { blank: true })] }
+    expect(blankChoiceReason(question)).toMatch(/single-choice question has exactly one blank choice/)
   })
 
   it('refuses a blank choice that is also the openValue choice', () => {
