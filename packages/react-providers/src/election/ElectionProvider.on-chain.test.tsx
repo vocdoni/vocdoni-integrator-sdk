@@ -3549,6 +3549,17 @@ describe('ElectionProvider — vote() with `only`', () => {
     expect(result.current.voteStatus['q-0']).toBe('failed')
   })
 
+  it('a 401 naming the one question of `only` with a reason that is no status throws it and does not re-send the pending one', async () => {
+    const { result, batches } = await pendingOutsideOnly(() => ({}))
+    refuseWith('sign-batch', { ballots: [{ index: 0, upstreamId: UPSTREAM_B, reason: 'zero_weight' }] })
+
+    const err = await voteOrError(result, [[], [1]], ['q-1'])
+    expect(err).toBeInstanceOf(VocdoniApiError)
+    expect(err.status).toBe(401)
+    expect(batches).toEqual([['cafebabe']])
+    expect(result.current.voteStatus['q-0']).toBe('failed')
+  })
+
   it('a 401 without data whose re-check pauses the one question of `only` does not re-send the pending one outside `only`', async () => {
     let paused = false
     const { result, batches } = await pendingOutsideOnly(() => (paused ? { votableNow: false, reason: 'paused' } : {}))
@@ -3585,11 +3596,21 @@ describe('ElectionProvider — vote() with `only`', () => {
           [NULLIFIER, strip0x(nullifierOf(signed[0]))],
         ),
     })
+    // Holds the relay's answer, so q-0's status can be read while the batch is out.
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    server.use(http.post('http://localhost/votes', () => gate.then(() => undefined)))
     let voteId: string | undefined
     // A readonly tuple type-checks as `only` (inline, `as const` passes even against `string[]`).
     const only = ['q-1'] as const
+    let call: Promise<string | undefined> = Promise.resolve(undefined)
+    act(() => {
+      call = result.current.vote([[], [1]], undefined, { only })
+    })
+    await waitFor(() => expect(result.current.voteStatus['q-0']).toBe('submitting'))
+    release()
     await act(async () => {
-      voteId = await result.current.vote([[], [1]], undefined, { only })
+      voteId = await call
     })
     const q1Id = strip0x(nullifierOf(signed[0]))
     expect(batches).toEqual([['cafebabe'], ['cafebabe', expect.any(String)]])
