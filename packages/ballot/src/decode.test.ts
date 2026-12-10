@@ -613,6 +613,22 @@ describe('blank choice decoding', () => {
     ])
   })
 
+  it('keeps every row of a single-choice question with two blank choices', () => {
+    const question = {
+      type: 'singlechoice',
+      choices: [
+        { title: { default: 'A' }, value: 0 },
+        { title: { default: 'Blank' }, value: 1, blank: true },
+        { title: { default: 'C' }, value: 2 },
+        { title: { default: 'Blank' }, value: 3, blank: true },
+      ],
+    }
+    const decoded = decodeQuestionResults(question, [['0', '3', '1', '2']])
+    expect(decoded.map((row) => row.choice)).toEqual([0, 1, 2, 3])
+    expect(decoded.map((row) => row.votes)).toEqual([0, 3, 1, 2])
+    expect(decoded.filter((row) => 'blank' in row).map((row) => row.choice)).toEqual([1])
+  })
+
   it('never flags a row on a pick-slot question', () => {
     const question = {
       type: 'multichoice',

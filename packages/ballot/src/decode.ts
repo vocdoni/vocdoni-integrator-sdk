@@ -15,10 +15,9 @@ import { blankChoice } from './blank'
  * collapses into a per-choice tally depends on the ballot type — see the branches
  * below. See the vocdoni-ballot-protocol spec for the full model.
  *
- * Every branch returns the same shape (one array per question, one entry per choice)
- * so consumers render all types uniformly. Missing / empty results decode to zeroes
- * rather than throwing, so the returned structure is always fully populated.
- * A blank group's hidden copies are left out of the rows: only the visible blank choice keeps one.
+ * Every branch returns the same shape (one array per question, one entry per choice, except
+ * a blank group's hidden copies) so consumers render all types uniformly. Missing / empty
+ * results decode to zeroes rather than throwing, so the returned structure is always populated.
  */
 export function decodeResults(input: Pick<Election, 'questions' | 'voteType' | 'results'> & { type?: string; meta?: Record<string, unknown> }): DecodedResults {
   const { questions, results } = input
@@ -63,8 +62,11 @@ function decodeQuestion(
       // option's *position* in choices (that's how encode lays out the dense vector),
       // NOT its choice.value — those differ when values are non-contiguous. The approval
       // count for an option is the number of voters who put 1 → results[optionIndex][1].
-      const counts = question.choices.map((_c, i) => toInt((results[i] ?? [])[1]))
-      return withBlankFlag(question, withPercentages(question, counts))
+      // A blank group's hidden copies repeat the visible count, so they leave the rows and the total.
+      const visible = question.choices.flatMap((choice, i) => (isHiddenBlank(question, choice) ? [] : [i]))
+      const counts = visible.map((i) => toInt((results[i] ?? [])[1]))
+      const shown = { ...question, choices: visible.map((i) => question.choices[i]) }
+      return withBlankFlag(question, withPercentages(shown, counts))
     }
 
     case BallotType.MultiChoice: {
@@ -188,24 +190,21 @@ function isHiddenBlank(question: Question, choice: Choice): boolean {
  *
  * When `abstain` is provided (multichoice), it is included in the denominator and
  * appended as a single `{ choice: 'abstain' }` bucket so choices + abstain share one
- * total. Other ballot types omit it entirely. Hidden blank copies are dropped from both
- * the rows and the total.
+ * total. Other ballot types omit it entirely. Callers drop a blank group's hidden copies
+ * from `question.choices` and `counts` first (see the approval branch).
  */
 function withPercentages(
   question: Question,
   counts: number[],
   abstain?: number
 ): DecodedQuestionResults {
-  const shown = question.choices
-    .map((choice, i) => ({ choice, votes: counts[i] }))
-    .filter(({ choice }) => !isHiddenBlank(question, choice))
-  const total = shown.reduce((acc, { votes }) => acc + votes, 0) + (abstain ?? 0)
+  const total = counts.reduce((acc, n) => acc + n, 0) + (abstain ?? 0)
   const pct = (n: number) => (total > 0 ? (n / total) * 100 : null)
 
-  const results: DecodedQuestionResults = shown.map(({ choice, votes }) => ({
-    choice: choice.value,
-    votes,
-    percentage: pct(votes),
+  const results: DecodedQuestionResults = question.choices.map((c, i) => ({
+    choice: c.value,
+    votes: counts[i],
+    percentage: pct(counts[i]),
   }))
 
   if (abstain !== undefined) {
