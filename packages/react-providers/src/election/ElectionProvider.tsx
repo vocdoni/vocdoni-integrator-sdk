@@ -92,9 +92,11 @@ export type DroppedQuestion = { questionId: string; reason?: ProcessQuestionStat
 
 /** Options of {@link ElectionContextValue.vote}. */
 export interface VoteOptions {
-  /** Ids of the questions this call sends. The rest get no CSP signature, no tx and no
-   *  voteStatus/droppedQuestions entry, and stay answerable. A pending question outside `only` is re-sent
-   *  only by a call that sends a named one; a call that can send none throws first and re-sends nothing. */
+  /** Ids of the questions this call sends. An open question outside `only` gets no CSP signature, tx,
+   *  voteStatus entry (a previous one is cleared) or droppedQuestions entry, and stays answerable; the others
+   *  keep their usual status. A pending question outside `only` is re-sent (`submitting`) only by a call that
+   *  sends a named one, else the call throws first. If that re-send fails after the named ones landed, `vote()`
+   *  throws PartialVoteError: read its `succeeded` (or `voteIds`) to see whether the named ones landed. */
   only?: readonly string[]
 }
 
