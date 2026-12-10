@@ -117,6 +117,11 @@ export const describeVoteError = (error: unknown, t: VoteErrorTranslate): string
     const { questions = [] } = error as Error & { questions?: Array<{ questionId: string }> }
     return t(questions.length > 1 ? 'errors.vote_ineligible_questions' : 'errors.vote_ineligible_question')
   }
+  // By name too: every question named in `only` is already on chain.
+  if (error instanceof Error && error.name === 'QuestionsAlreadyVotedError') {
+    const { questions = [] } = error as Error & { questions?: Array<{ questionId: string }> }
+    return t(questions.length > 1 ? 'errors.vote_already_voted_questions' : 'errors.vote_already_voted_question')
+  }
   // By name too: an ineligible question turned eligible since the ballot was shown.
   if (error instanceof Error && error.name === 'EligibilityChangedError') return t('errors.vote_eligibility_changed')
   if (isPartialVoteError(error)) {

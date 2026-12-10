@@ -474,6 +474,24 @@ describe('a question the voter is not eligible for (ineligible)', () => {
     expect(await screen.findByText(text)).toBeInTheDocument()
   })
 
+  it.each([
+    ['one question', [{ questionId: 'q-1' }], 'You have already voted on this question.'],
+    [
+      'several questions',
+      [{ questionId: 'q-0' }, { questionId: 'q-1' }],
+      'You have already voted on these questions.',
+    ],
+  ])('words a QuestionsAlreadyVotedError for %s', async (_case, questions, text) => {
+    // The message differs from the translation: the mapping must be by name.
+    const error = new Error('Every question named in `only` has already been voted') as Error & { questions: unknown }
+    error.name = 'QuestionsAlreadyVotedError'
+    error.questions = questions
+    state.vote = vi.fn().mockRejectedValue(error)
+    const { container } = render(twoQuestions)
+    submit(container, ['A', 'C'])
+    expect(await screen.findByText(text)).toBeInTheDocument()
+  })
+
   it('words an EligibilityChangedError', async () => {
     // The message differs from the translation: the mapping must be by name.
     const error = new Error('boom')

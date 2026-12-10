@@ -132,6 +132,28 @@ describe('QuestionsFormProvider vote payload', () => {
     expect(state.vote).toHaveBeenCalledWith([[1], []], undefined, { only: ['q-0'] })
   })
 
+  it('with `only`, shows the translated already-voted sentence when the provider throws it', async () => {
+    const { result } = setup(makeProcess({ questions: twoQuestions }))
+    const error = new Error('Every question named in `only` has already been voted') as Error & { questions: unknown }
+    error.name = 'QuestionsAlreadyVotedError'
+    error.questions = [{ questionId: 'q-0' }]
+    state.vote.mockRejectedValue(error)
+    await expect(result.current.vote({ '0': '1', '1': '' }, { only: ['q-0'] })).resolves.toBe(false)
+    await waitFor(() =>
+      expect(result.current.fmethods.formState.errors.root?.vote?.message).toBe(
+        'You have already voted on this question.'
+      )
+    )
+  })
+
+  it('accepts a readonly `only`', async () => {
+    const { result } = setup(makeProcess({ questions: twoQuestions }))
+    // Hoisted: an inline `as const` also type-checks against `string[]`.
+    const only = ['q-0'] as const
+    await result.current.vote({ '0': '1', '1': '' }, { only })
+    expect(state.vote).toHaveBeenCalledWith([[1], []], undefined, { only: ['q-0'] })
+  })
+
   it.each([
     ['a non-array', null],
     ['an empty array', []],
