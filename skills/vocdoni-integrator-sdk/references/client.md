@@ -252,7 +252,8 @@ The vote relay (`POST /vote` and the all-or-nothing batch `POST /votes`) answers
 (`ApiErrorCode.InvalidBallot`) when a plaintext ballot breaks its question's rules: a multichoice
 pick count or value out of range, blank combined with another pick, or a singlechoice without exactly
 one known value. The error's detail names the rule. Encrypted (`secretUntilTheEnd`) questions are
-not checked, so the client's own checks still apply.
+not checked, so the client's own checks still apply (and a blank vote there marks a whole blank
+group to meet `minChoices`, see `references/voting.md`).
 
 ### Anonymous census: blind signing
 
@@ -383,12 +384,16 @@ const draftId = await client.elections.create({
       // A choice with blank: true is the explicit blank vote (needs saas-backend#963; older
       // backends drop the flag). One per question, named types only, never with openValue,
       // never the only choice, and a multichoice needs maxChoices <= the non-blank choices. Its value
-      // must be unique, and a secretUntilTheEnd multichoice can't have one.
+      // must be unique. On a secretUntilTheEnd multichoice it becomes a group, see below.
       type: 'singlechoice',
       choices: [{ title: 'No', value: 0 }, { title: 'Yes', value: 1 }],
     },
   ],
 })
+
+// Blank on a secretUntilTheEnd multichoice: create/update expand the one blank you send into a
+// trailing group of max(minChoices, 1) blanks and drop that question's ballotProtocol. Reads
+// return the whole group, and sending it back is fine. See "Blank group" in references/voting.md.
 
 // Admin: publish the draft on-chain. Async — returns { jobId } to poll (or
 // { address, status } if already published). publishAndWait does the polling.

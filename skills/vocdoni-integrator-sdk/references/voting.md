@@ -330,15 +330,46 @@ note in `SKILL.md`). Its selection must stand alone:
 - Mixing the blank value with another pick throws. So does a blank on a pick-slot multichoice,
   ranked, budget or quadratic question, or on one whose type is unknown (`blankChoiceReason`).
 - The backend relay enforces `minChoices`/`maxChoices` on plaintext ballots and exempts a blank-only
-  ballot; on chain a question with a blank choice publishes a minimum total cost of 1. A
-  `secretUntilTheEnd` multichoice cannot have a blank choice, since encrypted ballots can't be checked.
+  ballot. The published protocol has no minimum total cost: `minChoices` lives only in `typeSetup`.
 - `decodeQuestionResults` sets `blank: true` on the blank choice's row for single-choice and dense
   layouts. Pick-slot, ranked, budget and quadratic results never set it.
 - The relay refuses a ballot that marks blank together with other fields (40187, see
   `references/client.md`). A crafted ballot that got past it would count in every row it marks.
 
-`blankChoice(question)` and `isBlankSelection(question, selections)` from `@vocdoni/ballot` find the
-blank choice and test for a blank-only selection.
+**Blank group (`secretUntilTheEnd` multichoice).** The relay can't check an encrypted ballot, so a
+blank vote has to satisfy `minChoices` on its own. Such a question carries a trailing group of
+K = `max(typeSetup.minChoices, 1)` choices with `blank: true`, and a blank vote marks all K fields.
+
+Send one blank choice: `elections.create` / `update` expand it into the group (copies of its title,
+values after the highest one) and drop that question's `ballotProtocol`, so the backend derives it
+from `type` + `typeSetup` (`maxCount` counts all K choices). Reads return all K choices with
+`blank: true`; a draft editor can send back what it read, as the group is collapsed and rebuilt for
+the current `minChoices`. K must be ≤ `maxChoices`, and blanks that are not one trailing group throw.
+The backend answers 400 · 40004 to anything but exactly K trailing blanks. On any other question
+(singlechoice, plaintext multichoice) a trailing run of blanks collapses to one and other duplicates throw.
+
+- `encodeQuestionSelections` / `encodeQuestionBallot` / `encodeBallot` expand a blank selection to the
+  whole group: `[firstBlank.value]` is enough. With three choices and K = 2 it gives `[0, 0, 0, 1, 1]`.
+- `decodeQuestionResults` drops the copies: one blank row with the first blank's own count, and
+  percentages count it once.
+- Nothing enforces blank exclusivity here: an encrypted ballot marking blank and another choice
+  counts in both rows. A ballot setting only some of the K fields makes the group's counts differ;
+  the first one is the one reported.
+- More than one blank is valid only as one trailing group on a dense layout (`blankChoiceReason`).
+
+Helpers from `@vocdoni/ballot`:
+
+- `blankChoice(question)`: the (first) blank choice, or `undefined`.
+- `isBlankSelection(question, selections)`: true for a non-empty selection made only of blank values.
+- `blankChoiceGroup(choices)`: `{ start, size, ok }` for the trailing run of blanks; `ok` is false
+  when a blank sits before a non-blank choice, and `start` is `-1` when there is no blank.
+- `withBlankGroup(choices, size)`: the choices with the group laid out for `size` fields (the first
+  blank plus `size - 1` copies with the next values). Throws when the blanks are not one trailing group.
+- `expandBlankSelection(question, selections)`: a blank selection expanded to every blank value;
+  other selections pass through.
+
+`questionSelectionRange`'s dense fallback for `max` (no `maxTotalCost`, no `maxChoices`) counts the
+non-blank choices.
 
 ### Ranked / rated (unique values)
 
