@@ -1,5 +1,18 @@
 # @vocdoni/ballot
 
+## 1.6.0
+
+### Minor Changes
+
+- c4e1b66: Support a blank-vote group: a trailing run of several blank choices on a dense (approval) question, as used by secret-until-the-end multichoice with a minimum. Adds `blankChoiceGroup`, `withBlankGroup` and `expandBlankSelection`; a blank vote sets every field of its group, and decoded results report only the first blank's row, with percentages counting the blank once. `blankChoiceReason` now refuses a blank with `openValue` on any of the blanks, not just the first. `isBlankSelection` now returns true for any non-empty selection made only of blank values, duplicates included; before, it had to be exactly the single blank.
+
+### Patch Changes
+
+- Updated dependencies [7c5a2e9]
+- Updated dependencies [c4e1b66]
+- Updated dependencies [0ac2d75]
+  - @vocdoni/api-types@2.9.0
+
 ## 1.5.0
 
 ### Minor Changes
