@@ -302,8 +302,7 @@ export interface Choice {
   /**
    * The explicit blank-vote choice: an active vote, not an empty ballot. Singlechoice or
    * multichoice only, never with `openValue`. A secret multichoice stores K = max(minChoices, 1)
-   * trailing blanks, built from the one sent; reads return all K (voters and results show the first).
-   * Needs saas-backend#963; older backends drop it silently.
+   * trailing blanks; reads return all K. Needs saas-backend#963; older backends drop it silently.
    */
   blank?: boolean
 }

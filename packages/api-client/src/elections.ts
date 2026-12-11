@@ -73,23 +73,33 @@ function toMultiLang(value: LocalizedInput | undefined): MultiLangString | undef
   return typeof value === 'string' ? { default: value } : value
 }
 
+/** True for a multichoice question whose ballots are encrypted until the end. */
+function isSecretMultichoice(question: VotingProcessQuestionRequest): boolean {
+  return question.type === 'multichoice' && question.secretUntilTheEnd === true
+}
+
 /**
- * Lay a question's blank group out to the count the backend stores: a secret multichoice
- * takes K = max(minChoices, 1) trailing blanks, any other question one. Returns a new object.
- * A secret multichoice drops `ballotProtocol`, since the backend derives it from type and typeSetup.
+ * How many blank choices a question's group stores: K = max(minChoices, 1) on a secret
+ * multichoice, one otherwise. Shared by the rebuild and its checks so the formula can't drift.
+ */
+function blankGroupSize(question: VotingProcessQuestionRequest): number {
+  return isSecretMultichoice(question) ? Math.max(question.typeSetup?.minChoices ?? 0, 1) : 1
+}
+
+/**
+ * Lay a question's blank group out to the count the backend stores, see {@link blankGroupSize}.
+ * Never mutates the input. A secret multichoice drops `ballotProtocol`, which the backend derives.
  */
 function applyBlankGroup(question: VotingProcessQuestionRequest, index: number): VotingProcessQuestionRequest {
   if (!question.choices?.some((choice) => choice.blank === true)) return question
 
-  const secretMulti = question.type === 'multichoice' && question.secretUntilTheEnd === true
-  const size = secretMulti ? Math.max(question.typeSetup?.minChoices ?? 0, 1) : 1
   let choices
   try {
-    choices = withBlankGroup(question.choices, size)
+    choices = withBlankGroup(question.choices, blankGroupSize(question))
   } catch (error) {
     throw new Error(`Question ${index}: ${(error as Error).message}`)
   }
-  if (!secretMulti) return { ...question, choices }
+  if (!isSecretMultichoice(question)) return { ...question, choices }
 
   const { ballotProtocol: _ballotProtocol, ...rest } = question
   return { ...rest, choices }
@@ -98,7 +108,6 @@ function applyBlankGroup(question: VotingProcessQuestionRequest, index: number):
 /**
  * The backend accepts a blank choice only on the singlechoice and multichoice types. A type
  * is required here; a protocol sent alongside it (as a draft read returns) is judged by layout.
- * The count is checked after {@link applyBlankGroup}, so it only fails on a broken group.
  */
 function validateBlankChoice(question: VotingProcessQuestionRequest, index: number): void {
   const choices = question.choices ?? []
@@ -117,15 +126,8 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
   if (nonBlank === 0) {
     throw new Error(`Question ${index}: a blank choice needs at least one other choice`)
   }
-  // A secret multichoice's blank group is K copies, one per voter field, so its count is K.
-  const expected = question.type === 'multichoice' && question.secretUntilTheEnd ? Math.max(question.typeSetup?.minChoices ?? 0, 1) : 1
-  if (blanks.length !== expected) {
-    const detail = expected === 1 ? 'a question may have at most one blank choice' : `the blank group must be ${expected} choices`
-    throw new Error(`Question ${index}: ${detail}`)
-  }
-  const blankValues = blanks.map((choice) => choice.value ?? 0)
-  const plainValues = choices.filter((choice) => choice.blank !== true).map((choice) => choice.value ?? 0)
-  if (new Set(blankValues).size !== blankValues.length || blankValues.some((value) => plainValues.includes(value))) {
+  const blankValue = blanks[0].value ?? 0
+  if (choices.some((choice) => choice.blank !== true && (choice.value ?? 0) === blankValue)) {
     throw new Error(`Question ${index}: the blank choice's value must not repeat another choice's value`)
   }
   // An unbounded multichoice would let a ballot mark blank together with every other choice.
@@ -138,10 +140,9 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
     )
   }
   // A group of K blanks is K fields a single ballot must fill, so it can't outgrow maxChoices.
-  if (question.type === 'multichoice' && question.typeSetup && expected > question.typeSetup.maxChoices) {
-    throw new Error(
-      `Question ${index}: the blank group of ${expected} exceeds typeSetup.maxChoices (${question.typeSetup.maxChoices})`,
-    )
+  const size = blankGroupSize(question)
+  if (question.type === 'multichoice' && question.typeSetup && size > question.typeSetup.maxChoices) {
+    throw new Error(`Question ${index}: the blank group of ${size} exceeds typeSetup.maxChoices (${question.typeSetup.maxChoices})`)
   }
 }
 

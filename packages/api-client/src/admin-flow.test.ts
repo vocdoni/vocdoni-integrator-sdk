@@ -1,4 +1,8 @@
-import type { OrgMember } from '@vocdoni/api-types'
+import type {
+  CreateVotingProcessRequest,
+  OrgMember,
+  VotingProcessQuestionRequest,
+} from '@vocdoni/api-types'
 import { http, HttpResponse } from 'msw'
 import { server } from '../../../mocks/server'
 import { VocdoniApiClient } from './client'
@@ -266,7 +270,7 @@ describe('admin / integrator client methods', () => {
         ],
       })
 
-      const secretMulti = (question: Record<string, unknown>) => ({
+      const multichoiceDraft = (question: Partial<VotingProcessQuestionRequest>): CreateVotingProcessRequest => ({
         orgAddress: ORG,
         title: 'Secret blank',
         questions: [
@@ -298,7 +302,7 @@ describe('admin / integrator client methods', () => {
         )
 
         await client.elections.create(
-          secretMulti({
+          multichoiceDraft({
             ballotProtocol: {
               maxCount: 1,
               maxValue: 1,
@@ -308,7 +312,7 @@ describe('admin / integrator client methods', () => {
               uniqueValues: false,
               costFromWeight: false,
             },
-          }) as any,
+          }),
         )
 
         const choices = body.questions[0].choices
@@ -328,7 +332,7 @@ describe('admin / integrator client methods', () => {
         )
 
         await client.elections.create(
-          secretMulti({ typeSetup: { minChoices, maxChoices: 2, uniqueChoices: false } }) as any,
+          multichoiceDraft({ typeSetup: { minChoices: minChoices as number, maxChoices: 2, uniqueChoices: false } }),
         )
 
         expect(blankFlags(body)).toEqual([undefined, undefined, undefined, true])
@@ -345,7 +349,7 @@ describe('admin / integrator client methods', () => {
 
         await client.elections.update(
           'draft-grow',
-          secretMulti({
+          multichoiceDraft({
             choices: [
               { title: 'Yes', value: 0 },
               { title: 'No', value: 1 },
@@ -355,7 +359,7 @@ describe('admin / integrator client methods', () => {
             ],
             typeSetup: { minChoices: 3, maxChoices: 3, uniqueChoices: false },
             ballotProtocol: { maxCount: 2, maxValue: 1, maxVoteOverwrites: 0, costExponent: 1, maxTotalCost: 0, uniqueValues: false, costFromWeight: false },
-          }) as any,
+          }),
         )
 
         expect(blankFlags(body)).toEqual([undefined, undefined, undefined, true, true, true])
@@ -374,7 +378,7 @@ describe('admin / integrator client methods', () => {
 
         await client.elections.update(
           'draft-shrink',
-          secretMulti({
+          multichoiceDraft({
             choices: [
               { title: 'Yes', value: 0 },
               { title: 'No', value: 1 },
@@ -383,7 +387,7 @@ describe('admin / integrator client methods', () => {
               { title: 'Blank', value: 4, blank: true },
             ],
             typeSetup: { minChoices: 1, maxChoices: 2, uniqueChoices: false },
-          }) as any,
+          }),
         )
 
         expect(blankFlags(body)).toEqual([undefined, undefined, true])
@@ -393,21 +397,21 @@ describe('admin / integrator client methods', () => {
       it('refuses a secret multichoice blank that is not the last choice', async () => {
         await expect(
           client.elections.create(
-            secretMulti({
+            multichoiceDraft({
               choices: [
                 { title: 'Yes', value: 0 },
                 { title: 'Blank', value: 1, blank: true },
                 { title: 'No', value: 2 },
               ],
               typeSetup: { minChoices: 1, maxChoices: 1, uniqueChoices: false },
-            }) as any,
+            }),
           ),
         ).rejects.toThrow(/Question 0: blank choices must be one group at the end of the list/)
       })
 
       it('refuses a secret multichoice whose blank group exceeds maxChoices', async () => {
         await expect(
-          client.elections.create(secretMulti({ typeSetup: { minChoices: 3, maxChoices: 2, uniqueChoices: false } }) as any),
+          client.elections.create(multichoiceDraft({ typeSetup: { minChoices: 3, maxChoices: 2, uniqueChoices: false } })),
         ).rejects.toThrow(/Question 0: the blank group of 3 exceeds typeSetup.maxChoices \(2\)/)
       })
 
@@ -421,7 +425,7 @@ describe('admin / integrator client methods', () => {
         )
 
         await client.elections.create(
-          secretMulti({
+          multichoiceDraft({
             secretUntilTheEnd: false,
             choices: [
               { title: 'Yes', value: 0 },
@@ -431,7 +435,7 @@ describe('admin / integrator client methods', () => {
               { title: 'Blank', value: 4, blank: true },
             ],
             typeSetup: { minChoices: 2, maxChoices: 3, uniqueChoices: false },
-          }) as any,
+          }),
         )
 
         expect(body.questions[0].choices.map((c: { value: number }) => c.value)).toEqual([0, 1, 2, 3])
@@ -440,10 +444,10 @@ describe('admin / integrator client methods', () => {
 
       it('leaves a secret multichoice caller input unmutated', async () => {
         server.use(http.post(`${BASE_URL}/processes`, () => HttpResponse.json({ processId: 'draft-pure' })))
-        const draft = secretMulti({ typeSetup: { minChoices: 2, maxChoices: 2, uniqueChoices: false } })
+        const draft = multichoiceDraft({ typeSetup: { minChoices: 2, maxChoices: 2, uniqueChoices: false } })
         const snapshot = structuredClone(draft)
 
-        await client.elections.create(draft as any)
+        await client.elections.create(draft)
 
         expect(draft).toEqual(snapshot)
       })
