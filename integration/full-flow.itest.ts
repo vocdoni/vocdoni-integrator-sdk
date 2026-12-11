@@ -38,6 +38,8 @@ import { apiKey, makeAdminClient, makeClient } from './helpers'
 //      tallies — the latter is the only thing that proves a vote was actually
 //      counted, since the chain increments voteCount even for ballots the
 //      scrutinizer discards during aggregation
+//   8. ends the secret multichoice-with-blank question and checks its revealed
+//      (RESULTS) decoded tally, the only live proof its sealed ballots counted
 //
 // This is deliberately the ONLY integration suite: anything needing a live
 // backend gets asserted inside this lifecycle (it creates all its own data, so
@@ -65,6 +67,11 @@ interface ProcessSpec {
    */
   questions: VotingProcessQuestion[]
   secret: boolean
+  /**
+   * End the process's questions after the live checks and assert the revealed,
+   * decoded tally — the only proof a secret ballot was counted.
+   */
+  revealTally?: boolean
   /** Anonymous (blind CSP) census — voted through the two-round blind flow. */
   anonymous?: boolean
   /**
@@ -178,6 +185,7 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
       const drafts: Array<{
         label: string
         secret: boolean
+        revealTally?: boolean
         anonymous?: boolean
         choices: number[]
         tally: number[]
@@ -289,11 +297,18 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
           // Voter 1 picks two real choices; the others cast the blank, which sets the whole group.
           label: 'secret multi-choice (with blank)',
           secret: true,
+          revealTally: true,
           choices: [],
-          // Hidden until the encryption keys are revealed — never asserted live.
+          // Hidden until the encryption keys are revealed — checked after the end, not live.
           tally: [],
           perQuestion: [
-            { title: 'Pick options (secret, with blank)', choices: [3], tally: [], byMember: { '1': [0, 2] } },
+            // A and C pick by voter 1 (dense [1, 0, 1]); the three others blank: A = 1, B = 0, C = 1, blank = 3.
+            {
+              title: 'Pick options (secret, with blank)',
+              choices: [3],
+              tally: [1, 0, 1, VOTERS.length - 1],
+              byMember: { '1': [0, 2] },
+            },
           ],
           body: {
             orgAddress,
@@ -624,6 +639,7 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
           draftId,
           questions: info.questions,
           secret: d.secret,
+          revealTally: d.revealTally,
           anonymous: d.anonymous,
           choices: d.choices,
           tally: d.tally,
@@ -985,6 +1001,38 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
           }
         }
         step(`7. live results verified — ${p.label} (${VOTES_PER_QUESTION} votes per question)`)
+      }
+
+      // 8. Revealed tallies. Ending a question (SET_PROCESS_STATUS ENDED) makes the
+      // keykeepers reveal its encryption keys, and the chain then commits the tally
+      // as RESULTS, so the public /results read turns final and decodable.
+      for (const p of processes.filter((x) => x.revealTally)) {
+        for (const q of p.questions) {
+          const { jobId } = await admin.elections.setQuestionStatus(p.draftId, q.id, 'ENDED')
+          await admin.jobs.waitFor(jobId, { timeoutMs: 120000, intervalMs: 2000 })
+        }
+        const revealed = await pollUntil(
+          () => voterClient.elections.getResults(p.draftId),
+          (r) => r.questions.every((q) => q.finalResults === true && (q.results?.length ?? 0) > 0),
+        )
+        expect(revealed.questions.length).toBe(p.questions.length)
+        for (const q of revealed.questions) {
+          expect(q.voteCount, `${p.label} revealed voteCount changed`).toBe(VOTES_PER_QUESTION)
+          const question = p.questions.find((pq) => pq.id === q.questionId)
+          expect(question, `${p.label} revealed results carry unknown question ${q.questionId}`).toBeTruthy()
+          const decoded = decodeQuestionResults(question!, q.results!)
+          // The blank group's trailing copies are not rows: one blank row stands for all of them.
+          expect(
+            decoded.filter((row) => 'blank' in row && row.blank),
+            `${p.label} / "${question!.title?.default}" blank row count`,
+          ).toHaveLength(1)
+          expect(
+            decoded.map((c) => c.votes),
+            `${p.label} / "${question!.title?.default}" revealed tally mismatch ` +
+              `(raw ${JSON.stringify(q.results)})`,
+          ).toEqual(specFor(p, q.questionId).tally)
+        }
+        step(`8. revealed tally verified — ${p.label}`)
       }
 
       step(`done — ${nullifiers.size} votes cast across ${questionCount} on-chain processes`)

@@ -186,6 +186,12 @@ maintainer's `/integration` comment can.
    matches the expected result exactly (a secret question's matrix stays hidden
    until key reveal). The multi-choice process also has a blank-only question:
    its `blank` choice reads back flagged, and the decoded row carries `blank: true`.
+9. Reveal the secret multichoice-with-blank process: `setQuestionStatus(…, 'ENDED')`
+   on each question, waiting for the job. The keykeepers then reveal the keys and
+   the chain commits the tally as `RESULTS`; poll `getResults` (public) until every
+   question reads `finalResults: true` with a matrix, then assert the decoded tally
+   (voter 1 picked A and C, the other three cast the blank: A = 1, B = 0, C = 1,
+   blank = 3) and exactly one blank row, the blank group's copies not shown.
 
 ### Why decoded tallies, not just `voteCount`
 
