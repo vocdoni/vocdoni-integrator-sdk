@@ -1015,6 +1015,11 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
           () => voterClient.elections.getResults(p.draftId),
           (r) => r.questions.every((q) => q.finalResults === true && (q.results?.length ?? 0) > 0),
         )
+        // pollUntil returns its last read at the deadline, so a reveal that never came must fail here.
+        expect(
+          revealed.questions.every((q) => q.finalResults === true && (q.results?.length ?? 0) > 0),
+          `${p.label} secret results not revealed in time`,
+        ).toBe(true)
         expect(revealed.questions.length).toBe(p.questions.length)
         for (const q of revealed.questions) {
           expect(q.voteCount, `${p.label} revealed voteCount changed`).toBe(VOTES_PER_QUESTION)
@@ -1026,6 +1031,14 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
             decoded.filter((row) => 'blank' in row && row.blank),
             `${p.label} / "${question!.title?.default}" blank row count`,
           ).toHaveLength(1)
+          // The decoder hides the copies, so check their raw fields: each blank field counts the blank voters.
+          question!.choices.forEach((choice, field) => {
+            if (choice.blank !== true) return
+            expect(
+              Number(q.results![field]?.[1]),
+              `${p.label} / "${question!.title?.default}" raw count of blank field ${field}`,
+            ).toBe(VOTERS.length - 1)
+          })
           expect(
             decoded.map((c) => c.votes),
             `${p.label} / "${question!.title?.default}" revealed tally mismatch ` +
