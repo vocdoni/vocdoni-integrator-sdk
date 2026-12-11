@@ -345,7 +345,7 @@ values after the highest one) and drop that question's `ballotProtocol`, so the 
 from `type` + `typeSetup` (`maxCount` counts all K choices). Reads return all K choices with
 `blank: true`; a draft editor can send back what it read, as the group is collapsed and rebuilt for
 the current `minChoices`. K must be ≤ `maxChoices`, and blanks that are not one trailing group throw.
-The backend answers 400 · 40004 to anything but exactly K trailing blanks. On any other question
+The backend answers 400 · 40037 to anything but exactly K trailing blanks. On any other question
 (singlechoice, plaintext multichoice) a trailing run of blanks collapses to one and other duplicates throw.
 
 - `encodeQuestionSelections` / `encodeQuestionBallot` / `encodeBallot` expand a blank selection to the
