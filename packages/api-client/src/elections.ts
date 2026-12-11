@@ -8,6 +8,7 @@ import type {
   BlindSignRequest,
   BlindSignResponse,
   CheckMembershipRequest,
+  Choice,
   ConsumedAddressRequest,
   CreateVotingProcessRequest,
   CreateVotingProcessResponse,
@@ -49,6 +50,7 @@ import {
   blankChoiceReason,
   uncastableChoicesReason,
   unsatisfiableQuestionReason,
+  blankChoiceGroup,
   withBlankGroup,
 } from '@vocdoni/ballot'
 import type { UpFetch } from 'up-fetch'
@@ -87,15 +89,29 @@ function blankGroupSize(question: VotingProcessQuestionRequest): number {
 }
 
 /**
+ * True when the trailing blank run is one blank echoed back: every copy repeats the first
+ * blank's title, so it is a draft editor's copy and not a second option the voter meant.
+ */
+function isEchoedBlankGroup(choices: Choice[]): boolean {
+  const { start, ok } = blankChoiceGroup(choices)
+  if (!ok) return false
+  const title = JSON.stringify(choices[start].title)
+  return choices.slice(start + 1).every((choice) => JSON.stringify(choice.title) === title)
+}
+
+/**
  * Lay a question's blank group out to the count the backend stores, see {@link blankGroupSize}.
  * Never mutates the input. A secret multichoice drops `ballotProtocol`, which the backend derives.
  */
 function applyBlankGroup(question: VotingProcessQuestionRequest, index: number): VotingProcessQuestionRequest {
-  if (!question.choices?.some((choice) => choice.blank === true)) return question
+  const sent = question.choices ?? []
+  if (!sent.some((choice) => choice.blank === true)) return question
+  // Only an echoed copy collapses on a single blank question; any other extra blank is refused as sent.
+  if (!isSecretMultichoice(question) && !isEchoedBlankGroup(sent)) return question
 
   let choices
   try {
-    choices = withBlankGroup(question.choices, blankGroupSize(question))
+    choices = withBlankGroup(sent, blankGroupSize(question))
   } catch (error) {
     throw new Error(`Question ${index}: ${(error as Error).message}`)
   }
@@ -117,6 +133,10 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
   const namedType = question.type === 'singlechoice' || question.type === 'multichoice'
   if (!namedType) {
     throw new Error(`Question ${index}: a blank choice requires type 'singlechoice' or 'multichoice'`)
+  }
+  // Only a secret multichoice stores several blanks; any other extra blank is a second option.
+  if (blanks.length > 1 && !isSecretMultichoice(question)) {
+    throw new Error(`Question ${index}: a question may have at most one blank choice`)
   }
   // Shared with the ballot encoder. Legacy pick-slot metadata is refused even where the backend
   // derives a dense layout, since the encoder may read the published question as pick-slot.

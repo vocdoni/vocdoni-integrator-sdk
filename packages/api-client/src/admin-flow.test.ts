@@ -490,10 +490,30 @@ describe('admin / integrator client methods', () => {
               },
             ],
           }),
-        ).rejects.toThrow(/Question 0: blank choices must be one group at the end of the list/)
+        ).rejects.toThrow(/Question 0: a question may have at most one blank choice/)
       })
 
-      it('collapses a trailing duplicate blank pair in a single-choice question to one blank', async () => {
+      it('refuses a trailing blank pair with different titles on a single-choice question', async () => {
+        await expect(
+          client.elections.create({
+            orgAddress: ORG,
+            title: 'Two blanks',
+            questions: [
+              {
+                title: 'Question?',
+                choices: [
+                  { title: 'Yes', value: 0 },
+                  { title: 'Blank', value: 1, blank: true },
+                  { title: 'Blank too', value: 2, blank: true },
+                ],
+                type: 'singlechoice',
+              },
+            ],
+          }),
+        ).rejects.toThrow(/Question 0: a question may have at most one blank choice/)
+      })
+
+      it('collapses a trailing blank pair echoed with the same title on a single-choice question to one blank', async () => {
         let body: any
         server.use(
           http.post(`${BASE_URL}/processes`, async ({ request }) => {
@@ -511,7 +531,7 @@ describe('admin / integrator client methods', () => {
               choices: [
                 { title: 'Yes', value: 0 },
                 { title: 'Blank', value: 1, blank: true },
-                { title: 'Blank too', value: 2, blank: true },
+                { title: 'Blank', value: 2, blank: true },
               ],
               type: 'singlechoice',
             },
