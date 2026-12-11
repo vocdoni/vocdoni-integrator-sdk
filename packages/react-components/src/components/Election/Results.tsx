@@ -7,6 +7,7 @@ import { linkifyIpfs } from '../shared/ipfs'
 import { useReactComponentsLocalize } from '../../i18n/localize'
 import { useElection } from '@vocdoni/react-providers'
 import { resolveTitle } from '../../election/normalized'
+import { visibleChoices } from './Questions/visible-choices'
 
 const formatPercent = (pct: number | null) => (pct ?? 0).toFixed(1) + '%'
 
@@ -58,7 +59,7 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
     if (tryInferQuestionBallotType(question) === undefined) {
       return {
         title,
-        choices: question.choices.map((choice) => ({
+        choices: visibleChoices(question.choices).map((choice) => ({
           title: resolveTitle(choice.title),
           votes: '',
           percent: '',
@@ -71,6 +72,10 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
     const rawResults = resultsByQuestionId.get(question.id)?.results ?? []
     const decoded = decodeQuestionResults(question, rawResults)
     const choiceByValue = new Map(question.choices.map((choice) => [choice.value, choice]))
+    // Copies of a blank group are not options: the decoder drops them, but an older peer may not.
+    const hiddenValues = new Set(
+      question.choices.filter((choice) => !visibleChoices(question.choices).includes(choice)).map((c) => c.value)
+    )
 
     return {
       title,
@@ -78,6 +83,7 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
         // Same rule as ballot's isAbstainVisible, inlined while the ballot peer range
         // still admits releases without it.
         .filter((row) => row.choice !== 'abstain' || row.votes > 0 || questionReservesAbstain(question))
+        .filter((row) => row.choice === 'abstain' || !hiddenValues.has(row.choice))
         .map((row) => {
           if (row.choice === 'abstain') {
             return {

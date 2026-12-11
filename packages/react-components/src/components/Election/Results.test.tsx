@@ -258,6 +258,34 @@ describe('ElectionResults', () => {
     expect(choices[0]).not.toHaveProperty('blank')
   })
 
+  it('shows a blank group as one row with the first blank row count', () => {
+    state.election = makeProcess({
+      questions: [
+        {
+          title: 'Q1',
+          type: 'multichoice',
+          choices: [
+            { title: 'A', value: 0 },
+            { title: 'B', value: 1 },
+            { title: 'C', value: 2 },
+            { title: 'Blank', value: 3, blank: true },
+            { title: 'Blank', value: 4, blank: true },
+          ],
+          ballotProtocol: { maxCount: 5, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+        },
+      ],
+    })
+    state.status = 'RESULTS'
+    state.results = makeResults([{ results: [['4', '0'], ['4', '0'], ['4', '0'], ['0', '4'], ['0', '4']] }])
+    renderWithComponents(<ElectionResults />, slots)
+
+    const choices = captured.questions[0].choices
+    expect(choices).toHaveLength(4)
+    expect(choices.map((c: any) => c.votes)).toEqual(['0', '0', '0', '4'])
+    expect(choices.filter((c: any) => c.blank)).toHaveLength(1)
+    expect(choices[3]).toMatchObject({ title: 'Blank', blank: true, votes: '4' })
+  })
+
   it('marks the blank choice on a question whose ballot type cannot be inferred', () => {
     // Same legacy shape as UninferableQuestion.test: no type, no protocol.
     const election = makeProcess({

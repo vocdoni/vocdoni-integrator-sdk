@@ -311,8 +311,8 @@ describe('multichoice with a blank choice', () => {
   }
 
   // The real default slots and the questions form, so the clicks are the voter's.
-  function renderBlankQuestion() {
-    const election = makeProcess({ questions: [blankQuestion] })
+  function renderBlankQuestion(source = blankQuestion) {
+    const election = makeProcess({ questions: [source] })
     state.election = election
     // The dense layout reads its minimum from typeSetup, which makeProcess does not carry.
     const question = { ...election.questions[0], typeSetup: { minChoices: 2, maxChoices: 3, uniqueChoices: false } }
@@ -394,6 +394,44 @@ describe('multichoice with a blank choice', () => {
     fireEvent.click(boxes()[0])
     expect(picked()).toEqual(['0'])
     expect(await isValid()).toBe(false)
+  })
+
+  describe('with a blank group of two', () => {
+    // The trailing copy is what the ballot package adds for a minChoices of 2.
+    const groupQuestion = {
+      ...blankQuestion,
+      choices: [...blankQuestion.choices, { title: 'Blank', value: 4, blank: true }],
+      ballotProtocol: { maxCount: 5, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+    }
+
+    it('shows the group as one blank option', () => {
+      const { container, boxes } = renderBlankQuestion(groupQuestion)
+      expect(container.querySelectorAll('[data-choice-blank]')).toHaveLength(1)
+      expect(boxes()).toHaveLength(4)
+    })
+
+    it('lets the blank group stand alone below the min of 2', async () => {
+      const { boxes, picked, isValid } = renderBlankQuestion(groupQuestion)
+      fireEvent.click(boxes()[3])
+      expect(picked()).toEqual(['3'])
+      expect(await isValid()).toBe(true)
+    })
+
+    it('sends both blank fields when the one blank option is ticked', async () => {
+      const election = makeProcess({ questions: [groupQuestion] })
+      state.election = {
+        ...election,
+        questions: [{ ...election.questions[0], typeSetup: { minChoices: 2, maxChoices: 3, uniqueChoices: false } }],
+      }
+      state.vote = vi.fn().mockResolvedValue('vote-id')
+      const { container } = renderWithComponents(<ElectionQuestions />)
+      const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+
+      fireEvent.click(boxes[3])
+      fireEvent.submit(container.querySelector('form')!)
+
+      await waitFor(() => expect(state.vote).toHaveBeenCalledWith([[0, 0, 0, 1, 1]]))
+    })
   })
 
   it('keeps blank enabled once every other choice is picked', () => {

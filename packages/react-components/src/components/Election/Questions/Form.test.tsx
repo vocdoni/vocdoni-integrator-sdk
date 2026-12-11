@@ -274,6 +274,32 @@ describe('QuestionsFormProvider vote payload', () => {
       error.mockRestore()
     })
 
+    it('does not refuse a dense blank group as unvotable', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { result } = setup(
+        makeProcess({
+          questions: [
+            {
+              title: 'Q1',
+              type: 'multichoice',
+              choices: [
+                { title: 'A', value: 0 },
+                { title: 'B', value: 1 },
+                { title: 'C', value: 2 },
+                { title: 'Blank', value: 3, blank: true },
+                { title: 'Blank', value: 4, blank: true },
+              ],
+              ballotProtocol: { maxCount: 5, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+            },
+          ],
+        }),
+      )
+      await result.current.vote({ '0': ['3'] })
+      expect(state.vote).toHaveBeenCalledWith([[0, 0, 0, 1, 1]])
+      expect(error).not.toHaveBeenCalled()
+      error.mockRestore()
+    })
+
     it('shows the encoder detail, not the not-votable message, when a valid blank is ticked with another pick', async () => {
       // Dense layout: the blank choice is encodable, so the refusal is the voter's own pick mix.
       const dense = [
