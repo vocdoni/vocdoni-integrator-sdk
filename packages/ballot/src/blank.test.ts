@@ -131,6 +131,12 @@ describe('withBlankGroup', () => {
     expect(withBlankGroup(choices, 2).map((c) => c.value)).toEqual([0, 5, 6])
   })
 
+  it('does not turn a copy into NaN when a choice has no value', () => {
+    const valueless = { title: { default: 'Blank' }, blank: true } as unknown as Choice
+    const copies = withBlankGroup([choice(0), choice(1), valueless], 2)
+    expect(copies[3].value).toBe(2)
+  })
+
   it('is idempotent on its own output', () => {
     const once = withBlankGroup([...real, blank], 3)
     expect(withBlankGroup(once, 3)).toEqual(once)

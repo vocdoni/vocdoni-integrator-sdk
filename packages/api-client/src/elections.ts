@@ -1,5 +1,6 @@
 import type {
   AuthChallengeRequest,
+  BallotProtocol,
   AuthRequest,
   AuthResendRequest,
   AuthResponse,
@@ -88,26 +89,57 @@ function blankGroupSize(question: VotingProcessQuestionRequest): number {
   return isSecretMultichoice(question) ? Math.max(question.typeSetup?.minChoices ?? 0, 1) : 1
 }
 
+/** The choice's title as a language map, so `'Blank'` and `{ default: 'Blank' }` compare equal. */
+function titleKey(choice: Choice): string {
+  return JSON.stringify(toMultiLang(choice.title))
+}
+
 /**
- * True when the trailing blank run is one blank echoed back: every copy repeats the first
- * blank's title, so it is a draft editor's copy and not a second option the voter meant.
+ * True when the trailing blank run is one blank echoed back, not a second option: its extras repeat
+ * the first blank's title, or they are the copies {@link withBlankGroup} makes after the first blank
+ * was renamed. A lone extra only counts by title, since its value alone proves nothing.
  */
 function isEchoedBlankGroup(choices: Choice[]): boolean {
   const { start, ok } = blankChoiceGroup(choices)
   if (!ok) return false
-  const title = JSON.stringify(choices[start].title)
-  return choices.slice(start + 1).every((choice) => JSON.stringify(choice.title) === title)
+  const extras = choices.slice(start + 1)
+  if (extras.every((choice) => titleKey(choice) === titleKey(choices[start]))) return true
+  if (extras.length < 2 || extras.some((choice) => titleKey(choice) !== titleKey(extras[0]))) return false
+  // The copies count on from the highest value among the real choices and the first blank.
+  const top = Math.max(choices[start].value ?? 0, ...choices.slice(0, start).map((choice) => choice.value ?? 0))
+  return extras.every((choice, i) => (choice.value ?? 0) === top + i + 1)
+}
+
+/**
+ * True when a secret multichoice's protocol is the one its type and typeSetup derive, so dropping it
+ * loses nothing. maxCount is not compared, as the group's K changes it.
+ */
+function isTypeDerivedProtocol(protocol: BallotProtocol, typeSetup: VotingProcessQuestionRequest['typeSetup']): boolean {
+  const totalCostMatches =
+    !protocol.maxTotalCost || !typeSetup?.maxChoices || protocol.maxTotalCost === typeSetup.maxChoices
+  return (
+    protocol.maxValue === 1 &&
+    protocol.costExponent === 1 &&
+    !protocol.costFromWeight &&
+    !protocol.uniqueValues &&
+    protocol.maxVoteOverwrites === 0 &&
+    totalCostMatches
+  )
 }
 
 /**
  * Lay a question's blank group out to the count the backend stores, see {@link blankGroupSize}.
- * Never mutates the input. A secret multichoice drops `ballotProtocol`, which the backend derives.
+ * Never mutates the input. A secret multichoice drops `ballotProtocol` only when type and typeSetup
+ * derive it, and throws on one they can't express.
  */
 function applyBlankGroup(question: VotingProcessQuestionRequest, index: number): VotingProcessQuestionRequest {
   const sent = question.choices ?? []
   if (!sent.some((choice) => choice.blank === true)) return question
-  // Only an echoed copy collapses on a single blank question; any other extra blank is refused as sent.
-  if (!isSecretMultichoice(question) && !isEchoedBlankGroup(sent)) return question
+  // A second blank that isn't a copy of the first is left as sent, for validation to refuse. A lone
+  // misplaced blank on a secret multichoice still reaches withBlankGroup, which names the misplacement.
+  if (!isEchoedBlankGroup(sent) && (!isSecretMultichoice(question) || blankChoiceGroup(sent).size > 1)) {
+    return question
+  }
 
   let choices
   try {
@@ -115,9 +147,21 @@ function applyBlankGroup(question: VotingProcessQuestionRequest, index: number):
   } catch (error) {
     throw new Error(`Question ${index}: ${(error as Error).message}`)
   }
-  if (!isSecretMultichoice(question)) return { ...question, choices }
 
-  const { ballotProtocol: _ballotProtocol, ...rest } = question
+  if (!isSecretMultichoice(question)) {
+    // A collapse leaves an echoed protocol counting the old copies, which the backend refuses.
+    const collapsed = choices.length !== sent.length
+    if (!collapsed || !question.type) return { ...question, choices }
+    const { ballotProtocol: _ballotProtocol, ...rest } = question
+    return { ...rest, choices }
+  }
+
+  const { ballotProtocol, ...rest } = question
+  if (ballotProtocol && !isTypeDerivedProtocol(ballotProtocol, question.typeSetup)) {
+    throw new Error(
+      `Question ${index}: a secretUntilTheEnd multichoice question with a blank choice takes its ballot from type and typeSetup; remove ballotProtocol`,
+    )
+  }
   return { ...rest, choices }
 }
 
@@ -134,8 +178,8 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
   if (!namedType) {
     throw new Error(`Question ${index}: a blank choice requires type 'singlechoice' or 'multichoice'`)
   }
-  // Only a secret multichoice stores several blanks; any other extra blank is a second option.
-  if (blanks.length > 1 && !isSecretMultichoice(question)) {
+  // Only a secret multichoice stores several blanks, and only as its echoed group; any other is a second option.
+  if (blanks.length > 1 && (!isSecretMultichoice(question) || !isEchoedBlankGroup(choices))) {
     throw new Error(`Question ${index}: a question may have at most one blank choice`)
   }
   // Shared with the ballot encoder. Legacy pick-slot metadata is refused even where the backend

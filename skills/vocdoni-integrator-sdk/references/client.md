@@ -382,7 +382,7 @@ const draftId = await client.elections.create({
       // throw on a raw ballotProtocol whose uniqueValues cannot be satisfied.
       // A ranked ballot uses a ballotProtocol instead. See references/voting.md.
       // A choice with blank: true is the explicit blank vote (needs saas-backend#963; older
-      // backends drop the flag). One per question, named types only, never with openValue,
+      // backends drop the flag). One per question (copies of its first blank aside), named types only, never with openValue,
       // never the only choice, and a multichoice needs maxChoices <= the non-blank choices. Its value
       // must be unique. On a secretUntilTheEnd multichoice it becomes a group, see below.
       type: 'singlechoice',
@@ -392,7 +392,8 @@ const draftId = await client.elections.create({
 })
 
 // Blank on a secretUntilTheEnd multichoice: create/update expand the one blank you send into a
-// trailing group of max(minChoices, 1) blanks and drop that question's ballotProtocol. Reads
+// trailing group of max(minChoices, 1) blanks and drop that question's ballotProtocol when type and
+// typeSetup derive it (one they can't express throws). Reads
 // return the whole group, and sending it back is fine. See "Blank group" in references/voting.md.
 
 // Admin: publish the draft on-chain. Async — returns { jobId } to poll (or

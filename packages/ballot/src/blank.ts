@@ -38,7 +38,7 @@ export function withBlankGroup(choices: Choice[], size: number): Choice[] {
   if (start === -1) return [...choices]
 
   const first = choices[start]
-  const top = Math.max(first.value, ...choices.slice(0, start).map((choice) => choice.value))
+  const top = Math.max(first.value ?? 0, ...choices.slice(0, start).map((choice) => choice.value ?? 0))
   const { openValue: _openValue, meta: _meta, ...template } = first
   const copies: Choice[] = []
   for (let i = 1; i < size; i++) {

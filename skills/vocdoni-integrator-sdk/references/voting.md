@@ -342,11 +342,15 @@ K = `max(typeSetup.minChoices, 1)` choices with `blank: true`, and a blank vote 
 
 Send one blank choice: `elections.create` / `update` expand it into the group (copies of its title,
 values after the highest one) and drop that question's `ballotProtocol`, so the backend derives it
-from `type` + `typeSetup` (`maxCount` counts all K choices). Reads return all K choices with
+from `type` + `typeSetup` (`maxCount` counts all K choices). A `ballotProtocol` that type + `typeSetup`
+can't express (maxValue ≠ 1, costExponent ≠ 1, costFromWeight, uniqueValues, maxVoteOverwrites ≠ 0, or
+maxTotalCost ≠ maxChoices when both are set) throws instead. Reads return all K choices with
 `blank: true`; a draft editor can send back what it read, as the group is collapsed and rebuilt for
 the current `minChoices`. K must be ≤ `maxChoices`, and blanks that are not one trailing group throw.
 The backend answers 400 · 40037 to anything but exactly K trailing blanks. On any other question
-(singlechoice, plaintext multichoice) a trailing run of blanks collapses to one and other duplicates throw.
+(singlechoice, plaintext multichoice) a trailing run of copies of the first blank collapses to that
+one blank, and a typed question's `ballotProtocol` is dropped with it. A different second blank throws
+on every question, secret multichoice included: the copies are the only extra blanks sent.
 
 - `encodeQuestionSelections` / `encodeQuestionBallot` / `encodeBallot` expand a blank selection to the
   whole group: `[firstBlank.value]` is enough. With three choices and K = 2 it gives `[0, 0, 0, 1, 1]`.
