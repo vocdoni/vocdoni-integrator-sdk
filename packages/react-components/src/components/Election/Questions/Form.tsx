@@ -1,11 +1,11 @@
 import type { VotingProcessQuestion } from '@vocdoni/api-types'
 import { encodeQuestionSelections, hasUncastableChoices, tryInferQuestionBallotType } from '@vocdoni/ballot'
-import { createContext, PropsWithChildren, useContext, useEffect } from 'react'
+import { BaseSyntheticEvent, createContext, PropsWithChildren, useContext, useEffect } from 'react'
 import { FieldValues, FormProvider, useForm, UseFormReturn } from 'react-hook-form'
 import { EnsureConfirmProvider } from '../../../confirm/ConfirmProvider'
 import { useConfirm } from '../../../confirm/useConfirm'
 import { useReactComponentsLocalize } from '../../../i18n/localize'
-import { useElection } from '@vocdoni/react-providers'
+import { useElection, type VoteCallOptions } from '@vocdoni/react-providers'
 import { QuestionsConfirmation } from './Confirmation'
 import { describeVoteError } from './vote-error'
 
@@ -54,7 +54,9 @@ const refusesBlankChoice = (question: VotingProcessQuestion): boolean => {
 
 export type QuestionsFormContextState = {
   fmethods: UseFormReturn<any>
-  vote: (values: FieldValues) => Promise<string | false | void>
+  /** Casts the form's answers. `options.only` casts just those question ids; the rest are not encoded.
+   *  The event type keeps `handleSubmit(vote)` compiling: an event carries no `only`. */
+  vote: (values: FieldValues, options?: VoteCallOptions | BaseSyntheticEvent) => Promise<string | false | void>
 }
 
 const QuestionsFormContext = createContext<QuestionsFormContextState | undefined>(undefined)
@@ -83,15 +85,30 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
   const { election, status, vote: baseVote, pendingVotes, voteStatus, voterQuestions } = useElection()
   const t = useReactComponentsLocalize()
 
-  const vote = async (values: FieldValues) => {
+  const vote = async (values: FieldValues, options?: VoteCallOptions | BaseSyntheticEvent) => {
+    // Outside handleSubmit nothing else clears the last cast's error.
+    fmethods.clearErrors('root.vote')
     if (!election) {
       console.warn('vote attempt with no valid election defined')
       return false
     }
 
+    // A copy: the caller's array must not change between the confirmation and the cast.
+    const given = options && 'only' in options ? options.only : undefined
+    const only = Array.isArray(given) ? [...given] : given
+    // A programming error, not the voter's: refuse before the confirmation, with the provider's text.
+    if (
+      only !== undefined &&
+      (!Array.isArray(only) || only.length === 0 || !only.every((id) => election.questions.some((q) => q.id === id)))
+    ) {
+      throw new Error("`only` must be a non-empty array of this process's question ids")
+    }
+
     // A locked question renders no fields; the provider ignores its ballot
     // (a pending one re-sends its stored tx, the others are never signed).
+    // A question outside `only` is not cast either, so it is handled the same way.
     const locked = election.questions.flatMap((question, index) =>
+      (only !== undefined && !only.includes(question.id)) ||
       lockedQuestionNotice(question.id, pendingVotes, voteStatus, {
         questionStatus: question.status,
         processStatus: status,
@@ -178,6 +195,7 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
     // `memo.0`, `memo.1`, … in the form slot to collect them. ⚠️ Memos ride
     // the vote envelope in cleartext, even on secret elections.
     const memos = election.questions.map((_q, i) => {
+      if (locked.includes(i)) return undefined
       const raw = (values.memo as Record<string, unknown> | undefined)?.[i.toString()]
       return typeof raw === 'string' && raw !== '' ? raw : undefined
     })
@@ -186,9 +204,10 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
     // leaves `handleSubmit`'s promise rejected with nobody awaiting it, so the
     // vote vanishes silently (integrator-sdk#53). Same shape as the encode branch.
     try {
-      return memos.some((m) => m !== undefined)
-        ? await baseVote(encodedBallots, memos)
-        : await baseVote(encodedBallots)
+      const anyMemo = memos.some((m) => m !== undefined)
+      // Without `only`, the call keeps its one- or two-argument shape, which callers' tests assert.
+      if (only !== undefined) return await baseVote(encodedBallots, anyMemo ? memos : undefined, { only })
+      return anyMemo ? await baseVote(encodedBallots, memos) : await baseVote(encodedBallots)
     } catch (error) {
       fmethods.setError('root.vote', { type: 'vote', message: describeVoteError(error, t) })
       return false

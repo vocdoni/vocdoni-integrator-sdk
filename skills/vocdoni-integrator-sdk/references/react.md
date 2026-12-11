@@ -178,19 +178,24 @@ const {
                  //   and question ONGOING), so it waits while paused/upcoming/ended; render those
                  //   questions read-only
   droppedQuestions, // DroppedQuestion[] — {questionId, reason?}: questions the last vote() skipped because
-                 //   the fresh check read votableNow: false, though the call passed a ballot for them.
+                 //   the fresh check read votableNow: false, or the CSP refused to sign them (reason may
+                 //   then be unknown_election), though the call passed a ballot for them.
                  //   Reset by the next vote() and by clearVoter(). DroppedQuestion is exported from
                  //   @vocdoni/react-providers
   isAbleToVote,  // boolean — connected && isInCensus && !hasVoted && some eligible, open (ONGOING)
                  //   question is not signed yet or pending a re-send
-  vote,          // (encodedBallots: number[][]) => Promise<string> — per-question ballots
+  vote,          // (encodedBallots: number[][], memos?, { only?: readonly string[] }?) => Promise<string> — per-question ballots
+                 //   (with only, just the named question ids are signed and relayed; see "Casting a subset")
                  //   (a pending question's ballot is ignored: its stored tx is re-sent). Only open
                  //   (ONGOING) questions are signed and relayed; the ballots of paused/upcoming/ended
                  //   ones are ignored and can be voted by a later call once they open. Questions the
                  //   voter is not eligible for (canVote false) are skipped too: never encoded, signed
                  //   or relayed, so their ballot can be []. Questions the check reads votableNow false
-                 //   are skipped the same way (listed in droppedQuestions). A whole-batch 401 from the
-                 //   CSP gets one re-check and a re-sign of what is still votable, only if the re-check
+                 //   are skipped the same way (listed in droppedQuestions). A sign batch the CSP refuses
+                 //   (401) with data.ballots drops exactly the refused questions (listed in droppedQuestions
+                 //   with the CSP's reason) and signs the rest once; a whole-request data.reason, a second
+                 //   refusal or a ballot outside the batch is thrown. A 401 with no data (older backend)
+                 //   gets one re-check and a re-sign of what is still votable, only if the re-check
                  //   leaves every question's state unchanged (else the 401 is thrown). Throws NoOpenQuestionError
                  //   (`questions: {questionId, status, reason?}[]`) when unvoted questions remain but none is
                  //   open (e.g. between questions of a question-by-question vote), and
@@ -292,11 +297,13 @@ await auth1('123456')
 
 `vote(encodedBallots, memos?)` takes one pre-encoded `number[]` per question (plus optional per-question memo strings — free-text notes like an open "Other" answer, max 256 UTF-8 bytes each, validated pre-flight; ⚠️ memos ride the envelope in cleartext even for secret questions), casts a separate Vochain vote for each, and returns the first nullifier cast by the call. In `react-components`, registering reserved `memo.{index}` fields (`memo.0`, `memo.1`, …) in the questions form collects memos automatically.
 
+**Casting a subset.** `vote(encodedBallots, memos, { only: questionIds })` (`VoteCallOptions`, exported from `@vocdoni/react-providers`) signs and relays only the named questions; an open question outside `only` gets no CSP signature, tx, `voteStatus` entry (any previous one is cleared) or `droppedQuestions` entry and stays answerable by a later call, while the others keep reporting their usual status (`hasVoted` stays false until every question is done). `encodedBallots` still has one entry per question: pass `[]` for the others, whose entries and memos are ignored (memos are not even size-checked). `only` must be a non-empty array of this process's question ids, else `vote()` throws before anything is checked or signed; it is copied on entry. A named question that is not signable now (on chain, ineligible, not open, not votable) is handled as without `only`, and when every named one is already on chain `vote()` throws `QuestionsAlreadyVotedError` (`questions: {questionId}[]`, exported from `@vocdoni/react-providers`), even if an unrelated question is pending. A pending question (stored tx) outside `only` is re-sent only by a call that sends at least one named question; a call that can send none throws first and re-sends nothing (the next call or a connect re-sends it). The call returns a named question's vote id (the first in question order) and sets `voteId` to it, never a re-sent outside question's; `voteIds` holds every question the call landed. `useQuestionsForm().vote(values, { only })` throws the same invalid-`only` error before opening the confirmation, instead of showing it as `root.vote`. A 401 refusal never widens the set: both the named-refusal and the re-check paths sign only questions in `only`. Without `only`, nothing changes.
+
 Casting is **phased** so a failure can never half-vote silently:
 
 1. **Pre-flight** — every question is validated up front (`upstreamId` present). Any problem throws before anything is consumed.
 2. **Resume check** — a fresh `elections.check()` (plus `verifyVotes` for an anonymous census) decides each question: on chain → skipped; pending → its stored tx is reused (only while the question is open; otherwise it waits); `unconfirmed`/`signed` → left alone; `votableNow: false` on an open question → skipped, and listed in `droppedQuestions` when the call passed a non-empty ballot for it (a question with no ballot is skipped silently; a stored tx is still re-sent); `canVote: false` → `ineligible`, skipped (only for a voter in the census, on a question not already voted, pending or signed, and while another question reads `canVote: true` or the process is still running (more than five minutes before its end date, as device clocks drift), since the backend zeroes `canVote` once it is over); otherwise signed below. If that check fails, `vote()` throws `Could not verify your voting status; try again` without signing or relaying anything. Every question this call will sign (open, eligible, not already signed or voted) must have published `encryptionKeys` if it is `secretUntilTheEnd` — cleartext is never cast — so a secret question without them throws here, after the fresh state is applied to `voteStatus`, while an ineligible or already-voted one cannot block. Nothing left to sign: `NoOpenQuestionError` wins while an eligible question is not open yet, `UnconfirmedVoteError` while one is `unconfirmed`/`signed`, and the "already voted" error when every question is on chain or ineligible and at least one is on chain (this wins over `EligibilityChangedError`: a question shown eligible that now reads ineligible with an answer, next to one on chain, gets the already-voted error, nothing signed); otherwise, when no question is on chain and every one left is ineligible, `vote()` throws `NoEligibleQuestionError` here, before anything is signed. Then, if this call would sign or re-send more than 100 questions (the batch relay cap), it throws before signing. A question that read `ineligible` but is eligible now, with an empty ballot `[]`, makes `vote()` throw `EligibilityChangedError` (`questions: {questionId}[]`) before signing anything, and only when the fresh check says the voter can vote it now (`canVote: true`); its `voteStatus` is no longer `ineligible`, so the form shows its fields. A non-empty ballot for it is cast normally. The reverse, a question the form showed eligible that now reads `ineligible` and got a non-empty ballot, throws `EligibilityChangedError` too, before anything is signed, and its `voteStatus` reads `ineligible` from then on; a retry with `[]` (or the same ballot, which is ignored for it) signs only the eligible questions. Before the first fresh state of a session has been applied (a `vote()` sent while connect's check is still pending), nothing was shown yet, so that reverse case is not refused.
-3. **Sign + build** — every open question the voter is eligible for gets an ephemeral signer (an ineligible one is never signed: the CSP refuses the whole batch over a ballot it cannot authorize), then all of them are signed in ONE call (`session.signBatch` → `POST /processes/{id}/sign-batch`) and each tx is built locally. A whole-batch 401 from the CSP (plain or blind flow) spent no signature, so `vote()` re-checks once and signs again, with new signers, only the questions still votable, when they are a strict subset of those it asked for and each dropped one now reads `votableNow: false`. A second refusal, or any other outcome, throws the original error. A CSP signature is **one-shot**, so a question the CSP refuses is collected into `failed` and the questions that *did* sign are still built and relayed — discarding them would strand those questions forever, since a retry uses a fresh address and gets `already_consumed`. If nothing signs at all, the call throws the first signing error and relays nothing (fully retryable). On an anonymous census that one call runs the blind CSP flow instead and the txs carry `ProofCA_Type.ECDSA_BLIND_PIDSALTED` — automatic, nothing to configure. Each built tx is stored (see above) before the relay.
+3. **Sign + build** — every open question the voter is eligible for gets an ephemeral signer (an ineligible one is never signed: the CSP refuses the whole batch over a ballot it cannot authorize), then all of them are signed in ONE call (`session.signBatch` → `POST /processes/{id}/sign-batch`) and each tx is built locally. A 401 from the CSP (plain or blind flow, either round) spent no signature. When its `data.ballots` names the refused ballots, `vote()` drops exactly those (matched by `upstreamId`), lists the ones with a ballot in `droppedQuestions` with the CSP's reason, and signs the rest once with new signers, with no re-check; if none is left it relays the stored txs alone. With none stored, it throws `NoOpenQuestionError` (each refused question with its reason) when every reason says the question is not open (`closed`, `canceled`, `paused`, `not_started`, `not_published`), and the refusal otherwise. A ballot with no `upstreamId` maps by its index, except on an anonymous census (a blind-sign index does not match the request), where it is thrown. A whole-request `data.reason` (even sent with `ballots`), a refused ballot outside the batch, or a second refusal throws the error with its `data`. Without `data` (an older backend), or with no well-formed ballot in it, `vote()` re-checks once and signs again, with new signers, only the questions still votable, when they are a strict subset of those it asked for and each dropped one now reads `votableNow: false`. A second refusal, or any other outcome, throws the original error. A CSP signature is **one-shot**, so a question the CSP refuses is collected into `failed` and the questions that *did* sign are still built and relayed — discarding them would strand those questions forever, since a retry uses a fresh address and gets `already_consumed`. If nothing signs at all, the call throws the first signing error and relays nothing (fully retryable). On an anonymous census that one call runs the blind CSP flow instead and the txs carry `ProofCA_Type.ECDSA_BLIND_PIDSALTED` — automatic, nothing to configure. Each built tx is stored (see above) before the relay.
 4. **Batch relay + await** — every tx is relayed in ONE `POST /votes` call (saas-backend#610) that the backend accepts or rejects **as a unit**: a rejection (bad payload, queue full…) relays nothing and throws a plain, fully-retryable error — never a partial vote. On accept, one job covers the batch; its per-envelope outcomes settle one by one and are mirrored into `voteStatus` while pending. A job-reported failure, a missing outcome, a lost relay response or a job wait that times out is verified on chain before it is reported (a lost response or a timeout is polled for up to `voteOptions.reconcile`, default 48 × 2.5 s); a verification that itself fails reports the question `failed` with the error `could not confirm the vote on chain yet` — unknown, not rejected. If some votes land and some fail, `vote()` throws `PartialVoteError` (exported from `@vocdoni/react-providers`) with `succeeded: {questionId, voteId}[]` and `failed: {questionId, error}[]`; `hasVoted` turns true only when every question is on chain or ineligible, and one is on chain. Catch it and offer a retry — the next `vote()` call re-sends the stored txs.
 
 Drive a per-question spinner off `voteStatus`: `signing` → `submitting` (tx built, batch not yet sent) → `confirming` (enqueued, awaiting the chain) → `confirmed` | `failed`. `unconfirmed` and `signed` are terminal for this tab. A question `vote()` skips because it is not open gets no entry, and so does one the check reads `votableNow: false` (read `droppedQuestions` for its reason). An ineligible question reads `ineligible` from connect, and a question the voter already voted or signed keeps `confirmed`, `unconfirmed` or `signed` whatever its `canVote` says.
@@ -361,6 +368,10 @@ await resume()   // → status 'ready'
 await end()      // → status 'ended'
 await cancel()   // → status 'canceled'
 ```
+
+Each action waits up to 35 min for the status job, which may stay pending ~15 min when the chain drops the tx (up to ~30 min
+while the organization recovers a dropped publish tx); the wait stops when the provider unmounts or the election changes. It may reject with 409 · 40905 (`ApiErrorCode.QuestionChangePending`: a change
+of this question is still being confirmed; retry in a few seconds) and 503 · 50303 while the organization's txs are busy (retry after Retry-After).
 
 ---
 
@@ -531,8 +542,12 @@ not open yet, `errors.vote_no_open_questions` for several, and `errors.vote_clos
 open again. A question the check reads not votable for a reason other than those (`zero_weight`, `unavailable`…), or with no reason,
 while its process runs keeps its wire status and reads `errors.vote_not_votable_question` / `errors.vote_not_votable_questions` ("cannot be voted right now"), not the not-open wording.
 Before the start date it reads `UPCOMING` instead; a reason that maps to a status (`paused` → `PAUSED`) keeps that status.
+A `QuestionsAlreadyVotedError` reads `errors.vote_already_voted_question` for one question and `errors.vote_already_voted_questions` for several.
 A `NoEligibleQuestionError` reads `errors.vote_ineligible_question` for one question
 and `errors.vote_ineligible_questions` for several, and an `EligibilityChangedError` reads `errors.vote_eligibility_changed`.
+A sign refusal thrown by `vote()` (read with `signRefusal()`) reads by its reasons: `closed`/`canceled` ballots as closed, `paused`/`not_started`/`not_published`
+as not open, `not_eligible` as ineligible, a whole-request `not_in_census` as `vote.disabled.not_in_census`, `zero_weight` as `csp.errors.zero_voting_weight`,
+and `unavailable`, `unknown_election` as `errors.vote_refused_<reason>`; mixed or unknown ballot reasons read as not votable.
 An answer the last `vote()` skipped as not votable now (`droppedQuestions`) gets one form-level notice per question, hidden while a vote error shows:
 `errors.vote_dropped_question` ("Your answer to question {{ number }} was not counted: it can no longer be voted.") for a `closed` or `canceled` reason,
 `errors.vote_dropped_question_not_votable` ("... it cannot be voted right now.") for any other reason or none. The number is the
@@ -560,6 +575,32 @@ Consequently `useQuestionsForm().vote(values)` resolves `false` on a failed cast
 than rejecting — same as when the voter cancels the confirmation, and the same contract
 the encode-error branch already used. `useElection().vote()` still throws, so a custom UI
 that drives the cast itself keeps full control of the error.
+
+**Casting a subset from the form.** `useQuestionsForm().vote(values, { only })` treats the
+questions outside `only` like locked ones: no unsupported check, left out of the
+confirmation, sent `[]` and an `undefined` memo, never encoded. It then calls
+`useElection().vote(encodedBallots, memos | undefined, { only })`; without `only` it calls
+it as before (one argument, or two with memos), except that a locked question's memo is no
+longer forwarded (the provider never sent it). `handleSubmit` validates every mounted field,
+so a required question outside `only` would block it: validate the subset with `trigger` and
+call `vote` directly. `vote` clears the previous cast's `root.vote` error itself.
+
+```tsx
+const { fmethods, vote } = useQuestionsForm()
+// Form field names are the question indexes as strings.
+const indexes = only.map((id) => String(election.questions.findIndex((q) => q.id === id)))
+if (await fmethods.trigger(indexes)) await vote(fmethods.getValues(), { only })
+```
+
+If every named question lands but the re-send of a pending question outside `only` fails, `vote()`
+throws `PartialVoteError` (`succeeded` holds the named questions, `failed` the outside one) and
+`useQuestionsForm().vote` returns `false` with a `root.vote` error although the named question was cast:
+a step-by-step UI should read `PartialVoteError.succeeded` (or `voteIds`) before deciding not to advance.
+Repeating the same call then throws `QuestionsAlreadyVotedError` and re-sends nothing: the retry must name the failed question (or drop `only`); a connect also re-sends it.
+
+Known limit: on an anonymous census a question cast from
+another device reads `signed`, so `hasVoted` stays false on this one even after every
+question has been cast.
 
 **`<Voted />`** renders one entry per question the voter cast, in process order,
 each pairing the question's title with its vote id. The id links to

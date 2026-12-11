@@ -1,4 +1,4 @@
-import { ApiErrorCode, isApiError } from '@vocdoni/api-client'
+import { ApiErrorCode, isApiError, signRefusal } from '@vocdoni/api-client'
 
 /** One question's failure, as carried by `PartialVoteError.failed`. */
 type FailedQuestion = { questionId: string; error: unknown }
@@ -74,6 +74,33 @@ const noOpenQuestionMessage = (
   return t(plural ? 'errors.vote_no_open_questions' : 'errors.vote_no_open_question')
 }
 
+/** Sign refusal reasons with no check-reason sentence; whole-request ones reuse the auth and form texts. */
+const REFUSAL_KEYS = new Map<string, string>([
+  ['not_in_census', 'vote.disabled.not_in_census'],
+  ['zero_weight', 'csp.errors.zero_voting_weight'],
+  ['unavailable', 'errors.vote_refused_unavailable'],
+  ['unknown_election', 'errors.vote_refused_unknown_election'],
+])
+
+/** The sentence for a refused sign request, worded like the check's reasons; `undefined` when it says nothing usable. */
+const signRefusalMessage = (error: unknown, t: VoteErrorTranslate): string | undefined => {
+  const refusal = signRefusal(error)
+  if (refusal?.reason !== undefined) {
+    const key = REFUSAL_KEYS.get(refusal.reason)
+    return key && t(key)
+  }
+  const ballots = refusal?.ballots ?? []
+  if (ballots.length === 0) return undefined
+  const plural = ballots.length > 1
+  const reasons = [...new Set(ballots.map((b) => b.reason))]
+  const all = (list: string[]) => reasons.every((r) => list.includes(r))
+  if (all(CLOSED_REASONS)) return t(plural ? 'errors.vote_closed_questions' : 'errors.vote_closed_question')
+  if (all(NOT_OPEN_REASONS)) return t(plural ? 'errors.vote_no_open_questions' : 'errors.vote_no_open_question')
+  if (all(['not_eligible'])) return t(plural ? 'errors.vote_ineligible_questions' : 'errors.vote_ineligible_question')
+  const key = reasons.length === 1 ? REFUSAL_KEYS.get(reasons[0]) : undefined
+  return key ? t(key) : t(plural ? 'errors.vote_not_votable_questions' : 'errors.vote_not_votable_question')
+}
+
 /**
  * Turns a thrown `vote()` failure into the sentence the voter reads: a
  * localized lead plus the chain's own reason, relayed by the backend as each
@@ -90,6 +117,11 @@ export const describeVoteError = (error: unknown, t: VoteErrorTranslate): string
     const { questions = [] } = error as Error & { questions?: Array<{ questionId: string }> }
     return t(questions.length > 1 ? 'errors.vote_ineligible_questions' : 'errors.vote_ineligible_question')
   }
+  // By name too: every question named in `only` is already on chain.
+  if (error instanceof Error && error.name === 'QuestionsAlreadyVotedError') {
+    const { questions = [] } = error as Error & { questions?: Array<{ questionId: string }> }
+    return t(questions.length > 1 ? 'errors.vote_already_voted_questions' : 'errors.vote_already_voted_question')
+  }
   // By name too: an ineligible question turned eligible since the ballot was shown.
   if (error instanceof Error && error.name === 'EligibilityChangedError') return t('errors.vote_eligibility_changed')
   // The relay refused the ballot itself: the backend's detail names the rule, which the voter cannot act on.
@@ -104,6 +136,9 @@ export const describeVoteError = (error: unknown, t: VoteErrorTranslate): string
       detail: reasons.join(' '),
     }).trim()
   }
+
+  const refused = signRefusalMessage(error, t)
+  if (refused) return refused
 
   const detail = messageOf(error).trim()
   if (detail === COULD_NOT_CONFIRM) return t('errors.vote_unconfirmed')

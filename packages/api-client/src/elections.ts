@@ -320,6 +320,8 @@ export class ElectionsClient {
    * so skip `jobs.waitFor` then. Per-question outcomes land in the job's
    * `result.questions`. Fails with 409 for drafts (edit those through
    * {@link update} instead).
+   * The resize job may stay pending ~15 min when the chain drops the tx (up to ~30 min while the
+   * organization recovers a dropped publish tx), so pass `jobs.waitFor` a `timeoutMs` of at least 35 min.
    */
   async addCensusMembers(id: string, memberIds: string[]): Promise<UpdateProcessCensusResponse> {
     return this.fetch<UpdateProcessCensusResponse>(path`/processes/${id}/census`, {
@@ -421,6 +423,10 @@ export class ElectionsClient {
   /**
    * Change the status of a single question in a process.
    * `PUT /processes/{processId}/questions/{questionId}/status`.
+   * The job may stay pending ~15 min when the chain drops the tx (up to ~30 min while the organization
+   * recovers a dropped publish tx), so pass `jobs.waitFor` a `timeoutMs` of at least 35 min. It may answer
+   * 409 · 40905 (a change of this question is still being confirmed; retry in a few seconds) and
+   * 503 · 50303 while the organization's txs are busy (retry after Retry-After).
    */
   async setQuestionStatus(processId: string, questionId: string, status: string): Promise<EnqueuedResponse> {
     return this.fetch<EnqueuedResponse>(path`/processes/${processId}/questions/${questionId}/status`, {
@@ -432,6 +438,10 @@ export class ElectionsClient {
   /**
    * Bulk-change the status of multiple questions in a process.
    * `PUT /processes/{processId}/questions/status`.
+   * The job may stay pending ~15 min when the chain drops the tx (up to ~30 min while the organization
+   * recovers a dropped publish tx), so pass `jobs.waitFor` a `timeoutMs` of at least 35 min. It may answer
+   * 409 · 40905 (a change of this question is still being confirmed; retry in a few seconds) and
+   * 503 · 50303 while the organization's txs are busy (retry after Retry-After).
    */
   async bulkSetQuestionStatus(processId: string, req: SetQuestionsStatusRequest): Promise<EnqueuedResponse> {
     return this.fetch<EnqueuedResponse>(path`/processes/${processId}/questions/status`, {

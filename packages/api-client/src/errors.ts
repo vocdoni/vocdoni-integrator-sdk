@@ -1,4 +1,10 @@
-import type { ApiErrorDataByCode, CensusGrowthQuote, PaymentRequiredData } from '@vocdoni/api-types'
+import type {
+  ApiErrorDataByCode,
+  CensusGrowthQuote,
+  PaymentRequiredData,
+  SignRefusal,
+  SignRefusalData,
+} from '@vocdoni/api-types'
 import { isResponseError, ResponseError } from 'up-fetch'
 
 export class VocdoniApiError extends Error {
@@ -86,4 +92,35 @@ export function isCensusGrowthQuote(
   data: PaymentRequiredData | CensusGrowthQuote,
 ): data is CensusGrowthQuote {
   return 'dueCents' in data
+}
+
+/**
+ * Why a sign request (`sign`, `sign-batch`, `blind-point`, `blind-sign`) was refused, read from
+ * the error's `data`; `undefined` when it carries none (e.g. an older backend). Malformed ballot
+ * entries are skipped and `ballots` is left out when none is well-formed; a missing `upstreamId` reads `''`.
+ */
+export function signRefusal(err: unknown): SignRefusalData | undefined {
+  // Duck-typed too: a second copy of api-client in the bundle throws a VocdoniApiError of another class.
+  const apiErr = err instanceof VocdoniApiError || (err instanceof Error && err.name === 'VocdoniApiError')
+  const data = apiErr ? (err as { data?: unknown }).data : undefined
+  if (typeof data !== 'object' || data === null) return undefined
+  const { reason, ballots } = data as { reason?: unknown; ballots?: unknown }
+  const out: SignRefusalData = {}
+  if (typeof reason === 'string' && reason) out.reason = reason
+  if (Array.isArray(ballots)) {
+    const valid = ballots
+      .filter(
+        (b) =>
+          typeof b === 'object' &&
+          b !== null &&
+          Number.isInteger(b.index) &&
+          b.index >= 0 &&
+          (b.upstreamId == null || typeof b.upstreamId === 'string') &&
+          typeof b.reason === 'string' &&
+          b.reason !== '',
+      )
+      .map((b): SignRefusal => ({ ...b, upstreamId: b.upstreamId ?? '' }))
+    if (valid.length) out.ballots = valid
+  }
+  return out.reason === undefined && out.ballots === undefined ? undefined : out
 }
