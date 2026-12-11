@@ -180,7 +180,9 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
   }
   // Only a secret multichoice stores several blanks, and only as its echoed group; any other is a second option.
   if (blanks.length > 1 && (!isSecretMultichoice(question) || !isEchoedBlankGroup(choices))) {
-    throw new Error(`Question ${index}: a question may have at most one blank choice`)
+    // A renamed copy of a two-blank group can't be told from a second option, so point at the way out.
+    const hint = blankChoiceGroup(choices).ok ? '; to rename a blank group, send only its first blank' : ''
+    throw new Error(`Question ${index}: a question may have at most one blank choice${hint}`)
   }
   // Shared with the ballot encoder. Legacy pick-slot metadata is refused even where the backend
   // derives a dense layout, since the encoder may read the published question as pick-slot.

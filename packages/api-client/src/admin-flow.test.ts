@@ -645,7 +645,7 @@ describe('admin / integrator client methods', () => {
         ).rejects.toThrow(/Question 0: a question may have at most one blank choice/)
       })
 
-      it('refuses a secret multichoice second blank with its own title even at the generated value', async () => {
+      it('refuses a secret multichoice second blank with its own title even at the generated value, hinting at the rename', async () => {
         await expect(
           client.elections.create(
             multichoiceDraft({
@@ -658,7 +658,7 @@ describe('admin / integrator client methods', () => {
               ],
             }),
           ),
-        ).rejects.toThrow(/Question 0: a question may have at most one blank choice/)
+        ).rejects.toThrow(/Question 0: a question may have at most one blank choice; to rename a blank group, send only its first blank/)
       })
 
       it('refuses a plaintext second blank with its own title and value', async () => {
