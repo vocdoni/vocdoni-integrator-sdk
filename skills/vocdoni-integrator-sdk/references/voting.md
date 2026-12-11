@@ -182,8 +182,10 @@ row is indexed the same way, so unused values simply leave empty columns:
 ⚠️ **`maxValue` must cover every published `choice.value`, and no two choices may
 share one.** A raw `ballotProtocol` is the only way to get this wrong (the named
 `singlechoice` type derives `maxValue` from the values), and it fails silently in the
-worst way: the option above the ceiling can never be recorded, yet the chain accepts
-such a ballot, counts it in `voteCount`, and discards it at tally. Duplicated values
+worst way: the option above the ceiling can never be recorded, so a plaintext ballot
+using it is rejected at submission (the relay job fails with `invalid vote: ...`);
+on a `secretUntilTheEnd` question the chain accepts it, counts it in `voteCount`, and
+discards it at tally. Duplicated values
 fail the other direction — both choices read the same results column, so one vote is
 reported for both. `client.elections.create/update` refuses such a question — see the
 box below for what happens at encode time.
@@ -211,9 +213,9 @@ is this binary format **when `uniqueValues` is false** — the one with
 > ⚠️ **`uniqueValues` must be `false` on the dense layout.** It does not change the
 > wire format — the scrutinizer applies it to the *raw field values*, and a 0/1
 > vector over more than two options always repeats one of them (even a single
-> pick, `[1, 0, 0, 0]`, repeats `0`). Every ballot is then discarded during
-> aggregation: the election keeps counting `voteCount` while the tally stays all
-> zeros. Uniqueness is already implicit here — each choice is its own field, so
+> pick, `[1, 0, 0, 0]`, repeats `0`). Every ballot is then invalid: a plaintext election rejects it at submission (the
+> relay job fails with `invalid vote: ...`); a `secretUntilTheEnd` one keeps counting
+> `voteCount` while the tally stays all zeros. Uniqueness is already implicit here — each choice is its own field, so
 > a voter *cannot* pick the same option twice.
 >
 > `client.elections.create/update` rejects `typeSetup.uniqueChoices` on
@@ -443,11 +445,11 @@ const ranks = rankedOrderToScores(question, [2, 0, 1])   // → [1, 0, 2]
 const ballot = encodeQuestionBallot(question, ranks)     // → [1, 0, 2] (pass-through)
 ```
 
-Everything a ranking can get wrong throws rather than casting a vote the chain accepts
-and never counts. `rankedOrderToScores` rejects an ordering that repeats a choice or
+Everything a ranking can get wrong throws rather than casting a vote the chain rejects (plaintext) or
+accepts and never counts (`secretUntilTheEnd`). `rankedOrderToScores` rejects an ordering that repeats a choice or
 names an unpublished one; both it and `encodeQuestionBallot` reject an **incomplete**
 slate (a ranked protocol is pigeonhole-tight, so a partial ranking repeats a value and
-the chain drops the whole ballot), and `encodeQuestionBallot` additionally rejects a
+the chain refuses or drops the whole ballot), and `encodeQuestionBallot` additionally rejects a
 duplicate rank or one above `maxValue`. `validateSelections` gives the same verdicts on
 the wire ranks, so a UI can gate its submit button without discovering the refusal at
 cast time.
@@ -613,7 +615,7 @@ results.forEach((result, i) => {
 | `processId` | `string` | The **Mongo** id, not `upstreamId` — both blind endpoints are scoped by process |
 | `authToken` | `string` | Verified CSP auth token; authorization is all-or-nothing per batch |
 | `ballots` | `{ upstreamId, address }[]` | One entry per question, each with its **own** fresh `EphemeralSigner` |
-| `client` | `BlindCspApiClient` | Structural slice — `{ processes: { blindPoint, blindSign } }` |
+| `client` | `BlindCspApiClient` | Structural slice — `{ elections: { blindPoint, blindSign } }` (the deprecated `processes` key is still accepted) |
 
 Results come back in request order, one per ballot: `{ upstreamId, signature?,
 weight?, code?, error? }` — exactly one of `signature` and `code` is set, same
