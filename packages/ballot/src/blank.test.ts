@@ -37,6 +37,12 @@ describe('isBlankSelection', () => {
     expect(isBlankSelection(dense, [0, 3])).toBe(false)
   })
 
+  it('is false for a repeated blank value, which is not the whole group once', () => {
+    const group = { type: 'multichoice', choices: [choice(0), choice(1), choice(2, { blank: true }), choice(3, { blank: true })] }
+    expect(isBlankSelection(group, [2, 2])).toBe(false)
+    expect(isBlankSelection(group, [2, 3])).toBe(true)
+  })
+
   it('is false for a non-blank pick, an empty selection, or a question without a blank', () => {
     expect(isBlankSelection(dense, [1])).toBe(false)
     expect(isBlankSelection(dense, [])).toBe(false)
@@ -57,6 +63,25 @@ describe('blankChoiceReason', () => {
   it('refuses more than one blank choice', () => {
     const question = { type: 'singlechoice', choices: [choice(0, { blank: true }), choice(1, { blank: true })] }
     expect(blankChoiceReason(question)).toMatch(/at most one blank choice/)
+  })
+
+  it('refuses a blank group larger than the question cap, named as a group', () => {
+    const question = {
+      type: 'multichoice',
+      typeSetup: { maxChoices: 2, minChoices: 2, uniqueChoices: false },
+      choices: [choice(0), choice(1), choice(2), choice(3, { blank: true }), choice(4, { blank: true }), choice(5, { blank: true })],
+    }
+    expect(blankChoiceReason(question)).toBe("the blank group of 3 exceeds the question's maxChoices (2)")
+  })
+
+  it('takes the cap from maxTotalCost when the ballot protocol sets it', () => {
+    const question = {
+      type: 'multichoice',
+      ballotProtocol: { maxCount: 3, maxValue: 1, uniqueValues: false, costExponent: 1, costFromWeight: false, maxTotalCost: 1, maxVoteOverwrites: 0 },
+      typeSetup: { maxChoices: 4, minChoices: 2, uniqueChoices: false },
+      choices: [choice(0), choice(1), choice(2, { blank: true }), choice(3, { blank: true })],
+    }
+    expect(blankChoiceReason(question)).toBe("the blank group of 2 exceeds the question's maxChoices (1)")
   })
 
   it('refuses a blank choice that is also the openValue choice', () => {

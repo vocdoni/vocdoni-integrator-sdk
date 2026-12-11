@@ -72,8 +72,8 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
     const rawResults = resultsByQuestionId.get(question.id)?.results ?? []
     const decoded = decodeQuestionResults(question, rawResults)
     const choiceByValue = new Map(question.choices.map((choice) => [choice.value, choice]))
-    // Copies of a blank group are not options: the decoder drops them, but an older ballot peer keeps
-    // them as rows, so the blank's row and percentage count each copy and read low.
+    // Copies of a blank group are not options. An older ballot peer keeps them in the decode, which makes
+    // every row's percentage read low; hiding them here cannot fix that, and the blank row's count is not inflated.
     const visible = visibleChoices(question.choices)
     const hiddenValues = new Set(question.choices.filter((choice) => !visible.includes(choice)).map((c) => c.value))
 

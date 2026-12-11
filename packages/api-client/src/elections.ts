@@ -89,9 +89,13 @@ function blankGroupSize(question: VotingProcessQuestionRequest): number {
   return isSecretMultichoice(question) ? Math.max(question.typeSetup?.minChoices ?? 0, 1) : 1
 }
 
-/** The choice's title as a language map, so `'Blank'` and `{ default: 'Blank' }` compare equal. */
+/**
+ * The choice's title as a language map with sorted keys, so `'Blank'`, `{ default: 'Blank' }` and
+ * `{ es, default }` against `{ default, es }` all compare by content, not key order.
+ */
 function titleKey(choice: Choice): string {
-  return JSON.stringify(toMultiLang(choice.title))
+  const title = toMultiLang(choice.title) ?? {}
+  return JSON.stringify(Object.fromEntries(Object.keys(title).sort().map((lang) => [lang, title[lang]])))
 }
 
 /**
@@ -152,7 +156,13 @@ function applyBlankGroup(question: VotingProcessQuestionRequest, index: number):
     // A collapse leaves an echoed protocol counting the old copies, which the backend refuses.
     const collapsed = choices.length !== sent.length
     if (!collapsed || !question.type) return { ...question, choices }
-    const { ballotProtocol: _ballotProtocol, ...rest } = question
+    // Dropping the protocol loses only what the named type can't express, so refuse anything more.
+    const { ballotProtocol, ...rest } = question
+    if (ballotProtocol && (ballotProtocol.maxVoteOverwrites || ballotProtocol.costFromWeight || ballotProtocol.uniqueValues)) {
+      throw new Error(
+        `Question ${index}: a question with a blank choice takes its ballot from type and typeSetup; remove ballotProtocol`,
+      )
+    }
     return { ...rest, choices }
   }
 
@@ -180,9 +190,18 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
   }
   // Only a secret multichoice stores several blanks, and only as its echoed group; any other is a second option.
   if (blanks.length > 1 && (!isSecretMultichoice(question) || !isEchoedBlankGroup(choices))) {
-    // A renamed copy of a two-blank group can't be told from a second option, so point at the way out.
-    const hint = blankChoiceGroup(choices).ok ? '; to rename a blank group, send only its first blank' : ''
+    // A renamed copy of a secret group can't be told from a second option, so point at the way out.
+    const hint =
+      isSecretMultichoice(question) && blankChoiceGroup(choices).ok
+        ? '; to rename a blank group, send only its first blank'
+        : ''
     throw new Error(`Question ${index}: a question may have at most one blank choice${hint}`)
+  }
+  // Checked before the shared refusal, whose group cap would otherwise report the same group.
+  const minChoices = question.typeSetup?.minChoices ?? 0
+  const maxChoices = question.typeSetup?.maxChoices ?? 0
+  if (question.type === 'multichoice' && maxChoices > 0 && minChoices > maxChoices) {
+    throw new Error(`Question ${index}: typeSetup.minChoices (${minChoices}) exceeds typeSetup.maxChoices (${maxChoices})`)
   }
   // Shared with the ballot encoder. Legacy pick-slot metadata is refused even where the backend
   // derives a dense layout, since the encoder may read the published question as pick-slot.
@@ -204,11 +223,6 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
     throw new Error(
       `Question ${index}: typeSetup.maxChoices (${question.typeSetup.maxChoices}) exceeds the ${nonBlank} non-blank choices`,
     )
-  }
-  // A group of K blanks is K fields a single ballot must fill, so it can't outgrow maxChoices.
-  const size = blankGroupSize(question)
-  if (question.type === 'multichoice' && question.typeSetup && size > question.typeSetup.maxChoices) {
-    throw new Error(`Question ${index}: the blank group of ${size} exceeds typeSetup.maxChoices (${question.typeSetup.maxChoices})`)
   }
 }
 

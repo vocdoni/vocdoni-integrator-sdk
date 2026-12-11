@@ -412,7 +412,7 @@ describe('admin / integrator client methods', () => {
       it('refuses a secret multichoice whose blank group exceeds maxChoices', async () => {
         await expect(
           client.elections.create(multichoiceDraft({ typeSetup: { minChoices: 3, maxChoices: 2, uniqueChoices: false } })),
-        ).rejects.toThrow(/Question 0: the blank group of 3 exceeds typeSetup.maxChoices \(2\)/)
+        ).rejects.toThrow(/Question 0: typeSetup.minChoices \(3\) exceeds typeSetup.maxChoices \(2\)/)
       })
 
       it('collapses an echoed trailing blank pair on a plaintext multichoice to one blank', async () => {
@@ -510,7 +510,7 @@ describe('admin / integrator client methods', () => {
               },
             ],
           }),
-        ).rejects.toThrow(/Question 0: a question may have at most one blank choice/)
+        ).rejects.toThrow(/Question 0: a question may have at most one blank choice$/)
       })
 
       it('collapses a trailing blank pair echoed with the same title on a single-choice question to one blank', async () => {
@@ -566,6 +566,85 @@ describe('admin / integrator client methods', () => {
           ],
         })
 
+        expect(body.questions[0].choices.map((c: { value: number }) => c.value)).toEqual([0, 1])
+      })
+
+      it('collapses an echoed blank pair whose language maps list their keys in another order', async () => {
+        let body: any
+        server.use(
+          http.post(`${BASE_URL}/processes`, async ({ request }) => {
+            body = await request.json()
+            return HttpResponse.json({ processId: 'draft-title-order' })
+          }),
+        )
+
+        await client.elections.create({
+          orgAddress: ORG,
+          title: 'Two blanks',
+          questions: [
+            {
+              title: 'Question?',
+              choices: [
+                { title: 'Yes', value: 0 },
+                { title: { default: 'Blank', es: 'En blanco' }, value: 1, blank: true },
+                { title: { es: 'En blanco', default: 'Blank' }, value: 2, blank: true },
+              ],
+              type: 'singlechoice',
+            },
+          ],
+        })
+
+        expect(body.questions[0].choices.map((c: { value: number }) => c.value)).toEqual([0, 1])
+      })
+
+      it('refuses to drop a plaintext ballotProtocol that a collapsed blank pair would lose', async () => {
+        await expect(
+          client.elections.create({
+            orgAddress: ORG,
+            title: 'Two blanks',
+            questions: [
+              {
+                title: 'Question?',
+                choices: [
+                  { title: 'Yes', value: 0 },
+                  { title: 'Blank', value: 1, blank: true },
+                  { title: 'Blank', value: 2, blank: true },
+                ],
+                type: 'singlechoice',
+                ballotProtocol: { costExponent: 1, costFromWeight: false, maxCount: 1, maxTotalCost: 1, maxValue: 1, maxVoteOverwrites: 1, uniqueValues: false },
+              },
+            ],
+          }),
+        ).rejects.toThrow(/Question 0: a question with a blank choice takes its ballot from type and typeSetup; remove ballotProtocol/)
+      })
+
+      it('drops a plaintext ballotProtocol on a collapsed blank pair when it carries nothing the type cannot express', async () => {
+        let body: any
+        server.use(
+          http.post(`${BASE_URL}/processes`, async ({ request }) => {
+            body = await request.json()
+            return HttpResponse.json({ processId: 'draft-plain-protocol' })
+          }),
+        )
+
+        await client.elections.create({
+          orgAddress: ORG,
+          title: 'Two blanks',
+          questions: [
+            {
+              title: 'Question?',
+              choices: [
+                { title: 'Yes', value: 0 },
+                { title: 'Blank', value: 1, blank: true },
+                { title: 'Blank', value: 2, blank: true },
+              ],
+              type: 'singlechoice',
+              ballotProtocol: { costExponent: 1, costFromWeight: false, maxCount: 1, maxTotalCost: 1, maxValue: 1, maxVoteOverwrites: 0, uniqueValues: false },
+            },
+          ],
+        })
+
+        expect(body.questions[0].ballotProtocol).toBeUndefined()
         expect(body.questions[0].choices.map((c: { value: number }) => c.value)).toEqual([0, 1])
       })
 

@@ -7,6 +7,7 @@ type BlankQuestion = {
   ballotProtocol?: BallotProtocol
   type?: string
   metadata?: Record<string, unknown>
+  typeSetup?: { maxChoices?: number }
   choices: Choice[]
 }
 
@@ -48,12 +49,13 @@ export function withBlankGroup(choices: Choice[], size: number): Choice[] {
 }
 
 /**
- * True when `selections` is only blank choices' values. A blank vote is a real vote, so
+ * True when `selections` is only blank choices' values, each once. A blank vote is a real vote, so
  * callers skip the minChoices check for it.
  */
 export function isBlankSelection(question: { choices: Choice[] }, selections: number[]): boolean {
   const blanks = blankValues(question)
-  return selections.length > 0 && selections.every((value) => blanks.includes(value))
+  const distinct = new Set(selections).size === selections.length
+  return selections.length > 0 && distinct && selections.every((value) => blanks.includes(value))
 }
 
 /**
@@ -113,14 +115,19 @@ function questionLayout(question: BlankQuestion): BallotType | undefined {
   return ballotType === BallotType.MultiChoice && !isPickSlotLayout(question) ? BallotType.Approval : ballotType
 }
 
-function blankQuestionReason(question: { choices: Choice[] }, layout: BallotType | undefined): string | undefined {
+function blankQuestionReason(question: BlankQuestion, layout: BallotType | undefined): string | undefined {
   const blanks = question.choices.filter((choice) => choice.blank === true)
   if (blanks.length === 0) return undefined
   if (blanks.some((choice) => choice.openValue)) return 'a blank choice cannot also be the openValue choice'
   // A blank group is only a dense 0/1 field per copy, so it needs the approval layout and a trailing run.
   if (blanks.length > 1) {
     if (layout !== BallotType.Approval) return 'a question may have at most one blank choice'
-    return blankChoiceGroup(question.choices).ok ? undefined : 'blank choices must be one group at the end of the list'
+    const group = blankChoiceGroup(question.choices)
+    if (!group.ok) return 'blank choices must be one group at the end of the list'
+    // A blank vote sets every field of the group, so the group must fit the cap a ballot is held to.
+    const cap = question.ballotProtocol?.maxTotalCost || question.typeSetup?.maxChoices
+    if (cap && group.size > cap) return `the blank group of ${group.size} exceeds the question's maxChoices (${cap})`
+    return undefined
   }
 
   // Only single-choice and dense (approval) layouts give the blank field a plain 0/1 or
