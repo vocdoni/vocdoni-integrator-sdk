@@ -474,6 +474,16 @@ export interface QuestionResults {
    */
   results?: string[][]
   /**
+   * Tally of the {@link Choice.blank} choice, in the same unit as `results` (weight on a weighted
+   * census). Absent when the question has no blank choice or the tally isn't out yet.
+   */
+  blankVotes?: string
+  /**
+   * Voters who logged in while eligible for the question and haven't voted it, frozen when it ends.
+   * Absent, not 0, when it can't be counted (transient) and on legacy processes.
+   */
+  abstentions?: number
+  /**
    * Free-text memos of votes that picked the {@link Choice.openValue} choice.
    * Manager-only read (the memos are public on-chain), best effort: absent, not
    * empty, when there are none, on a chain error or while still encrypted.

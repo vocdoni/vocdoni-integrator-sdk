@@ -108,6 +108,26 @@ describe('VocdoniApiClient', () => {
   })
 
   describe('elections.getResults', () => {
+    it('types the blank votes and abstentions, absent when the backend omits them', async () => {
+      server.use(
+        http.get(`${BASE_URL}/processes/:id/results`, ({ params }) =>
+          HttpResponse.json({
+            id: params.id as string,
+            questions: [
+              { questionId: 'q1', voteCount: 3, maxVoters: 10, finalResults: true, blankVotes: '1', abstentions: 0 },
+              { questionId: 'q2', voteCount: 3, maxVoters: 10, finalResults: true },
+            ],
+          }),
+        ),
+      )
+
+      const { questions } = await client.elections.getResults('abc123')
+      expect(questions[0].blankVotes).toBe('1')
+      expect(questions[0].abstentions).toBe(0)
+      expect(questions[1].blankVotes).toBeUndefined()
+      expect(questions[1].abstentions).toBeUndefined()
+    })
+
     it('types the open-value voter memos, so reading them needs no cast', async () => {
       server.use(
         http.get(`${BASE_URL}/processes/:id/results`, ({ params }) =>

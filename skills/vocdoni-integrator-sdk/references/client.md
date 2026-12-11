@@ -340,7 +340,9 @@ const election = await client.elections.get(mongoId)
 //                                only; a secret question's matrix stays empty until
 //                                the keys are revealed; `memos?: string[]` holds the
 //                                `openValue` choice's voter memos (manager reads
-//                                only, best effort, absent when none)
+//                                only, best effort, absent when none);
+//                                `blankVotes?: string` / `abstentions?: number`,
+//                                see QuestionResults below
 // election.chainId         — vochain chain id votes are signed against (omitempty).
 
 // List processes
@@ -356,6 +358,7 @@ const { processes, pagination } = await client.elections.list({ orgAddress, page
 const { questions } = await client.elections.getResults(mongoId)
 // questions[i] — { questionId, upstreamId, voteCount, maxVoters, finalResults,
 //                 results?: string[][] (raw histogram; see ballot protocol),
+//                 blankVotes?: string, abstentions?: number,
 //                 memos?: string[] (open-value voter memos; manager reads only,
 //                                   see question.results above) }
 
@@ -751,6 +754,12 @@ interface QuestionResults {
   finalResults?: boolean
   results?: string[][]                // raw histogram; absent until a tally exists (secret
                                       // questions stay empty until key reveal)
+  blankVotes?: string                 // blank choice's tally, same unit as results (weight on a
+                                      // weighted census); absent with no blank or no tally yet
+  abstentions?: number                // eligible voters who logged in and didn't vote, frozen when
+                                      // the question ends; absent (not 0) when it can't be counted
+                                      // (transient) and on legacy processes
+  memos?: string[]                    // open-value voter memos; manager reads only, best effort
 }
 
 // Voter status for a process (client.elections.check)
