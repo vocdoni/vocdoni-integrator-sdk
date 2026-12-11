@@ -29,7 +29,7 @@ so there are no dev-DB fixtures to rot. It runs in CI
 (`.github/workflows/integration.yml`) against a disposable saas-api + vochain
 container on every pull request, on pushes to `main`, and on a nightly
 schedule. The whole job takes ~7 minutes (~5.7 min of it the suite itself:
-12 on-chain elections and 48 votes, each a CSP sign + relay + job poll).
+13 on-chain elections and 52 votes, each a CSP sign + relay + job poll).
 
 To run the same stack locally:
 
@@ -64,8 +64,8 @@ directly. If port `8080` (or `8025`) is already taken locally, set
 `INTEGRATION_HOST_PORT` (and/or `INTEGRATION_MAILHOG_PORT`) to an alternate port
 before calling `up`.
 `up` funds the integrator wallet with `INTEGRATION_WALLET_CENTS` (default
-€100,000). Each run spends €330 of it and nothing refunds it, so a reused stack
-lasts about 300 runs.
+€100,000). Each run spends €396 of it and nothing refunds it, so a reused stack
+lasts about 250 runs.
 
 The backend account is funded at genesis (`VOCONED_CHAIN_FUNDEDACCOUNTS`), which
 voconed applies only when it creates the chain. The chain lives in Postgres, in the
@@ -152,10 +152,12 @@ maintainer's `/integration` comment can.
 3. Read the auto-created "All members" group.
 4. No standalone census step: each process embeds its CSP census from that
    group (below).
-5. Create and publish 5 processes (each embedding its census via
+5. Create and publish 6 processes (each embedding its census via
    `census: { groupId, authFields }` — publish rejects censusless processes) —
    single-choice, multi-choice, a `secretUntilTheEnd` single-choice whose
-   per-question encryption keys are polled after publish, an **anonymous**
+   per-question encryption keys are polled after publish, a `secretUntilTheEnd`
+   multichoice with a blank (its blank expanded to `max(minChoices, 1)` trailing fields on
+   create; one voter picks two real choices, the rest cast the blank), an **anonymous**
    single-choice (`census.anonymous`, voted through the two-round blind CSP
    flow), and a **ballot protocol matrix** (6 questions: approval, capped approval, pick-slot
    multichoice, ranked, budget, quadratic). For each, prove the
@@ -175,7 +177,7 @@ maintainer's `/integration` comment can.
    → `blindSign` → unblind — and casts an `ECDSA_BLIND_PIDSALTED` proof, which
    is the only end-to-end check that the SDK, the backend and the chain salt
    the census key identically.
-7. Assert one distinct vote nullifier per (member, question) — 48 in total —
+7. Assert one distinct vote nullifier per (member, question) — 52 in total —
    and that `sign-info` reports neither address nor nullifier for the anonymous
    process while reporting both for every other one.
 8. Read the live public tallies (`getResults` + single reads): every question
@@ -229,13 +231,13 @@ consumed nothing.
 | `INTEGRATION_ORG_ADDRESS` | — (else `managedBy`)                 | The key's integrator org (`0x…`) |
 
 The key's organization must be an **integrator** with scopes `managed:write` +
-`members:write` + `voting:write`, and quota for ≥5 processes / ≥12 on-chain
-elections / ≥300 census size, and its prepaid wallet must hold ≥€330 per run:
-each of the 5 processes has a 100-voter census, above the free tier, so
+`members:write` + `voting:write`, and quota for ≥6 processes / ≥13 on-chain
+elections / ≥300 census size, and its prepaid wallet must hold ≥€396 per run:
+each of the 6 processes has a 100-voter census, above the free tier, so
 publishing it debits the €66 base price (100 × €0.66) from the integrator's
 wallet. The census is auth-only, so no email 2FA is charged; an integrator with
 email 2FA pays €0.01 more per voter (€1 for 100). An empty wallet answers `402
 insufficient integrator wallet balance`. The suite creates real on-chain
-elections and casts 48 real votes, so expect it to take ~6 minutes. (The
+elections and casts 52 real votes, so expect it to take ~6 minutes. (The
 disposable stack above provisions all of that for you — this only applies when
 pointing `INTEGRATION_API_URL` at a shared environment.)
