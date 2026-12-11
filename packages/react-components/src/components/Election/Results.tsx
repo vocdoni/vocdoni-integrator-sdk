@@ -73,9 +73,8 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
     const decoded = decodeQuestionResults(question, rawResults)
     const choiceByValue = new Map(question.choices.map((choice) => [choice.value, choice]))
     // Copies of a blank group are not options: the decoder drops them, but an older peer may not.
-    const hiddenValues = new Set(
-      question.choices.filter((choice) => !visibleChoices(question.choices).includes(choice)).map((c) => c.value)
-    )
+    const visible = visibleChoices(question.choices)
+    const hiddenValues = new Set(question.choices.filter((choice) => !visible.includes(choice)).map((c) => c.value))
 
     return {
       title,

@@ -136,7 +136,7 @@ const UnsupportedQuestion = ({
     <>
       {/* Registers the field only; the message below is shown whether or not it fired. */}
       <Controller control={control} name={index} rules={{ validate: () => message }} render={() => <></>} />
-      {question.choices.map((choice: Choice) => {
+      {visibleChoices(question.choices).map((choice: Choice) => {
         const value = choice.value.toString()
         return (
           <QuestionChoice
