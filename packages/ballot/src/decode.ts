@@ -1,6 +1,7 @@
 import type { BallotProtocol, Choice, Election, Question } from '@vocdoni/api-types'
 import { BallotType, type DecodedResults, type DecodedQuestionResults } from './types'
 import { inferBallotType, inferQuestionBallotType, isPickSlotLayout } from './infer'
+import { blankChoiceGroup } from './blank'
 
 /**
  * Decode a raw Vocdoni results matrix into per-question / per-choice tallies.
@@ -61,8 +62,12 @@ function decodeQuestion(
       // option's *position* in choices (that's how encode lays out the dense vector),
       // NOT its choice.value — those differ when values are non-contiguous. The approval
       // count for an option is the number of voters who put 1 → results[optionIndex][1].
-      const counts = question.choices.map((_c, i) => toInt((results[i] ?? [])[1]))
-      return withBlankFlag(question, withPercentages(question, counts))
+      // A blank group's copies are not shown: the first blank's row stands for the group.
+      const group = blankChoiceGroup(question.choices)
+      const shown: Question =
+        group.ok && group.size > 1 ? { ...question, choices: question.choices.slice(0, group.start + 1) } : question
+      const counts = shown.choices.map((_c, i) => toInt((results[i] ?? [])[1]))
+      return withBlankFlag(shown, withPercentages(shown, counts))
     }
 
     case BallotType.MultiChoice: {

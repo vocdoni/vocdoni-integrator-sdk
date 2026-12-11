@@ -815,3 +815,50 @@ describe('Blank vote refused on a pick-slot election', () => {
     )
   })
 })
+
+describe('Blank group encoding', () => {
+  const group = {
+    type: 'multichoice',
+    choices: [
+      { title: { default: 'A' }, value: 0 },
+      { title: { default: 'B' }, value: 1 },
+      { title: { default: 'C' }, value: 2 },
+      { title: { default: 'Blank' }, value: 3, blank: true },
+      { title: { default: 'Blank' }, value: 4, blank: true },
+    ],
+  }
+  const groupProtocol = {
+    maxCount: 5,
+    maxValue: 1,
+    maxVoteOverwrites: 0,
+    costExponent: 1,
+    costFromWeight: false,
+    maxTotalCost: 3,
+    uniqueValues: false,
+  }
+
+  it('sets every field of the group for a vote on the first blank or on all of them', () => {
+    expect(encodeQuestionBallot(group, [3])).toEqual([0, 0, 0, 1, 1])
+    expect(encodeQuestionBallot(group, [3, 4])).toEqual([0, 0, 0, 1, 1])
+  })
+
+  it('encodes the same group vote when the dense ballotProtocol is present', () => {
+    expect(encodeQuestionBallot({ ...group, ballotProtocol: groupProtocol }, [3])).toEqual([0, 0, 0, 1, 1])
+    expect(encodeQuestionBallot({ ...group, ballotProtocol: groupProtocol }, [3, 4])).toEqual([0, 0, 0, 1, 1])
+  })
+
+  it('refuses a group blank combined with a real pick', () => {
+    expect(() => encodeQuestionBallot(group, [0, 3])).toThrow(
+      /cannot encode a ballot for this question: a blank vote must be the blank choice alone/
+    )
+  })
+
+  it('encodes the group vote on an election-level approval the same way', () => {
+    const election = {
+      voteType: { maxCount: 5, maxValue: 1, maxVoteOverwrites: 0, costExponent: 1, uniqueChoices: false, costFromWeight: false },
+      questions: [{ title: { default: 'Q0' }, choices: group.choices }],
+    }
+    expect(encodeBallot(election, [[3]])).toEqual([0, 0, 0, 1, 1])
+    expect(encodeBallot(election, [[3, 4]])).toEqual([0, 0, 0, 1, 1])
+  })
+})

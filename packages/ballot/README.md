@@ -186,7 +186,9 @@ is `maxValue === 1 && !uniqueValues` (one 0/1 field per choice), pick-slot is ev
 
 A question's blank choice (`blank: true`) gets `blank: true` on its decoded row, for single-choice
 and dense layouts only; the flag follows the choice value, not the row position, and no other row
-carries the key. Pick-slot, ranked, budget and quadratic rows never set it.
+carries the key. A blank group (several trailing blanks on a dense question) decodes as its first
+row alone: the copies are dropped and the first row's count is the group's. Pick-slot, ranked,
+budget and quadratic rows never set it.
 
 The budget/quadratic row is a single cell because `maxValue === 0` switches the
 scrutinizer to *discrete aggregation*: it accumulates `Σ amount × weight` into column
@@ -405,13 +407,23 @@ export function isAbstainVisible(question: QuestionLike, abstainVotes: number): 
 // The question's blank-vote choice (`blank: true`), or undefined when it has none.
 export function blankChoice(question: { choices: Choice[] }): Choice | undefined
 
-// True when `selections` is exactly the blank choice and nothing else. A blank vote is a
-// real vote, so it skips the `minChoices` check.
+// True when `selections` holds only blank choices' values. A blank vote is a real vote, so it
+// skips the `minChoices` check.
 export function isBlankSelection(question: { choices: Choice[] }, selections: number[]): boolean
 
+// The trailing run of blank choices (`start`, `size`); `ok` is false when a blank sits before
+// a non-blank choice. A blank group is K copies of the blank, one dense field each.
+export function blankChoiceGroup(choices: Choice[]): { start: number; size: number; ok: boolean }
+
+// Lays a blank group out for `size` fields: the first blank stays, `size - 1` hidden copies follow.
+export function withBlankGroup(choices: Choice[], size: number): Choice[]
+
+// Expands a blank vote to every blank choice's value, so a group sets all its fields.
+export function expandBlankSelection(question: { choices: Choice[] }, selections: number[]): number[]
+
 // Why the question's blank choice cannot be encoded, or undefined when it can (or there is
-// none): a blank needs a single-choice or dense (approval) layout, one blank per question,
-// and must not also be the openValue choice.
+// none): a blank needs a single-choice or dense (approval) layout, a trailing group when there
+// are several, and must not also be the openValue choice.
 export function blankChoiceReason(question: {
   ballotProtocol?: BallotProtocol
   type?: string

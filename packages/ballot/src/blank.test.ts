@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { Choice } from '@vocdoni/api-types'
-import { blankChoice, blankChoiceReason, isBlankSelection } from './blank'
+import { blankChoice, blankChoiceGroup, blankChoiceReason, expandBlankSelection, isBlankSelection, withBlankGroup } from './blank'
 
 const choice = (value: number, extra: Partial<Choice> = {}): Choice => ({
   title: { default: `C${value}` },
@@ -94,5 +94,119 @@ describe('blankChoiceReason', () => {
 
   it('refuses a blank choice on a question whose type cannot be inferred', () => {
     expect(blankChoiceReason({ choices: [choice(0), choice(1, { blank: true })] })).toMatch(/type is unknown/)
+  })
+})
+
+describe('blankChoiceGroup', () => {
+  it('is no group when no choice is blank', () => {
+    expect(blankChoiceGroup([choice(0), choice(1)])).toEqual({ start: -1, size: 0, ok: true })
+  })
+
+  it('reads a trailing run of blanks as one group', () => {
+    const choices = [choice(0), choice(1), choice(2, { blank: true }), choice(3, { blank: true })]
+    expect(blankChoiceGroup(choices)).toEqual({ start: 2, size: 2, ok: true })
+  })
+
+  it('is not ok when a blank sits before a non-blank choice', () => {
+    const choices = [choice(0), choice(1, { blank: true }), choice(2)]
+    expect(blankChoiceGroup(choices)).toEqual({ start: 3, size: 0, ok: false })
+  })
+})
+
+describe('withBlankGroup', () => {
+  const real = [choice(0), choice(1), choice(2)]
+  const blank = choice(3, { blank: true })
+
+  it('keeps one blank for K = 1', () => {
+    expect(withBlankGroup([...real, blank], 1)).toEqual([...real, blank])
+  })
+
+  it('appends K - 1 copies with the next values for K = 2 and 3', () => {
+    expect(withBlankGroup([...real, blank], 2)).toEqual([...real, blank, { title: blank.title, value: 4, blank: true }])
+    expect(withBlankGroup([...real, blank], 3).map((c) => c.value)).toEqual([0, 1, 2, 3, 4, 5])
+  })
+
+  it('takes the top value from the first blank when it is above the real choices', () => {
+    const choices = [choice(0), choice(5, { blank: true })]
+    expect(withBlankGroup(choices, 2).map((c) => c.value)).toEqual([0, 5, 6])
+  })
+
+  it('is idempotent on its own output', () => {
+    const once = withBlankGroup([...real, blank], 3)
+    expect(withBlankGroup(once, 3)).toEqual(once)
+  })
+
+  it('shrinks and grows the group to the new size', () => {
+    const grown = withBlankGroup(withBlankGroup([...real, blank], 3), 2)
+    expect(grown.map((c) => c.value)).toEqual([0, 1, 2, 3, 4])
+    expect(withBlankGroup(grown, 3).map((c) => c.value)).toEqual([0, 1, 2, 3, 4, 5])
+  })
+
+  it('throws when the blanks are not one group at the end', () => {
+    const choices = [choice(0), choice(1, { blank: true }), choice(2)]
+    expect(() => withBlankGroup(choices, 2)).toThrow('blank choices must be one group at the end of the list')
+  })
+
+  it('returns a copy when there is no blank', () => {
+    const copy = withBlankGroup(real, 2)
+    expect(copy).toEqual(real)
+    expect(copy).not.toBe(real)
+  })
+})
+
+describe('blank group selections', () => {
+  const group = {
+    type: 'multichoice',
+    choices: [choice(0), choice(1), choice(2), choice(3, { blank: true }), choice(4, { blank: true })],
+  }
+
+  it('treats any subset of the group blanks as a blank vote', () => {
+    expect(isBlankSelection(group, [3])).toBe(true)
+    expect(isBlankSelection(group, [3, 4])).toBe(true)
+    expect(isBlankSelection(group, [0, 3])).toBe(false)
+  })
+
+  it('expands a blank vote to every blank value, and leaves other selections alone', () => {
+    expect(expandBlankSelection(group, [4])).toEqual([3, 4])
+    expect(expandBlankSelection(group, [0, 1])).toEqual([0, 1])
+  })
+
+  it('is a valid blank question', () => {
+    expect(blankChoiceReason(group)).toBeUndefined()
+  })
+
+  it('refuses a blank in the group that is also openValue', () => {
+    const question = {
+      type: 'multichoice',
+      choices: [choice(0), choice(1), choice(2, { blank: true }), choice(3, { blank: true, openValue: true })],
+    }
+    expect(blankChoiceReason(question)).toMatch(/openValue/)
+  })
+})
+
+describe('blankChoiceReason with several blanks', () => {
+  it('refuses blanks that are not one trailing run on a dense question', () => {
+    const question = {
+      type: 'multichoice',
+      choices: [choice(0), choice(1, { blank: true }), choice(2), choice(3, { blank: true })],
+    }
+    expect(blankChoiceReason(question)).toBe('blank choices must be one group at the end of the list')
+  })
+
+  it('refuses a trailing run of blanks on a pick-slot multichoice question', () => {
+    const question = {
+      type: 'multichoice',
+      ballotProtocol: { maxCount: 2, maxValue: 4, uniqueValues: true, costExponent: 0, costFromWeight: false, maxTotalCost: 0, maxVoteOverwrites: 0 },
+      choices: [choice(0), choice(1), choice(2, { blank: true }), choice(3, { blank: true })],
+    }
+    expect(blankChoiceReason(question)).toMatch(/at most one blank choice/)
+  })
+})
+
+describe('withBlankGroup copies', () => {
+  it('carry the first blank fields but no openValue or meta', () => {
+    const first = choice(2, { blank: true, openValue: false, meta: { description: 'Blank' } })
+    const [, , copy] = withBlankGroup([choice(0), first], 2)
+    expect(copy).toEqual({ title: first.title, value: 3, blank: true })
   })
 })
