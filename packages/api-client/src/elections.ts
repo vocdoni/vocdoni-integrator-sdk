@@ -45,7 +45,12 @@ import type {
   VotingProcessResultsResponse,
   VotingProcessValidateResponse,
 } from '@vocdoni/api-types'
-import { blankChoiceReason, uncastableChoicesReason, unsatisfiableQuestionReason } from '@vocdoni/ballot'
+import {
+  blankChoiceReason,
+  uncastableChoicesReason,
+  unsatisfiableQuestionReason,
+  withBlankGroup,
+} from '@vocdoni/ballot'
 import type { UpFetch } from 'up-fetch'
 import { normalizeQuestionChoiceMeta } from './choice-meta'
 import { normalizeQuestionStatus, normalizeVotingProcess } from './election-status'
@@ -69,8 +74,31 @@ function toMultiLang(value: LocalizedInput | undefined): MultiLangString | undef
 }
 
 /**
+ * Lay a question's blank group out to the count the backend stores: a secret multichoice
+ * takes K = max(minChoices, 1) trailing blanks, any other question one. Returns a new object.
+ * A secret multichoice drops `ballotProtocol`, since the backend derives it from type and typeSetup.
+ */
+function applyBlankGroup(question: VotingProcessQuestionRequest, index: number): VotingProcessQuestionRequest {
+  if (!question.choices?.some((choice) => choice.blank === true)) return question
+
+  const secretMulti = question.type === 'multichoice' && question.secretUntilTheEnd === true
+  const size = secretMulti ? Math.max(question.typeSetup?.minChoices ?? 0, 1) : 1
+  let choices
+  try {
+    choices = withBlankGroup(question.choices, size)
+  } catch (error) {
+    throw new Error(`Question ${index}: ${(error as Error).message}`)
+  }
+  if (!secretMulti) return { ...question, choices }
+
+  const { ballotProtocol: _ballotProtocol, ...rest } = question
+  return { ...rest, choices }
+}
+
+/**
  * The backend accepts a blank choice only on the singlechoice and multichoice types. A type
  * is required here; a protocol sent alongside it (as a draft read returns) is judged by layout.
+ * The count is checked after {@link applyBlankGroup}, so it only fails on a broken group.
  */
 function validateBlankChoice(question: VotingProcessQuestionRequest, index: number): void {
   const choices = question.choices ?? []
@@ -89,13 +117,15 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
   if (nonBlank === 0) {
     throw new Error(`Question ${index}: a blank choice needs at least one other choice`)
   }
-  // An encrypted multichoice ballot can't be checked at the relay, so nothing would keep blank
-  // exclusive; a single-choice blank is one field like any other choice.
-  if (question.secretUntilTheEnd && question.type === 'multichoice') {
-    throw new Error(`Question ${index}: a secretUntilTheEnd multichoice question cannot have a blank choice`)
+  // A secret multichoice's blank group is K copies, one per voter field, so its count is K.
+  const expected = question.type === 'multichoice' && question.secretUntilTheEnd ? Math.max(question.typeSetup?.minChoices ?? 0, 1) : 1
+  if (blanks.length !== expected) {
+    const detail = expected === 1 ? 'a question may have at most one blank choice' : `the blank group must be ${expected} choices`
+    throw new Error(`Question ${index}: ${detail}`)
   }
-  const blankValue = blanks[0].value ?? 0
-  if (choices.some((choice) => choice.blank !== true && (choice.value ?? 0) === blankValue)) {
+  const blankValues = blanks.map((choice) => choice.value ?? 0)
+  const plainValues = choices.filter((choice) => choice.blank !== true).map((choice) => choice.value ?? 0)
+  if (new Set(blankValues).size !== blankValues.length || blankValues.some((value) => plainValues.includes(value))) {
     throw new Error(`Question ${index}: the blank choice's value must not repeat another choice's value`)
   }
   // An unbounded multichoice would let a ballot mark blank together with every other choice.
@@ -105,6 +135,12 @@ function validateBlankChoice(question: VotingProcessQuestionRequest, index: numb
   if (question.type === 'multichoice' && question.typeSetup && question.typeSetup.maxChoices > nonBlank) {
     throw new Error(
       `Question ${index}: typeSetup.maxChoices (${question.typeSetup.maxChoices}) exceeds the ${nonBlank} non-blank choices`,
+    )
+  }
+  // A group of K blanks is K fields a single ballot must fill, so it can't outgrow maxChoices.
+  if (question.type === 'multichoice' && question.typeSetup && expected > question.typeSetup.maxChoices) {
+    throw new Error(
+      `Question ${index}: the blank group of ${expected} exceeds typeSetup.maxChoices (${question.typeSetup.maxChoices})`,
     )
   }
 }
@@ -183,17 +219,18 @@ function validateQuestionBallotConfig(question: VotingProcessQuestionRequest, in
 }
 
 /**
- * Normalize a voting process draft for the API: every human-facing string becomes a
- * language map. Question ballot configs are validated, never rewritten — see
- * {@link validateQuestionBallotConfig} for why silently correcting them is wrong.
+ * Normalize a voting process draft for the API: every human-facing string becomes a language map.
+ * The blank group is the one question rewrite ({@link applyBlankGroup}), as the backend stores a
+ * count the caller can't set; other ballot configs are only validated, never corrected.
  */
 function normalizeVotingProcessRequest(req: CreateVotingProcessRequest): CreateVotingProcessRequest {
-  req.questions?.forEach(validateQuestionBallotConfig)
+  const questions = req.questions?.map(applyBlankGroup)
+  questions?.forEach(validateQuestionBallotConfig)
   return {
     ...req,
     title: toMultiLang(req.title)!,
     description: toMultiLang(req.description),
-    questions: req.questions?.map((q) => ({
+    questions: questions?.map((q) => ({
       ...q,
       title: toMultiLang(q.title)!,
       description: toMultiLang(q.description),
