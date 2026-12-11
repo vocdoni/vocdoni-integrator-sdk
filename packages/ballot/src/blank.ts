@@ -16,12 +16,56 @@ export function blankChoice(question: { choices: Choice[] }): Choice | undefined
 }
 
 /**
- * True when `selections` is exactly the blank choice and nothing else. A blank vote is a
- * real vote, so callers skip the minChoices check for it.
+ * The trailing run of blank choices, which is one group when the question has several
+ * blanks. `ok` is false when a blank sits before a non-blank choice, and then `start` and
+ * `size` still describe the trailing run (size 0 when there is none).
+ */
+export function blankChoiceGroup(choices: Choice[]): { start: number; size: number; ok: boolean } {
+  if (!choices.some((choice) => choice.blank === true)) return { start: -1, size: 0, ok: true }
+  let start = choices.length
+  while (start > 0 && choices[start - 1].blank === true) start--
+  const ok = choices.slice(0, start).every((choice) => choice.blank !== true)
+  return { start, size: choices.length - start, ok }
+}
+
+/**
+ * Lay a blank group out for `size` fields: the first blank stays and `size - 1` copies follow
+ * with the next values. Decoded results hide the copies; hiding them from voters is up to the UI.
+ */
+export function withBlankGroup(choices: Choice[], size: number): Choice[] {
+  const { start, ok } = blankChoiceGroup(choices)
+  if (!ok) throw new Error('blank choices must be one group at the end of the list')
+  if (start === -1) return [...choices]
+
+  const first = choices[start]
+  const top = Math.max(first.value ?? 0, ...choices.slice(0, start).map((choice) => choice.value ?? 0))
+  const { openValue: _openValue, meta: _meta, ...template } = first
+  const copies: Choice[] = []
+  for (let i = 1; i < size; i++) {
+    copies.push({ ...template, value: top + i, blank: true })
+  }
+  return [...choices.slice(0, start + 1), ...copies]
+}
+
+/**
+ * True when `selections` is only blank choices' values. A blank vote is a real vote, so
+ * callers skip the minChoices check for it.
  */
 export function isBlankSelection(question: { choices: Choice[] }, selections: number[]): boolean {
-  const blank = blankChoice(question)
-  return blank !== undefined && selections.length === 1 && selections[0] === blank.value
+  const blanks = blankValues(question)
+  return selections.length > 0 && selections.every((value) => blanks.includes(value))
+}
+
+/**
+ * The selections with a blank vote expanded to every blank choice's value, so a group sets all
+ * its fields. Other selections pass through unchanged.
+ */
+export function expandBlankSelection(question: { choices: Choice[] }, selections: number[]): number[] {
+  return isBlankSelection(question, selections) ? blankValues(question) : selections
+}
+
+function blankValues(question: { choices: Choice[] }): number[] {
+  return question.choices.filter((choice) => choice.blank === true).map((choice) => choice.value)
 }
 
 /**
@@ -38,11 +82,10 @@ export function blankChoiceReason(question: BlankQuestion): string | undefined {
  * pick would count as a vote for that pick too.
  */
 export function blankSelectionReason(question: { choices: Choice[] }, selections: number[]): string | undefined {
-  const blank = blankChoice(question)
-  if (blank !== undefined && selections.length > 1 && selections.includes(blank.value)) {
-    return 'a blank vote must be the blank choice alone'
-  }
-  return undefined
+  const blanks = blankValues(question)
+  const hasBlank = selections.some((value) => blanks.includes(value))
+  const hasOther = selections.some((value) => !blanks.includes(value))
+  return hasBlank && hasOther ? 'a blank vote must be the blank choice alone' : undefined
 }
 
 /**
@@ -73,8 +116,12 @@ function questionLayout(question: BlankQuestion): BallotType | undefined {
 function blankQuestionReason(question: { choices: Choice[] }, layout: BallotType | undefined): string | undefined {
   const blanks = question.choices.filter((choice) => choice.blank === true)
   if (blanks.length === 0) return undefined
-  if (blanks.length > 1) return 'a question may have at most one blank choice'
-  if (blanks[0].openValue) return 'a blank choice cannot also be the openValue choice'
+  if (blanks.some((choice) => choice.openValue)) return 'a blank choice cannot also be the openValue choice'
+  // A blank group is only a dense 0/1 field per copy, so it needs the approval layout and a trailing run.
+  if (blanks.length > 1) {
+    if (layout !== BallotType.Approval) return 'a question may have at most one blank choice'
+    return blankChoiceGroup(question.choices).ok ? undefined : 'blank choices must be one group at the end of the list'
+  }
 
   // Only single-choice and dense (approval) layouts give the blank field a plain 0/1 or
   // one-of-N meaning. Election-level MultiChoice is always pick-slot, as dense resolves to Approval.

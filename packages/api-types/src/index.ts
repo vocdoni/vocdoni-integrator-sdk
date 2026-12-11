@@ -300,9 +300,9 @@ export interface Choice {
    */
   openValue?: boolean
   /**
-   * The explicit blank-vote choice: an active vote, not an empty ballot.
-   * Singlechoice or multichoice only, one per question, never with `openValue`, never
-   * on a `secretUntilTheEnd` multichoice. Needs saas-backend#963; older backends drop it silently.
+   * The explicit blank-vote choice: an active vote, not an empty ballot. Singlechoice or
+   * multichoice only, never with `openValue`. A secret multichoice stores K = max(minChoices, 1)
+   * trailing blanks; reads return all K. Needs saas-backend#963; older backends drop it silently.
    */
   blank?: boolean
 }

@@ -11,9 +11,10 @@ import { apiKey, makeAdminClient, makeClient } from './helpers'
 //   3. reads the auto-created "All members" group
 //   4. (no standalone census step: each process below embeds its CSP census
 //      as `census: { groupId, authFields }` on `POST /processes`)
-//   5. creates and publishes 5 processes (single-choice, multi-choice, a
+//   5. creates and publishes 6 processes (single-choice, multi-choice, a
 //      secretUntilTheEnd single-choice — its per-question encryption keys are
-//      polled after publish, per saas-backend#594 — an anonymous single-choice
+//      polled after publish, per saas-backend#594 — a secretUntilTheEnd multichoice
+//      with a blank, an anonymous single-choice
 //      whose census is rooted at the CSP's blind key, and a ballot-protocol
 //      matrix covering every remaining type @vocdoni/ballot supports: approval,
 //      capped approval, pick-slot multichoice, ranked, budget and quadratic)
@@ -37,6 +38,8 @@ import { apiKey, makeAdminClient, makeClient } from './helpers'
 //      tallies — the latter is the only thing that proves a vote was actually
 //      counted, since the chain increments voteCount even for ballots the
 //      scrutinizer discards during aggregation
+//   8. ends the secret multichoice-with-blank question and checks its revealed
+//      (RESULTS) decoded tally, the only live proof its sealed ballots counted
 //
 // This is deliberately the ONLY integration suite: anything needing a live
 // backend gets asserted inside this lifecycle (it creates all its own data, so
@@ -44,10 +47,10 @@ import { apiKey, makeAdminClient, makeClient } from './helpers'
 // disposable saas-api + vochain container on every PR/push.
 //
 // Opt-in: needs INTEGRATION_API_KEY (a `vsk_…` key whose org is an integrator
-// with scopes managed:write + members:write + voting:write, and quota for >=5
-// processes / >=12 on-chain elections / >=200 census, and a wallet holding
-// >=€330, spent per run; see integration/README.md). It creates real on-chain
-// elections and casts 48 real votes, so it is excluded from the default run and
+// with scopes managed:write + members:write + voting:write, and quota for >=6
+// processes / >=13 on-chain elections / >=200 census, and a wallet holding
+// >=€396, spent per run; see integration/README.md). It creates real on-chain
+// elections and casts 52 real votes, so it is excluded from the default run and
 // takes several minutes.
 const suite = apiKey ? describe : describe.skip
 
@@ -64,6 +67,11 @@ interface ProcessSpec {
    */
   questions: VotingProcessQuestion[]
   secret: boolean
+  /**
+   * End the process's questions after the live checks and assert the revealed,
+   * decoded tally — the only proof a secret ballot was counted.
+   */
+  revealTally?: boolean
   /** Anonymous (blind CSP) census — voted through the two-round blind flow. */
   anonymous?: boolean
   /**
@@ -83,11 +91,20 @@ interface ProcessSpec {
    * title. Used by processes whose questions need their own selections (the
    * ballot matrix, multi-choice with blank).
    */
-  perQuestion?: Array<{ title: string; choices: number[]; tally: number[] }>
+  perQuestion?: Array<{
+    title: string
+    choices: number[]
+    tally: number[]
+    /** Selections for a single voter (by memberNumber), overriding `choices`. */
+    byMember?: Record<string, number[]>
+  }>
 }
 
 /** The selections + expected tally for one question of a process. */
-const specFor = (p: ProcessSpec, questionId: string) => {
+const specFor = (
+  p: ProcessSpec,
+  questionId: string,
+): { choices: number[]; tally: number[]; byMember?: Record<string, number[]> } => {
   if (!p.perQuestion) return { choices: p.choices, tally: p.tally }
   // Keyed by title, not read-back position: the API is not contractually bound to
   // echo questions in creation order, and the matrix's two approval entries carry
@@ -168,6 +185,7 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
       const drafts: Array<{
         label: string
         secret: boolean
+        revealTally?: boolean
         anonymous?: boolean
         choices: number[]
         tally: number[]
@@ -269,6 +287,45 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
                   { title: 'Yes', value: 1 },
                 ],
                 type: 'singlechoice',
+                secretUntilTheEnd: true,
+              },
+            ],
+          },
+        },
+        {
+          // The create expands the one blank into a trailing group of minChoices (2) fields.
+          // Voter 1 picks two real choices; the others cast the blank, which sets the whole group.
+          label: 'secret multi-choice (with blank)',
+          secret: true,
+          revealTally: true,
+          choices: [],
+          // Hidden until the encryption keys are revealed — checked after the end, not live.
+          tally: [],
+          perQuestion: [
+            // A and C pick by voter 1 (dense [1, 0, 1]); the three others blank: A = 1, B = 0, C = 1, blank = 3.
+            {
+              title: 'Pick options (secret, with blank)',
+              choices: [3],
+              tally: [1, 0, 1, VOTERS.length - 1],
+              byMember: { '1': [0, 2] },
+            },
+          ],
+          body: {
+            orgAddress,
+            census: { authFields: ['memberNumber'], groupId },
+            title: 'Secret multi choice',
+            endDate,
+            questions: [
+              {
+                title: 'Pick options (secret, with blank)',
+                choices: [
+                  { title: 'A', value: 0 },
+                  { title: 'B', value: 1 },
+                  { title: 'C', value: 2 },
+                  { title: 'Blank', value: 3, blank: true },
+                ],
+                type: 'multichoice',
+                typeSetup: { maxChoices: 2, minChoices: 2, uniqueChoices: false },
                 secretUntilTheEnd: true,
               },
             ],
@@ -542,6 +599,13 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
               `${d.label} public read misses encryption keys`,
             ).toBeGreaterThan(0)
           }
+          if (q.title?.default === 'Pick options (secret, with blank)') {
+            expect(
+              pub.choices.map((c) => c.blank === true),
+              `${d.label} blank group not expanded to 2 trailing choices`,
+            ).toEqual([false, false, false, true, true])
+            expect(new Set(pub.choices.map((c) => c.value)).size, `${d.label} blank group values repeat`).toBe(5)
+          }
         }
         // Published processes are PUBLIC (saas-backend#599): a token-less voter
         // client reads the whole process — including the chainId vote signatures
@@ -575,6 +639,7 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
           draftId,
           questions: info.questions,
           secret: d.secret,
+          revealTally: d.revealTally,
           anonymous: d.anonymous,
           choices: d.choices,
           tally: d.tally,
@@ -700,11 +765,12 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
               `no CSP signature (${p.label}): ${sign?.code ?? ''} ${sign?.error ?? ''}`,
             ).toBeTruthy()
 
+            const spec = specFor(p, status.questionId)
             const jobId = await voting.vote({
               processId: status.upstreamId!,
               // Encode the raw selections into the question's wire ballot —
               // the same codec path react-components voters go through.
-              choices: encodeQuestionBallot(question!, specFor(p, status.questionId).choices),
+              choices: encodeQuestionBallot(question!, spec.byMember?.[memberNumber] ?? spec.choices),
               chainId: chainId!,
               signer: signers[i],
               cspSignature: sign!.signature!,
@@ -937,9 +1003,41 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
         step(`7. live results verified — ${p.label} (${VOTES_PER_QUESTION} votes per question)`)
       }
 
+      // 8. Revealed tallies. Ending a question (SET_PROCESS_STATUS ENDED) makes the
+      // keykeepers reveal its encryption keys, and the chain then commits the tally
+      // as RESULTS, so the public /results read turns final and decodable.
+      for (const p of processes.filter((x) => x.revealTally)) {
+        for (const q of p.questions) {
+          const { jobId } = await admin.elections.setQuestionStatus(p.draftId, q.id, 'ENDED')
+          await admin.jobs.waitFor(jobId, { timeoutMs: 120000, intervalMs: 2000 })
+        }
+        const revealed = await pollUntil(
+          () => voterClient.elections.getResults(p.draftId),
+          (r) => r.questions.every((q) => q.finalResults === true && (q.results?.length ?? 0) > 0),
+        )
+        expect(revealed.questions.length).toBe(p.questions.length)
+        for (const q of revealed.questions) {
+          expect(q.voteCount, `${p.label} revealed voteCount changed`).toBe(VOTES_PER_QUESTION)
+          const question = p.questions.find((pq) => pq.id === q.questionId)
+          expect(question, `${p.label} revealed results carry unknown question ${q.questionId}`).toBeTruthy()
+          const decoded = decodeQuestionResults(question!, q.results!)
+          // The blank group's trailing copies are not rows: one blank row stands for all of them.
+          expect(
+            decoded.filter((row) => 'blank' in row && row.blank),
+            `${p.label} / "${question!.title?.default}" blank row count`,
+          ).toHaveLength(1)
+          expect(
+            decoded.map((c) => c.votes),
+            `${p.label} / "${question!.title?.default}" revealed tally mismatch ` +
+              `(raw ${JSON.stringify(q.results)})`,
+          ).toEqual(specFor(p, q.questionId).tally)
+        }
+        step(`8. revealed tally verified — ${p.label}`)
+      }
+
       step(`done — ${nullifiers.size} votes cast across ${questionCount} on-chain processes`)
     },
-    // 5 processes / 12 on-chain elections / 48 votes, each vote a CSP sign + relay
+    // 6 processes / 13 on-chain elections / 52 votes, each vote a CSP sign + relay
     // + job poll, plus publish jobs and the indexer lag before the tally settles.
     // Kept under the CI job's timeout-minutes (25) so a hang surfaces as a test
     // failure with the suite's own diagnostics, not as a killed runner.

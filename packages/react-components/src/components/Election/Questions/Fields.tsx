@@ -6,6 +6,7 @@ import { useComponents } from '../../context/useComponents'
 import { useReactComponentsLocalize } from '../../../i18n/localize'
 import { useElection } from '@vocdoni/react-providers'
 import { getQuestionChoiceMeta, hasExtendedChoiceMeta, QuestionChoice, QuestionRankChoice } from './Choice'
+import { visibleChoices } from './visible-choices'
 import { QuestionTip } from './Tip'
 import { resolveTitle } from '../../../election/normalized'
 
@@ -135,7 +136,7 @@ const UnsupportedQuestion = ({
     <>
       {/* Registers the field only; the message below is shown whether or not it fired. */}
       <Controller control={control} name={index} rules={{ validate: () => message }} render={() => <></>} />
-      {question.choices.map((choice: Choice) => {
+      {visibleChoices(question.choices).map((choice: Choice) => {
         const value = choice.value.toString()
         return (
           <QuestionChoice
@@ -310,7 +311,7 @@ const MultiChoice = ({
 
         return (
           <>
-            {question.choices.map((choice: Choice) => {
+            {visibleChoices(question.choices).map((choice: Choice) => {
               const value = choice.value.toString()
               const isBlank = value === blankValue
               const maxSelected = !isBlank && otherPicks.length >= maxCount && !currentValues.includes(value)
@@ -379,7 +380,7 @@ const ApprovalChoice = ({
         const currentValues: string[] = Array.isArray(field.value) ? field.value : []
         return (
           <>
-            {question.choices.map((choice: Choice) => {
+            {visibleChoices(question.choices).map((choice: Choice) => {
               const value = choice.value.toString()
               return (
                 <QuestionChoice

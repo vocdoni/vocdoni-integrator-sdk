@@ -1,4 +1,8 @@
-import type { OrgMember } from '@vocdoni/api-types'
+import type {
+  CreateVotingProcessRequest,
+  OrgMember,
+  VotingProcessQuestionRequest,
+} from '@vocdoni/api-types'
 import { http, HttpResponse } from 'msw'
 import { server } from '../../../mocks/server'
 import { VocdoniApiClient } from './client'
@@ -266,19 +270,186 @@ describe('admin / integrator client methods', () => {
         ],
       })
 
-      it('rejects a blank choice on a secretUntilTheEnd multichoice question', async () => {
-        const secretMulti = () =>
-          blankDraft({
-            type: 'multichoice',
+      const multichoiceDraft = (question: Partial<VotingProcessQuestionRequest>): CreateVotingProcessRequest => ({
+        orgAddress: ORG,
+        title: 'Secret blank',
+        questions: [
+          {
+            title: 'Question?',
+            choices: [
+              { title: 'Yes', value: 0 },
+              { title: 'No', value: 1 },
+              { title: 'Maybe', value: 2 },
+              { title: 'Blank', value: 3, blank: true },
+            ],
+            type: 'multichoice' as const,
             secretUntilTheEnd: true,
+            typeSetup: { minChoices: 2, maxChoices: 2, uniqueChoices: false },
+            ...question,
+          },
+        ],
+      })
+
+      const blankFlags = (body: any) => body.questions[0].choices.map((c: { blank?: boolean }) => c.blank)
+
+      it('expands a secret multichoice blank into K = minChoices trailing blanks and drops its protocol', async () => {
+        let body: any
+        server.use(
+          http.post(`${BASE_URL}/processes`, async ({ request }) => {
+            body = await request.json()
+            return HttpResponse.json({ processId: 'draft-secret' })
+          }),
+        )
+
+        await client.elections.create(
+          multichoiceDraft({
+            ballotProtocol: {
+              maxCount: 1,
+              maxValue: 1,
+              maxVoteOverwrites: 0,
+              costExponent: 1,
+              maxTotalCost: 0,
+              uniqueValues: false,
+              costFromWeight: false,
+            },
+          }),
+        )
+
+        const choices = body.questions[0].choices
+        expect(choices.map((c: { value: number }) => c.value)).toEqual([0, 1, 2, 3, 4])
+        expect(blankFlags(body)).toEqual([undefined, undefined, undefined, true, true])
+        expect(choices[4].title).toEqual(choices[3].title)
+        expect(body.questions[0].ballotProtocol).toBeUndefined()
+      })
+
+      it.each([[undefined], [0]])('builds a single blank for a secret multichoice with minChoices %s', async (minChoices) => {
+        let body: any
+        server.use(
+          http.post(`${BASE_URL}/processes`, async ({ request }) => {
+            body = await request.json()
+            return HttpResponse.json({ processId: 'draft-secret-k1' })
+          }),
+        )
+
+        await client.elections.create(
+          multichoiceDraft({ typeSetup: { minChoices: minChoices as number, maxChoices: 2, uniqueChoices: false } }),
+        )
+
+        expect(blankFlags(body)).toEqual([undefined, undefined, undefined, true])
+      })
+
+      it('rebuilds an echoed secret blank group on update when minChoices rises, dropping the stale protocol', async () => {
+        let body: any
+        server.use(
+          http.put(`${BASE_URL}/processes/draft-grow`, async ({ request }) => {
+            body = await request.json()
+            return HttpResponse.text('\n', { status: 200 })
+          }),
+        )
+
+        await client.elections.update(
+          'draft-grow',
+          multichoiceDraft({
+            choices: [
+              { title: 'Yes', value: 0 },
+              { title: 'No', value: 1 },
+              { title: 'Maybe', value: 2 },
+              { title: 'Blank', value: 3, blank: true },
+              { title: 'Blank', value: 4, blank: true },
+            ],
+            typeSetup: { minChoices: 3, maxChoices: 3, uniqueChoices: false },
+            ballotProtocol: { maxCount: 2, maxValue: 1, maxVoteOverwrites: 0, costExponent: 1, maxTotalCost: 0, uniqueValues: false, costFromWeight: false },
+          }),
+        )
+
+        expect(blankFlags(body)).toEqual([undefined, undefined, undefined, true, true, true])
+        expect(body.questions[0].choices.map((c: { value: number }) => c.value)).toEqual([0, 1, 2, 3, 4, 5])
+        expect(body.questions[0].ballotProtocol).toBeUndefined()
+      })
+
+      it('shrinks an echoed secret blank group on update when minChoices drops', async () => {
+        let body: any
+        server.use(
+          http.put(`${BASE_URL}/processes/draft-shrink`, async ({ request }) => {
+            body = await request.json()
+            return HttpResponse.text('\n', { status: 200 })
+          }),
+        )
+
+        await client.elections.update(
+          'draft-shrink',
+          multichoiceDraft({
+            choices: [
+              { title: 'Yes', value: 0 },
+              { title: 'No', value: 1 },
+              { title: 'Blank', value: 2, blank: true },
+              { title: 'Blank', value: 3, blank: true },
+              { title: 'Blank', value: 4, blank: true },
+            ],
             typeSetup: { minChoices: 1, maxChoices: 2, uniqueChoices: false },
-          })
-        await expect(client.elections.create(secretMulti())).rejects.toThrow(
-          /Question 0: a secretUntilTheEnd multichoice question cannot have a blank choice/,
+          }),
         )
-        await expect(client.elections.update('draft-x', secretMulti())).rejects.toThrow(
-          /Question 0: a secretUntilTheEnd multichoice question cannot have a blank choice/,
+
+        expect(blankFlags(body)).toEqual([undefined, undefined, true])
+        expect(body.questions[0].choices.map((c: { value: number }) => c.value)).toEqual([0, 1, 2])
+      })
+
+      it('refuses a secret multichoice blank that is not the last choice', async () => {
+        await expect(
+          client.elections.create(
+            multichoiceDraft({
+              choices: [
+                { title: 'Yes', value: 0 },
+                { title: 'Blank', value: 1, blank: true },
+                { title: 'No', value: 2 },
+              ],
+              typeSetup: { minChoices: 1, maxChoices: 1, uniqueChoices: false },
+            }),
+          ),
+        ).rejects.toThrow(/Question 0: blank choices must be one group at the end of the list/)
+      })
+
+      it('refuses a secret multichoice whose blank group exceeds maxChoices', async () => {
+        await expect(
+          client.elections.create(multichoiceDraft({ typeSetup: { minChoices: 3, maxChoices: 2, uniqueChoices: false } })),
+        ).rejects.toThrow(/Question 0: the blank group of 3 exceeds typeSetup.maxChoices \(2\)/)
+      })
+
+      it('collapses an echoed trailing blank pair on a plaintext multichoice to one blank', async () => {
+        let body: any
+        server.use(
+          http.post(`${BASE_URL}/processes`, async ({ request }) => {
+            body = await request.json()
+            return HttpResponse.json({ processId: 'draft-plain-pair' })
+          }),
         )
+
+        await client.elections.create(
+          multichoiceDraft({
+            secretUntilTheEnd: false,
+            choices: [
+              { title: 'Yes', value: 0 },
+              { title: 'No', value: 1 },
+              { title: 'Maybe', value: 2 },
+              { title: 'Blank', value: 3, blank: true },
+              { title: 'Blank', value: 4, blank: true },
+            ],
+            typeSetup: { minChoices: 2, maxChoices: 3, uniqueChoices: false },
+          }),
+        )
+
+        expect(body.questions[0].choices.map((c: { value: number }) => c.value)).toEqual([0, 1, 2, 3])
+        expect(blankFlags(body)).toEqual([undefined, undefined, undefined, true])
+      })
+
+      it('leaves a secret multichoice caller input unmutated', async () => {
+        server.use(http.post(`${BASE_URL}/processes`, () => HttpResponse.json({ processId: 'draft-pure' })))
+        const draft = multichoiceDraft({ typeSetup: { minChoices: 2, maxChoices: 2, uniqueChoices: false } })
+        const snapshot = structuredClone(draft)
+
+        await client.elections.create(draft)
+
+        expect(draft).toEqual(snapshot)
       })
 
       it('accepts a blank choice on a secretUntilTheEnd single-choice question', async () => {
@@ -302,7 +473,27 @@ describe('admin / integrator client methods', () => {
         ).rejects.toThrow(/Question 0: the blank choice's value must not repeat another choice's value/)
       })
 
-      it('rejects more than one blank choice in a question', async () => {
+      it('rejects non-trailing duplicate blank choices in a single-choice question', async () => {
+        await expect(
+          client.elections.create({
+            orgAddress: ORG,
+            title: 'Two blanks',
+            questions: [
+              {
+                title: 'Question?',
+                choices: [
+                  { title: 'Blank', value: 1, blank: true },
+                  { title: 'Yes', value: 0 },
+                  { title: 'Blank too', value: 2, blank: true },
+                ],
+                type: 'singlechoice',
+              },
+            ],
+          }),
+        ).rejects.toThrow(/Question 0: a question may have at most one blank choice/)
+      })
+
+      it('refuses a trailing blank pair with different titles on a single-choice question', async () => {
         await expect(
           client.elections.create({
             orgAddress: ORG,
@@ -320,6 +511,247 @@ describe('admin / integrator client methods', () => {
             ],
           }),
         ).rejects.toThrow(/Question 0: a question may have at most one blank choice/)
+      })
+
+      it('collapses a trailing blank pair echoed with the same title on a single-choice question to one blank', async () => {
+        let body: any
+        server.use(
+          http.post(`${BASE_URL}/processes`, async ({ request }) => {
+            body = await request.json()
+            return HttpResponse.json({ processId: 'draft-single-pair' })
+          }),
+        )
+
+        await client.elections.create({
+          orgAddress: ORG,
+          title: 'Two blanks',
+          questions: [
+            {
+              title: 'Question?',
+              choices: [
+                { title: 'Yes', value: 0 },
+                { title: 'Blank', value: 1, blank: true },
+                { title: 'Blank', value: 2, blank: true },
+              ],
+              type: 'singlechoice',
+            },
+          ],
+        })
+
+        expect(body.questions[0].choices.map((c: { value: number }) => c.value)).toEqual([0, 1])
+      })
+
+      it('collapses an echoed blank pair whose titles differ only in form (string vs language map)', async () => {
+        let body: any
+        server.use(
+          http.post(`${BASE_URL}/processes`, async ({ request }) => {
+            body = await request.json()
+            return HttpResponse.json({ processId: 'draft-title-form' })
+          }),
+        )
+
+        await client.elections.create({
+          orgAddress: ORG,
+          title: 'Two blanks',
+          questions: [
+            {
+              title: 'Question?',
+              choices: [
+                { title: 'Yes', value: 0 },
+                { title: 'Blank', value: 1, blank: true },
+                { title: { default: 'Blank' }, value: 2, blank: true },
+              ],
+              type: 'singlechoice',
+            },
+          ],
+        })
+
+        expect(body.questions[0].choices.map((c: { value: number }) => c.value)).toEqual([0, 1])
+      })
+
+      it('collapses a copied blank group after the first blank was renamed', async () => {
+        let body: any
+        server.use(
+          http.post(`${BASE_URL}/processes`, async ({ request }) => {
+            body = await request.json()
+            return HttpResponse.json({ processId: 'draft-renamed' })
+          }),
+        )
+
+        await client.elections.create({
+          orgAddress: ORG,
+          title: 'Renamed blank',
+          questions: [
+            {
+              title: 'Question?',
+              choices: [
+                { title: 'Yes', value: 0 },
+                { title: 'Nothing', value: 1, blank: true },
+                { title: 'Blank', value: 2, blank: true },
+                { title: 'Blank', value: 3, blank: true },
+              ],
+              type: 'singlechoice',
+              ballotProtocol: { maxCount: 3, maxValue: 3, maxVoteOverwrites: 0, costExponent: 1, maxTotalCost: 0, uniqueValues: false, costFromWeight: false },
+            },
+          ],
+        })
+
+        expect(body.questions[0].choices.map((c: { value: number }) => c.value)).toEqual([0, 1])
+        expect(body.questions[0].choices[1].title).toEqual({ default: 'Nothing' })
+        expect(body.questions[0].ballotProtocol).toBeUndefined()
+      })
+
+      it('rebuilds a secret blank group after the first blank was renamed', async () => {
+        let body: any
+        server.use(
+          http.put(`${BASE_URL}/processes/draft-renamed-secret`, async ({ request }) => {
+            body = await request.json()
+            return HttpResponse.text('\n', { status: 200 })
+          }),
+        )
+
+        await client.elections.update(
+          'draft-renamed-secret',
+          multichoiceDraft({
+            choices: [
+              { title: 'Yes', value: 0 },
+              { title: 'No', value: 1 },
+              { title: 'Maybe', value: 2 },
+              { title: 'Nothing', value: 3, blank: true },
+              { title: 'Blank', value: 4, blank: true },
+              { title: 'Blank', value: 5, blank: true },
+            ],
+            typeSetup: { minChoices: 3, maxChoices: 3, uniqueChoices: false },
+          }),
+        )
+
+        expect(blankFlags(body)).toEqual([undefined, undefined, undefined, true, true, true])
+        expect(body.questions[0].choices.map((c: { value: number }) => c.value)).toEqual([0, 1, 2, 3, 4, 5])
+      })
+
+      it('refuses a secret multichoice second blank with its own title and value', async () => {
+        await expect(
+          client.elections.create(
+            multichoiceDraft({
+              choices: [
+                { title: 'Yes', value: 0 },
+                { title: 'No', value: 1 },
+                { title: 'Maybe', value: 2 },
+                { title: 'Blank', value: 3, blank: true },
+                { title: 'Null vote', value: 9, blank: true },
+              ],
+            }),
+          ),
+        ).rejects.toThrow(/Question 0: a question may have at most one blank choice/)
+      })
+
+      it('refuses a secret multichoice second blank with its own title even at the generated value, hinting at the rename', async () => {
+        await expect(
+          client.elections.create(
+            multichoiceDraft({
+              choices: [
+                { title: 'Yes', value: 0 },
+                { title: 'No', value: 1 },
+                { title: 'Maybe', value: 2 },
+                { title: 'Blank', value: 3, blank: true },
+                { title: 'Null vote', value: 4, blank: true },
+              ],
+            }),
+          ),
+        ).rejects.toThrow(/Question 0: a question may have at most one blank choice; to rename a blank group, send only its first blank/)
+      })
+
+      it('refuses a plaintext second blank with its own title and value', async () => {
+        await expect(
+          client.elections.create({
+            orgAddress: ORG,
+            title: 'Two blanks',
+            questions: [
+              {
+                title: 'Question?',
+                choices: [
+                  { title: 'Yes', value: 0 },
+                  { title: 'Blank', value: 1, blank: true },
+                  { title: 'Null vote', value: 9, blank: true },
+                ],
+                type: 'singlechoice',
+              },
+            ],
+          }),
+        ).rejects.toThrow(/Question 0: a question may have at most one blank choice/)
+      })
+
+      it('drops the stale ballotProtocol of a collapsed echo on a typed plaintext question', async () => {
+        let body: any
+        server.use(
+          http.post(`${BASE_URL}/processes`, async ({ request }) => {
+            body = await request.json()
+            return HttpResponse.json({ processId: 'draft-stale-protocol' })
+          }),
+        )
+
+        await client.elections.create({
+          orgAddress: ORG,
+          title: 'Two blanks',
+          questions: [
+            {
+              title: 'Question?',
+              choices: [
+                { title: 'Yes', value: 0 },
+                { title: 'Blank', value: 1, blank: true },
+                { title: 'Blank', value: 2, blank: true },
+              ],
+              type: 'singlechoice',
+              ballotProtocol: { maxCount: 2, maxValue: 2, maxVoteOverwrites: 0, costExponent: 1, maxTotalCost: 0, uniqueValues: false, costFromWeight: false },
+            },
+          ],
+        })
+
+        expect(body.questions[0].choices.map((c: { value: number }) => c.value)).toEqual([0, 1])
+        expect(body.questions[0].ballotProtocol).toBeUndefined()
+      })
+
+      describe('secret multichoice ballotProtocol with a blank', () => {
+        const derivedProtocol = {
+          maxCount: 1,
+          maxValue: 1,
+          maxVoteOverwrites: 0,
+          costExponent: 1,
+          maxTotalCost: 0,
+          uniqueValues: false,
+          costFromWeight: false,
+        }
+
+        it.each([
+          ['maxValue', { maxValue: 2 }],
+          ['costExponent', { costExponent: 2 }],
+          ['costFromWeight', { costFromWeight: true }],
+          ['uniqueValues', { uniqueValues: true }],
+          ['maxVoteOverwrites', { maxVoteOverwrites: 1 }],
+          ['maxTotalCost', { maxTotalCost: 3 }],
+        ])('refuses a ballotProtocol whose %s type+typeSetup cannot express', async (_name, override) => {
+          await expect(
+            client.elections.create(multichoiceDraft({ ballotProtocol: { ...derivedProtocol, ...override } })),
+          ).rejects.toThrow(
+            /Question 0: a secretUntilTheEnd multichoice question with a blank choice takes its ballot from type and typeSetup; remove ballotProtocol/,
+          )
+        })
+
+        it('drops a ballotProtocol that type and typeSetup derive, even with a different maxCount', async () => {
+          let body: any
+          server.use(
+            http.post(`${BASE_URL}/processes`, async ({ request }) => {
+              body = await request.json()
+              return HttpResponse.json({ processId: 'draft-derived' })
+            }),
+          )
+
+          await client.elections.create(
+            multichoiceDraft({ ballotProtocol: { ...derivedProtocol, maxCount: 7, maxTotalCost: 2 } }),
+          )
+
+          expect(body.questions[0].ballotProtocol).toBeUndefined()
+        })
       })
 
       it('rejects a choice that is both blank and openValue', async () => {

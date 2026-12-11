@@ -518,6 +518,7 @@ Code of your own that runs at render time should use `tryInferQuestionBallotType
 `ElectionResultChoice.blank: true` in `<ElectionResults />`; the default slot renders that row with
 `data-blank`. In `<ElectionQuestions />` a multichoice blank replaces the other picks when ticked,
 is exempt from `minChoices`, and its card (single-choice too) carries `data-choice-blank`. Ticking another choice drops it.
+A blank group (a `secretUntilTheEnd` multichoice, see `references/voting.md`) shows as one blank card and one results row.
 The blank card gets `hint` set to `vote.blank_exclusive` (it clears the other choices); a custom `QuestionChoice`
 slot should expose it through `aria-describedby` on its control.
 

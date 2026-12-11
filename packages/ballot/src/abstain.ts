@@ -73,7 +73,7 @@ export function questionSelectionRange(question: {
     ballotType === BallotType.Approval ||
     (ballotType === BallotType.MultiChoice && !isPickSlotLayout(question))
   ) {
-    const max = bp?.maxTotalCost || question.typeSetup?.maxChoices || question.choices.length
+    const max = bp?.maxTotalCost || question.typeSetup?.maxChoices || question.choices.filter((c) => c.blank !== true).length
     const min = Math.min(max, Math.max(1, question.typeSetup?.minChoices ?? 1))
     return { min, max }
   }

@@ -119,6 +119,7 @@ const SELECTIONS_BY_QUESTION: Record<string, number[]> = {
 
   // Blank vote — the choice with blank: true, alone on the ballot. Mixing it with
   // other picks throws, and only single-choice or dense multichoice questions take one.
+  // On a blank group (secretUntilTheEnd multichoice) the first blank's value is enough.
   // '<questionId>': [3],
 }
 

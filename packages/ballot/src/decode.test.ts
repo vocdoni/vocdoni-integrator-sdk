@@ -608,3 +608,48 @@ describe('blank choice decoding', () => {
     expect(decoded.filter((row) => 'blank' in row)).toEqual([])
   })
 })
+
+describe('blank group decoding', () => {
+  const groupChoices = [
+    { title: { default: 'A' }, value: 0 },
+    { title: { default: 'B' }, value: 1 },
+    { title: { default: 'C' }, value: 2 },
+    { title: { default: 'Blank' }, value: 3, blank: true },
+    { title: { default: 'Blank' }, value: 4, blank: true },
+  ]
+  const question = { type: 'multichoice', choices: groupChoices }
+
+  it('decodes a group blank as one row, not one per copy', () => {
+    const decoded = decodeQuestionResults(question, [
+      ['4', '0'],
+      ['4', '0'],
+      ['4', '0'],
+      ['0', '4'],
+      ['0', '4'],
+    ])
+    expect(decoded).toHaveLength(4)
+    expect(decoded[3]).toEqual({ choice: 3, votes: 4, percentage: 100, blank: true })
+  })
+
+  it('counts the blank once in the percentages', () => {
+    const decoded = decodeQuestionResults(question, [
+      ['3', '1'],
+      ['3', '1'],
+      ['3', '1'],
+      ['1', '3'],
+      ['1', '3'],
+    ])
+    expect(decoded.map((row) => row.percentage)).toEqual([16.666666666666664, 16.666666666666664, 16.666666666666664, 50])
+  })
+
+  it('reports the first blank row when the copies differ', () => {
+    const decoded = decodeQuestionResults(question, [
+      ['3', '1'],
+      ['3', '1'],
+      ['3', '1'],
+      ['1', '3'],
+      ['4', '0'],
+    ])
+    expect(decoded[3]).toEqual({ choice: 3, votes: 3, percentage: 50, blank: true })
+  })
+})
