@@ -341,8 +341,10 @@ const election = await client.elections.get(mongoId)
 //                                the keys are revealed; `memos?: string[]` holds the
 //                                `openValue` choice's voter memos (manager reads
 //                                only, best effort, absent when none);
-//                                `blankVotes?: string` / `abstentions?: number`,
+//                                `blankVotes?`, `totalCensus?`, `identifiedUsers?`,
 //                                see QuestionResults below
+//   election.results           — process-wide VotingProcessResults (published, single
+//                                read only): { voteCount, totalCensus?, identifiedUsers? }
 // election.chainId         — vochain chain id votes are signed against (omitempty).
 
 // List processes
@@ -355,10 +357,12 @@ const { processes, pagination } = await client.elections.list({ orgAddress, page
 // question status yet, so that combination returns nothing.
 
 // Get per-question results — public, LIVE tallies (finalResults marks live vs final)
-const { questions } = await client.elections.getResults(mongoId)
+const { voteCount, totalCensus, identifiedUsers, questions } = await client.elections.getResults(mongoId)
+// Root: VotingProcessResults flattened (all absent on legacy processes). voteCount is the highest
+// question voteCount (a lower bound); totalCensus/identifiedUsers are Manager/Admin-only.
 // questions[i] — { questionId, upstreamId, voteCount, maxVoters, finalResults,
 //                 results?: string[][] (raw histogram; see ballot protocol),
-//                 blankVotes?: string, abstentions?: number,
+//                 blankVotes?: string, totalCensus?: number, identifiedUsers?: number,
 //                 memos?: string[] (open-value voter memos; manager reads only,
 //                                   see question.results above) }
 
@@ -756,9 +760,11 @@ interface QuestionResults {
                                       // questions stay empty until key reveal)
   blankVotes?: string                 // blank choice's tally, same unit as results (weight on a
                                       // weighted census); absent with no blank or no tally yet
-  abstentions?: number                // eligible voters who logged in and didn't vote, frozen when
-                                      // the question ends; absent (not 0) when it can't be counted
-                                      // (transient) and on legacy processes
+  totalCensus?: number                // min(maxVoters, census size, eligibility subset), in voters;
+                                      // abstentions = max(totalCensus - voteCount, 0). Manager/Admin-only
+  identifiedUsers?: number            // voters who logged in while eligible, frozen at close; can be
+                                      // below voteCount. Manager/Admin-only, absent on legacy processes
+  abstentions?: number                // @deprecated, no longer sent — derive it from totalCensus
   memos?: string[]                    // open-value voter memos; manager reads only, best effort
 }
 

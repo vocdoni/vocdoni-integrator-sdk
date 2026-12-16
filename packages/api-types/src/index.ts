@@ -479,10 +479,20 @@ export interface QuestionResults {
    */
   blankVotes?: string
   /**
-   * Voters who logged in while eligible for the question and haven't voted it, frozen when it ends.
-   * Absent, not 0, when it can't be counted (transient) and on legacy processes.
+   * @deprecated The backend no longer sends it: derive abstentions as
+   * `max(totalCensus - voteCount, 0)`.
    */
   abstentions?: number
+  /**
+   * Least of `maxVoters`, the census size and the eligibility subset's size, in voters (not weight).
+   * Live, so a revocation can drop it below `voteCount`. Manager/Admin-only; absent on legacy processes.
+   */
+  totalCensus?: number
+  /**
+   * Voters who logged in while eligible for the question, frozen at its close. Can be below `voteCount`.
+   * Manager/Admin-only; absent on legacy processes and, transiently, when it can't be counted.
+   */
+  identifiedUsers?: number
   /**
    * Free-text memos of votes that picked the {@link Choice.openValue} choice.
    * Manager-only read (the memos are public on-chain), best effort: absent, not
@@ -688,6 +698,8 @@ export interface PublishedVotingProcessResponse extends VotingProcessBase {
   published: true
   startDate: string
   endDate: string
+  /** Process-wide counters: single read only, once every published question's results are read. */
+  results?: VotingProcessResults
 }
 
 /**
@@ -740,8 +752,24 @@ export interface VotingProcessQuestionResults extends QuestionResults {
   upstreamId?: string
 }
 
-/** Response of `GET /processes/{id}/results`. */
-export interface VotingProcessResultsResponse {
+/** A published process's counters across its questions. */
+export interface VotingProcessResults {
+  /**
+   * Highest question `voteCount`: a lower bound on distinct voters. Questions may have different
+   * electorates, so don't subtract it from the other counters to get abstentions.
+   */
+  voteCount: number
+  /** Current census size; clamp differences at 0. Manager/Admin-only, absent when unreadable. */
+  totalCensus?: number
+  /** Distinct voters who logged in while eligible for any question. Manager/Admin-only. */
+  identifiedUsers?: number
+}
+
+/**
+ * Response of `GET /processes/{id}/results`: the {@link VotingProcessResults} flattened at the root
+ * (absent on a legacy projection or with no question on chain), plus one entry per question.
+ */
+export interface VotingProcessResultsResponse extends Partial<VotingProcessResults> {
   id: string
   questions: VotingProcessQuestionResults[]
 }
