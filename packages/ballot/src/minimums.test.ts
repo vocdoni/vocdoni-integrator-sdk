@@ -221,6 +221,18 @@ describe('minimums derived from a multichoice type name', () => {
     expect(encodeQuestionBallot(question, [0, 1])).toEqual([1, 1, 0, 0])
   })
 
+  it('maxChoices 0 means every choice is reachable, so minChoices still applies', () => {
+    const question = { type: 'multichoice', typeSetup: { minChoices: 2, maxChoices: 0, uniqueChoices: false }, choices: choices(4) }
+    expect(() => encodeQuestionBallot(question, [0])).toThrow(BallotMinimumError)
+    expect(encodeQuestionBallot(question, [0, 1])).toEqual([1, 1, 0, 0])
+  })
+
+  it('minChoices above maxChoices is clamped to maxChoices, so a full ballot is encoded', () => {
+    const question = { type: 'multichoice', typeSetup: { minChoices: 3, maxChoices: 2, uniqueChoices: false }, choices: choices(4) }
+    expect(() => encodeQuestionBallot(question, [0])).toThrow(BallotMinimumError)
+    expect(encodeQuestionBallot(question, [0, 1])).toEqual([1, 1, 0, 0])
+  })
+
   it('a single blank clamps the minimum to 1, so the blank-only ballot is encoded', () => {
     const question = {
       type: 'multichoice',
