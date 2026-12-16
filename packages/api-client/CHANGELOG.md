@@ -1,5 +1,15 @@
 # @vocdoni/api-client
 
+## 2.11.1
+
+### Patch Changes
+
+- bb5f9d5: Add `totalCensus` and `identifiedUsers` to `QuestionResults`, and a process-wide `VotingProcessResults` (`voteCount`, `totalCensus`, `identifiedUsers`), flattened at the root of `VotingProcessResultsResponse` and as `results` on a published process read. `QuestionResults.abstentions` is removed, as the backend no longer sends it. Its replacement means something different: `max(totalCensus - voteCount, 0)` counts every eligible voter who didn't vote and changes live (a revocation lowers `totalCensus`), while the old field counted only voters who logged in without voting, frozen at close. For that meaning, start from `identifiedUsers`, which can be below `voteCount`.
+- Updated dependencies [a0ce355]
+- Updated dependencies [bb5f9d5]
+  - @vocdoni/api-types@2.10.0
+  - @vocdoni/ballot@1.7.0
+
 ## 2.11.0
 
 ### Minor Changes
