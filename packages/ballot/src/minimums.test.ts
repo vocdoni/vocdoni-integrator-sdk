@@ -212,3 +212,21 @@ describe('minimums with blank choices', () => {
     expect(() => validateSelections(approval, [0])).toThrow(BallotMinimumError)
   })
 })
+
+// A multichoice read without its ballotProtocol falls back to saas-backend's derivation.
+describe('minimums derived from a multichoice type name', () => {
+  it('minTotalCost = min(minChoices, maxChoices): one pick is refused, two are encoded', () => {
+    const question = { type: 'multichoice', typeSetup: { minChoices: 2, maxChoices: 3, uniqueChoices: false }, choices: choices(4) }
+    expect(() => encodeQuestionBallot(question, [0])).toThrow(BallotMinimumError)
+    expect(encodeQuestionBallot(question, [0, 1])).toEqual([1, 1, 0, 0])
+  })
+
+  it('a single blank clamps the minimum to 1, so the blank-only ballot is encoded', () => {
+    const question = {
+      type: 'multichoice',
+      typeSetup: { minChoices: 2, maxChoices: 3, uniqueChoices: false },
+      choices: [...choices(3), { title: { default: 'Blank' }, value: 3, blank: true }],
+    }
+    expect(encodeQuestionBallot(question, [3])).toEqual([0, 0, 0, 1])
+  })
+})

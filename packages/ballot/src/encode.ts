@@ -403,12 +403,20 @@ function questionProtocolBounds(question: {
         maxValue: Math.max(0, ...question.choices.map((choice) => choice.value)),
         uniqueValues: false,
       }
-    case 'multichoice':
+    case 'multichoice': {
+      // Mirrors saas-backend's multiChoiceMinTotalCost: minChoices clamped to what a
+      // ballot can select, and to 1 with a single blank so a blank-only ballot passes.
+      const reachable = question.typeSetup?.maxChoices || question.choices.length
+      const blanks = question.choices.filter((choice) => choice.blank === true).length
+      const min = Math.min(question.typeSetup?.minChoices ?? 0, reachable)
       return {
         maxCount: question.choices.length,
         maxValue: 1,
         uniqueValues: question.typeSetup?.uniqueChoices ?? false,
+        costExponent: 1,
+        minTotalCost: blanks === 1 ? Math.min(min, 1) : min,
       }
+    }
     default:
       return null
   }

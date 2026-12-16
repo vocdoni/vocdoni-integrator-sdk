@@ -175,8 +175,8 @@ export function assertBallotMinimums(
     })
   }
   const minTotalCost = bounds.minTotalCost ?? 0
-  // Every protocol carries costExponent; only bounds derived from a type name lack it,
-  // and those carry no minimum either.
+  // Every protocol carries costExponent; only derived singlechoice and ranked bounds
+  // lack it, and neither carries a minimum a one-field or ranked ballot can miss.
   if (minTotalCost <= 0 || bounds.costExponent === undefined) return
   const exponent = bounds.costExponent
   if (exponent > MAX_MIN_COST_EXPONENT) {
