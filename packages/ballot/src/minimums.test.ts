@@ -165,3 +165,50 @@ describe('questionSelectionRange with minTotalCost', () => {
     })
   })
 })
+
+// Protocols as saas-backend derives them for a multichoice with blank choices: one blank gets
+// minTotalCost = min(minChoices, 1); a secret blank group of K = max(minChoices, 1) trailing
+// blanks keeps minTotalCost = minChoices.
+describe('minimums with blank choices', () => {
+  const withBlanks = (k: number) => [
+    ...choices(3),
+    ...Array.from({ length: k }, (_, j) => ({ title: { default: 'Blank' }, value: 3 + j, blank: true })),
+  ]
+
+  it('plaintext single blank: the blank-only ballot meets minTotalCost 1, the form keeps minChoices', () => {
+    const question = {
+      ballotProtocol: bp({ maxCount: 4, maxValue: 1, maxTotalCost: 3, minTotalCost: 1 }),
+      type: 'multichoice',
+      typeSetup: { minChoices: 2, maxChoices: 3, uniqueChoices: false },
+      choices: withBlanks(1),
+    }
+    expect(encodeQuestionBallot(question, [3])).toEqual([0, 0, 0, 1])
+    expect(() => encodeQuestionBallot(question, [])).toThrow(BallotMinimumError)
+    // Below minChoices but at minTotalCost: the relay, not the encoder, refuses it.
+    expect(encodeQuestionBallot(question, [0])).toEqual([1, 0, 0, 0])
+    expect(questionSelectionRange(question)).toEqual({ min: 2, max: 3 })
+  })
+
+  it('secret blank group: the blank vote sets all K fields and meets minTotalCost = minChoices', () => {
+    const question = {
+      ballotProtocol: bp({ maxCount: 5, maxValue: 1, maxTotalCost: 3, minTotalCost: 2 }),
+      type: 'multichoice',
+      typeSetup: { minChoices: 2, maxChoices: 3, uniqueChoices: false },
+      choices: withBlanks(2),
+    }
+    expect(encodeQuestionBallot(question, [3])).toEqual([0, 0, 0, 1, 1])
+    expect(() => encodeQuestionBallot(question, [0])).toThrow(BallotMinimumError)
+    expect(encodeQuestionBallot(question, [0, 1])).toEqual([1, 1, 0, 0, 0])
+    expect(questionSelectionRange(question)).toEqual({ min: 2, max: 3 })
+  })
+
+  it('election-level approval with a blank group: encode and validate accept the blank vote', () => {
+    const approval = {
+      ...election({ maxCount: 5, maxValue: 1, costExponent: 1, minTotalCost: 2 }),
+      questions: [{ title: { default: 'Q0' }, choices: withBlanks(2) }],
+    }
+    expect(encodeBallot(approval, [3])).toEqual([0, 0, 0, 1, 1])
+    expect(() => validateSelections(approval, [3])).not.toThrow()
+    expect(() => validateSelections(approval, [0])).toThrow(BallotMinimumError)
+  })
+})
