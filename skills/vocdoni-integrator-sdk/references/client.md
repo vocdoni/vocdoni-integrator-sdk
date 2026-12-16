@@ -765,7 +765,6 @@ interface QuestionResults {
                                       // abstentions = max(totalCensus - voteCount, 0). Manager/Admin-only
   identifiedUsers?: number            // voters who logged in while eligible, frozen at close; can be
                                       // below voteCount. Manager/Admin-only, absent on legacy processes
-  abstentions?: number                // @deprecated, no longer sent; see the changeset for its replacement
   memos?: string[]                    // open-value voter memos; manager reads only, best effort
 }
 

@@ -479,11 +479,6 @@ export interface QuestionResults {
    */
   blankVotes?: string
   /**
-   * @deprecated No longer sent. `max(totalCensus - voteCount, 0)` counts every eligible non-voter,
-   * live; the old value (logged in and didn't vote, frozen at close) is closest to `identifiedUsers`.
-   */
-  abstentions?: number
-  /**
    * Least of `maxVoters`, the census size and the eligibility subset's size, in voters (not weight).
    * Live, so a revocation can drop it below `voteCount`. Manager/Admin-only; absent on legacy processes.
    */
