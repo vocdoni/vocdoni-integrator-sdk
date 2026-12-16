@@ -341,9 +341,11 @@ const election = await client.elections.get(mongoId)
 //                                the keys are revealed; `memos?: string[]` holds the
 //                                `openValue` choice's voter memos (manager reads
 //                                only, best effort, absent when none);
-//                                `blankVotes?: string` / `abstentions?: number`,
+//                                `blankVotes?`, `totalCensus?`, `identifiedUsers?`,
 //                                see QuestionResults below
 // election.chainId         — vochain chain id votes are signed against (omitempty).
+// election.results         — process-wide VotingProcessResults (published, single read only):
+//                            { voteCount, totalCensus?, identifiedUsers? }
 
 // List processes
 const { processes, pagination } = await client.elections.list({ orgAddress, page, limit, status })
@@ -355,10 +357,12 @@ const { processes, pagination } = await client.elections.list({ orgAddress, page
 // question status yet, so that combination returns nothing.
 
 // Get per-question results — public, LIVE tallies (finalResults marks live vs final)
-const { questions } = await client.elections.getResults(mongoId)
+const { voteCount, totalCensus, identifiedUsers, questions } = await client.elections.getResults(mongoId)
+// Root: VotingProcessResults flattened (all absent on legacy processes). voteCount is the highest
+// question voteCount (a lower bound); totalCensus/identifiedUsers are Manager/Admin-only.
 // questions[i] — { questionId, upstreamId, voteCount, maxVoters, finalResults,
 //                 results?: string[][] (raw histogram; see ballot protocol),
-//                 blankVotes?: string, abstentions?: number,
+//                 blankVotes?: string, totalCensus?: number, identifiedUsers?: number,
 //                 memos?: string[] (open-value voter memos; manager reads only,
 //                                   see question.results above) }
 
@@ -726,6 +730,7 @@ interface PublishedVotingProcessResponse extends VotingProcessBase {
   published: true
   startDate: string
   endDate: string
+  results?: VotingProcessResults      // process-wide counters; single read only (never on list items)
 }
 
 interface VotingProcessQuestion {
@@ -756,10 +761,21 @@ interface QuestionResults {
                                       // questions stay empty until key reveal)
   blankVotes?: string                 // blank choice's tally, same unit as results (weight on a
                                       // weighted census); absent with no blank or no tally yet
-  abstentions?: number                // eligible voters who logged in and didn't vote, frozen when
-                                      // the question ends; absent (not 0) when it can't be counted
-                                      // (transient) and on legacy processes
+  totalCensus?: number                // min(maxVoters, census size, eligibility subset), in voters;
+                                      // abstentions = max(totalCensus - voteCount, 0). Manager/Admin-only
+  identifiedUsers?: number            // voters who logged in while eligible, frozen at close; can be
+                                      // below voteCount. Manager/Admin-only, absent on legacy processes
   memos?: string[]                    // open-value voter memos; manager reads only, best effort
+}
+
+// Process-wide counters: `results` on a published single read, flattened (all optional) at the
+// root of getResults(); absent on legacy processes
+interface VotingProcessResults {
+  voteCount: number                   // highest question voteCount: a lower bound on distinct voters;
+                                      // questions may have different electorates, don't subtract it
+  totalCensus?: number                // current census size; clamp differences at 0. Manager/Admin-only
+  identifiedUsers?: number            // distinct voters who logged in while eligible for any question.
+                                      // Manager/Admin-only
 }
 
 // Voter status for a process (client.elections.check)

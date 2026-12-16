@@ -108,24 +108,38 @@ describe('VocdoniApiClient', () => {
   })
 
   describe('elections.getResults', () => {
-    it('types the blank votes and abstentions, absent when the backend omits them', async () => {
+    it('types the blank votes and census counters, absent when the backend omits them', async () => {
       server.use(
         http.get(`${BASE_URL}/processes/:id/results`, ({ params }) =>
           HttpResponse.json({
             id: params.id as string,
+            voteCount: 3,
+            totalCensus: 12,
+            identifiedUsers: 4,
             questions: [
-              { questionId: 'q1', voteCount: 3, maxVoters: 10, finalResults: true, blankVotes: '1', abstentions: 0 },
+              {
+                questionId: 'q1',
+                voteCount: 3,
+                maxVoters: 10,
+                finalResults: true,
+                blankVotes: '1',
+                totalCensus: 10,
+                identifiedUsers: 4,
+              },
               { questionId: 'q2', voteCount: 3, maxVoters: 10, finalResults: true },
             ],
           }),
         ),
       )
 
-      const { questions } = await client.elections.getResults('abc123')
+      const { voteCount, totalCensus, identifiedUsers, questions } = await client.elections.getResults('abc123')
+      expect([voteCount, totalCensus, identifiedUsers]).toEqual([3, 12, 4])
       expect(questions[0].blankVotes).toBe('1')
-      expect(questions[0].abstentions).toBe(0)
+      expect(questions[0].totalCensus).toBe(10)
+      expect(questions[0].identifiedUsers).toBe(4)
       expect(questions[1].blankVotes).toBeUndefined()
-      expect(questions[1].abstentions).toBeUndefined()
+      expect(questions[1].totalCensus).toBeUndefined()
+      expect(questions[1].identifiedUsers).toBeUndefined()
     })
 
     it('types the open-value voter memos, so reading them needs no cast', async () => {
