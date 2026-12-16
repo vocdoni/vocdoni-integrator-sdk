@@ -479,8 +479,8 @@ export interface QuestionResults {
    */
   blankVotes?: string
   /**
-   * @deprecated The backend no longer sends it: derive abstentions as
-   * `max(totalCensus - voteCount, 0)`.
+   * @deprecated No longer sent. `max(totalCensus - voteCount, 0)` counts every eligible non-voter,
+   * live; the old value (logged in and didn't vote, frozen at close) is closest to `identifiedUsers`.
    */
   abstentions?: number
   /**

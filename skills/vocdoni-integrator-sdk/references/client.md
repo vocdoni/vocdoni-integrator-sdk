@@ -343,9 +343,9 @@ const election = await client.elections.get(mongoId)
 //                                only, best effort, absent when none);
 //                                `blankVotes?`, `totalCensus?`, `identifiedUsers?`,
 //                                see QuestionResults below
-//   election.results           — process-wide VotingProcessResults (published, single
-//                                read only): { voteCount, totalCensus?, identifiedUsers? }
 // election.chainId         — vochain chain id votes are signed against (omitempty).
+// election.results         — process-wide VotingProcessResults (published, single read only):
+//                            { voteCount, totalCensus?, identifiedUsers? }
 
 // List processes
 const { processes, pagination } = await client.elections.list({ orgAddress, page, limit, status })
@@ -730,6 +730,7 @@ interface PublishedVotingProcessResponse extends VotingProcessBase {
   published: true
   startDate: string
   endDate: string
+  results?: VotingProcessResults      // process-wide counters; single read only (never on list items)
 }
 
 interface VotingProcessQuestion {
@@ -764,8 +765,18 @@ interface QuestionResults {
                                       // abstentions = max(totalCensus - voteCount, 0). Manager/Admin-only
   identifiedUsers?: number            // voters who logged in while eligible, frozen at close; can be
                                       // below voteCount. Manager/Admin-only, absent on legacy processes
-  abstentions?: number                // @deprecated, no longer sent — derive it from totalCensus
+  abstentions?: number                // @deprecated, no longer sent; see the changeset for its replacement
   memos?: string[]                    // open-value voter memos; manager reads only, best effort
+}
+
+// Process-wide counters: `results` on a published single read, flattened (all optional) at the
+// root of getResults(); absent on legacy processes
+interface VotingProcessResults {
+  voteCount: number                   // highest question voteCount: a lower bound on distinct voters;
+                                      // questions may have different electorates, don't subtract it
+  totalCensus?: number                // current census size; clamp differences at 0. Manager/Admin-only
+  identifiedUsers?: number            // distinct voters who logged in while eligible for any question.
+                                      // Manager/Admin-only
 }
 
 // Voter status for a process (client.elections.check)

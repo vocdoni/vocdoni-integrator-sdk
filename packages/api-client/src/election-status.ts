@@ -159,9 +159,9 @@ export const isSecretUntilTheEnd = (process: VotingProcessResponse): boolean =>
   process.questions.some((q) => q.secretUntilTheEnd)
 
 /**
- * Ballots cast for the process: the highest per-question vote count. Every voter
- * votes each question of the process, so the max approximates unique ballots better
- * than a sum (which would count one voter N times for N questions).
+ * Ballots cast for the process: the backend's root `voteCount`, else the highest per-question
+ * count (legacy processes omit the root). A lower bound on distinct voters; a sum would count
+ * one voter once per question.
  */
 export const processVoteCount = (results: VotingProcessResultsResponse | null | undefined): number =>
-  results?.questions.reduce((max, q) => Math.max(max, q.voteCount ?? 0), 0) ?? 0
+  results?.voteCount ?? results?.questions.reduce((max, q) => Math.max(max, q.voteCount ?? 0), 0) ?? 0
