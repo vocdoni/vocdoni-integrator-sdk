@@ -281,11 +281,11 @@ describe('CspAuth', () => {
     })
   })
 
-  it('shows the translated resend detail with its apostrophes, under an escaping i18next', async () => {
-    // Default i18next escapes interpolated values; the detail is already translated text, so it must not be escaped.
+  it('shows an unrecognised resend failure with its apostrophes, under an escaping i18next', async () => {
+    // Default i18next escapes interpolated values; the detail is the failure's own text, so it must not be escaped.
     const i18n = createTestI18n({ interpolation: { escapeValue: true } })
     const scope = makeScope({ election: twoFa() })
-    scope.resend.mockRejectedValueOnce(new VocdoniApiError(403, { code: 40801 }, 'no weight', 40801))
+    scope.resend.mockRejectedValueOnce(new Error("The server can't be reached."))
     const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
     render(
       <I18nextProvider i18n={i18n}>
@@ -307,7 +307,7 @@ describe('CspAuth', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Resend code' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      "Failed to resend code: You don't have enough voting power to access the election.",
+      "Failed to resend code: The server can't be reached.",
     )
   })
 
@@ -892,9 +892,44 @@ describe('CspAuth', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Resend code' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Failed to resend code: Resend limit reached. The code you received is still valid — enter it to continue.',
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Resend limit reached. The code you received is still valid — enter it to continue.',
     )
+  })
+
+  it('tells the voter to start over when a resend finds the code expired (40106)', async () => {
+    const scope = makeScope({ election: twoFa() })
+    scope.resend.mockRejectedValueOnce(new VocdoniApiError(401, { code: 40106 }, 'expired', 40106))
+    renderCsp(<CspAuth />, scope)
+    openIdentify()
+    fireEvent.change(screen.getByLabelText('Member Number'), { target: { value: '42' } })
+    fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '+34600000000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Receive Code' }))
+    await screen.findByLabelText('Enter the verification code')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Resend code' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe('This code has expired. Start over to request a new one.')
+  })
+
+  it.each([
+    [40104, 'The code is not correct. Check the digits and try again.'],
+    [40105, 'Too many wrong codes. Start over to get a new one.'],
+    [40106, 'This code has expired. Start over to request a new one.'],
+    [40107, 'That code is from an earlier message and has expired. Use the code in the latest one.'],
+  ])('words the code step refusal %i', async (errorCode, message) => {
+    const scope = makeScope({ election: twoFa() })
+    scope.auth1.mockRejectedValueOnce(new VocdoniApiError(401, { code: errorCode }, 'unauthorized', errorCode))
+    renderCsp(<CspAuth />, scope)
+    openIdentify()
+    fireEvent.change(screen.getByLabelText('Member Number'), { target: { value: '42' } })
+    fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '+34600000000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Receive Code' }))
+    const code = await screen.findByLabelText('Enter the verification code')
+
+    fireEvent.change(code, { target: { value: '123456' } })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
   })
 
   it('tells the voter the code is not valid when the code step rejects it', async () => {

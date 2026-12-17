@@ -2,7 +2,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { useReactComponentsLocalize } from '../../../i18n/localize'
 import { useComponents } from '../../context/useComponents'
 import { useCspAuthSession } from './CspAuthSession'
-import { CspCooldownError } from './errors'
+import { CspAuthError, CspCooldownError } from './errors'
 import { useCspAuth1, useCspAuthPending, useCspResend, useIsCspAuthBusy } from './mutations'
 
 const CODE_LENGTH = 6
@@ -39,9 +39,8 @@ export const CspAuthCodeStep = () => {
     setPendingNotice(undefined)
   }, [setPendingNotice])
 
-  // Drive the countdown display from the session's resendAvailableAt timestamp.
-  // Set by the server on step-0 or resend success (coolDownTime), or on a 40103 refusal.
-  // Never started locally.
+  // The countdown follows the session's resendAvailableAt, set from the server's coolDownTime on a step 0 or
+  // resend success and on a 40103 refusal; it is never started locally, since the server's wait grows.
   useEffect(() => {
     const computeLeft = () => Math.max(0, Math.ceil(((resendAvailableAt ?? 0) - Date.now()) / 1000))
     setResendSecondsLeft(computeLeft())
@@ -107,11 +106,10 @@ export const CspAuthCodeStep = () => {
     try {
       const result = await resend.mutateAsync(contact)
       if (flow !== getFlowGeneration()) return
-      // Server returns coolDownTime (ms) when a resend cooldown is in effect.
+      // coolDownTime is the wait before the next send; it is absent once the code's resends are spent.
       if (result.coolDownTime) {
         setResendAvailableAt(Date.now() + result.coolDownTime)
       } else {
-        // Clear any previous server-driven cooldown that has already expired.
         setResendAvailableAt(undefined)
       }
       setError(undefined)
@@ -125,6 +123,10 @@ export const CspAuthCodeStep = () => {
         return
       }
       setNotice(undefined)
+      if (err instanceof CspAuthError) {
+        setError(err.message)
+        return
+      }
       const detail = err instanceof Error ? err.message : ''
       setError(detail ? t('csp.step1.resend_failed_detail', { detail }) : t('csp.step1.resend_failed'))
     }
