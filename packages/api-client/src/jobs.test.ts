@@ -411,6 +411,33 @@ describe('jobs.waitFor maintenance window', () => {
     expect(job.status).toBe('completed')
   })
 
+  it('measures the window against the server clock from the Date header', async () => {
+    // the server clock runs an hour ahead; the window started 2 s ago and ends 150 ms from now
+    const skew = 3_600_000
+    const start = Date.now()
+    const until = start + 150
+    server.use(
+      http.get(`${BASE_URL}/jobs/:jobId`, ({ params }) =>
+        HttpResponse.json(
+          {
+            jobId: params.jobId as string,
+            type: 'relay_votes',
+            status: Date.now() < until + 40 ? 'pending' : 'completed',
+          },
+          {
+            headers: {
+              Date: new Date(Date.now() + skew).toUTCString(),
+              ...(Date.now() < until ? header(start + skew - 2_000, until + skew) : {}),
+            },
+          },
+        ),
+      ),
+    )
+
+    const job = await client.jobs.waitFor('job-1', { intervalMs: 10, maxIntervalMs: 10, timeoutMs: 50 })
+    expect(job.status).toBe('completed')
+  })
+
   it('does not extend the deadline for a window that starts after it', async () => {
     const start = Date.now()
     server.use(

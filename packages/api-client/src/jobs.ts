@@ -28,6 +28,8 @@ const INTERVAL_JITTER = 0.2
  * (Chromium, Firefox, Safari, undici, cross-fetch). Other TypeErrors, such as an invalid URL or
  * header, are programming errors that a retry cannot fix.
  */
+/** Server clock offsets below this are `Date` header rounding and latency, not skew. */
+const MIN_CLOCK_SKEW_MS = 5_000
 const NETWORK_ERROR_MESSAGES = new Set([
   'Failed to fetch',
   'NetworkError when attempting to fetch resource.',
@@ -121,12 +123,13 @@ export class JobsClient {
   private async poll(
     jobId: string,
     signal?: AbortSignal,
-  ): Promise<{ job: JobStatusResponse; maintenance?: MaintenanceWindow }> {
+  ): Promise<{ job: JobStatusResponse; maintenance?: MaintenanceWindow; serverNow?: number }> {
     return this.fetch(path`/jobs/${jobId}`, {
       signal,
       parseResponse: async (res) => ({
         job: (await res.json()) as JobStatusResponse,
         maintenance: parseMaintenanceWindow(res.headers.get(MAINTENANCE_HEADER)),
+        serverNow: Date.parse(res.headers.get('date') ?? '') || undefined,
       }),
     }).catch(handleError)
   }
@@ -164,9 +167,13 @@ export class JobsClient {
     } = opts
     const maxIntervalMs = Math.max(opts.maxIntervalMs ?? DEFAULT_MAX_INTERVAL_MS, intervalMs)
     let deadline = Date.now() + timeoutMs
+    // The window is in server time; browsers can only read `Date` when the API exposes it via CORS.
+    let skewMs = 0
     // A window that starts before the deadline holds the job until it ends: wait timeoutMs from there.
     const extendOver = (m?: MaintenanceWindow) => {
-      if (m && m.from.getTime() < deadline) deadline = Math.max(deadline, m.until.getTime() + timeoutMs)
+      if (m && m.from.getTime() - skewMs < deadline) {
+        deadline = Math.max(deadline, m.until.getTime() - skewMs + timeoutMs)
+      }
     }
     let answeredAt = Date.now()
     let interval = intervalMs
@@ -178,6 +185,8 @@ export class JobsClient {
       try {
         const res = await this.poll(jobId, signal)
         job = res.job
+        const offset = res.serverNow === undefined ? 0 : res.serverNow - Date.now()
+        skewMs = Math.abs(offset) > MIN_CLOCK_SKEW_MS ? offset : 0
         extendOver(res.maintenance)
         answeredAt = Date.now()
       } catch (err) {
