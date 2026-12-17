@@ -23,13 +23,13 @@ const DEFAULT_MAX_FAILING_MS = 60_000
 const INTERVAL_BACKOFF = 1.5
 /** Each wait is randomized down by up to this fraction, so voters who sent together do not poll together. */
 const INTERVAL_JITTER = 0.2
+/** Server clock offsets below this are `Date` header rounding and latency, not skew. */
+const MIN_CLOCK_SKEW_MS = 5_000
 /**
  * Messages fetch implementations give the TypeError of a request that never got a response
  * (Chromium, Firefox, Safari, undici, cross-fetch). Other TypeErrors, such as an invalid URL or
  * header, are programming errors that a retry cannot fix.
  */
-/** Server clock offsets below this are `Date` header rounding and latency, not skew. */
-const MIN_CLOCK_SKEW_MS = 5_000
 const NETWORK_ERROR_MESSAGES = new Set([
   'Failed to fetch',
   'NetworkError when attempting to fetch resource.',
