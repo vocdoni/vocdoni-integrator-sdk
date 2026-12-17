@@ -5,11 +5,16 @@ export type CspAuthTranslate = (key: string, substitutions?: Record<string, unkn
 /** The request that failed: step 0 (identify), step 1 (the one-time code) or a resend. */
 export type CspAuthErrorStep = 'identify' | 'code' | 'resend'
 
-/**
- * Thrown when the server enforces a resend cooldown (40103). Carries `coolDownMs` so the UI can
- * start a countdown without hardcoding the duration.
- */
-export class CspCooldownError extends Error {
+/** A refusal `translateCspAuthError` recognised: its message is already worded for the voter. */
+export class CspAuthError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'CspAuthError'
+  }
+}
+
+/** A send refused for its wait (40103); `coolDownMs` is the wait the server reported, 0 if none. */
+export class CspCooldownError extends CspAuthError {
   coolDownMs: number
 
   constructor(message: string, coolDownMs: number) {
@@ -50,39 +55,53 @@ export const translateCspAuthError = (
       case 40802:
         // A wrong password answers like an unknown participant, so with a password the message
         // must not single out either.
-        return new Error(
+        return new CspAuthError(
           hasPassword ? t('csp.errors.credentials_or_password_incorrect') : t('csp.errors.participant_not_found')
         )
+      // The code step's own refusals: a wrong code may be retried in place; a locked or expired one needs a
+      // new code, which only starting over gives (a resend of it answers 40106 too).
+      case 40104:
+        if (step === 'code') return new CspAuthError(t('csp.errors.code_wrong'))
+        break
+      case 40105:
+        if (step === 'code') return new CspAuthError(t('csp.errors.code_locked'))
+        break
+      case 40106:
+        if (step === 'code' || step === 'resend') return new CspAuthError(t('csp.errors.resend_expired'))
+        break
+      case 40107:
+        if (step === 'code') return new CspAuthError(t('csp.errors.code_superseded'))
+        break
+      // Backends before the codes above answer a wrong, expired or locked code with 40001.
       case 40001:
-        // Wrong code, expired token, or too many attempts (sibling killed by a successful verify).
-        // A resend sees the token as gone for good.
-        if (step === 'code') return new Error(t('csp.errors.code_rejected'))
-        if (step === 'resend') return new Error(t('csp.errors.resend_expired'))
+        if (step === 'code') return new CspAuthError(t('csp.errors.code_rejected'))
+        if (step === 'resend') return new CspAuthError(t('csp.errors.resend_expired'))
         // On the identify step this is a backend storage or notification failure.
-        if (step === 'identify') return new Error(t('csp.errors.identify_unavailable'))
+        if (step === 'identify') return new CspAuthError(t('csp.errors.identify_unavailable'))
         break
       case 40005:
         // Required auth data is missing: the identify step only.
-        if (step === 'identify') return new Error(t('csp.errors.missing_data'))
+        if (step === 'identify') return new CspAuthError(t('csp.errors.missing_data'))
         break
       case 40017: {
         const retryAfter = retryAfterSeconds(error.body)
-        // A resend without a retryAfter has hit the per-code resend cap: the code is still valid.
+        // A resend without a retryAfter has spent the code's resends: the code itself still works.
         if (retryAfter === undefined) {
-          return new Error(t(step === 'resend' ? 'csp.errors.resend_limit' : 'csp.errors.too_many_attempts'))
+          return new CspAuthError(t(step === 'resend' ? 'csp.errors.resend_limit' : 'csp.errors.too_many_attempts'))
         }
         if (retryAfter < 3600) {
           const count = Math.max(1, Math.ceil(retryAfter / 60))
-          return new Error(t('csp.errors.too_many_attempts_minutes', { count }))
+          return new CspAuthError(t('csp.errors.too_many_attempts_minutes', { count }))
         }
-        return new Error(t('csp.errors.too_many_attempts_hours', { count: Math.ceil(retryAfter / 3600) }))
+        return new CspAuthError(t('csp.errors.too_many_attempts_hours', { count: Math.ceil(retryAfter / 3600) }))
       }
       case 40103: {
         const ms = coolDownMsFromBody(error.body)
-        return new CspCooldownError(t('csp.errors.requests_on_cooldown'), ms ?? 0)
+        if (ms === undefined) return new CspCooldownError(t('csp.errors.requests_on_cooldown'), 0)
+        return new CspCooldownError(t('csp.errors.requests_on_cooldown_seconds', { count: Math.ceil(ms / 1000) }), ms)
       }
       case 40801:
-        return new Error(t('csp.errors.zero_voting_weight'))
+        return new CspAuthError(t('csp.errors.zero_voting_weight'))
     }
   }
 

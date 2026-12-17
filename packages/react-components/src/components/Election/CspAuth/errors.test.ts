@@ -1,6 +1,6 @@
 import { VocdoniApiError } from '@vocdoni/api-client'
 import { describe, expect, it } from 'vitest'
-import { CspCooldownError, translateCspAuthError, type CspAuthErrorStep, type CspAuthTranslate } from './errors'
+import { CspAuthError, CspCooldownError, translateCspAuthError, type CspAuthErrorStep, type CspAuthTranslate } from './errors'
 
 // Echoes the key and its count, so each assertion names the message branch it reached.
 const t: CspAuthTranslate = (key, substitutions) =>
@@ -28,10 +28,11 @@ describe('translateCspAuthError', () => {
     expect(result.message).toBe('csp.errors.requests_on_cooldown')
   })
 
-  it('reads coolDownTime (ms) from the 40103 body into the CspCooldownError', () => {
-    const result = translateCspAuthError(apiError(40103, coolDownBody(45000)), t, options())
+  it('reads coolDownTime (ms) from the 40103 body into the CspCooldownError and words it in seconds', () => {
+    const result = translateCspAuthError(apiError(40103, coolDownBody(44200)), t, options())
     expect(result).toBeInstanceOf(CspCooldownError)
-    expect((result as CspCooldownError).coolDownMs).toBe(45000)
+    expect((result as CspCooldownError).coolDownMs).toBe(44200)
+    expect(result.message).toBe('csp.errors.requests_on_cooldown_seconds:45')
   })
 
   it('defaults coolDownMs to 0 when the 40103 body has no coolDownTime', () => {
@@ -86,6 +87,23 @@ describe('translateCspAuthError', () => {
     expect(translateCspAuthError(apiError(40017, retryBody(300)), t, options(false, 'resend')).message).toBe(
       'csp.errors.too_many_attempts_minutes:5',
     )
+  })
+
+  it.each([
+    [40104, 'code', 'csp.errors.code_wrong'],
+    [40105, 'code', 'csp.errors.code_locked'],
+    [40106, 'code', 'csp.errors.resend_expired'],
+    [40106, 'resend', 'csp.errors.resend_expired'],
+    [40107, 'code', 'csp.errors.code_superseded'],
+  ] as const)('maps %i on the %s step to its own message', (code, step, message) => {
+    const result = translateCspAuthError(apiError(code), t, options(false, step))
+    expect(result).toBeInstanceOf(CspAuthError)
+    expect(result.message).toBe(message)
+  })
+
+  it.each([40104, 40105, 40107])('keeps %i unmapped outside the code step', (code) => {
+    const error = apiError(code)
+    expect(translateCspAuthError(error, t, options(false, 'resend'))).toBe(error)
   })
 
   it('maps 40001 on the code step to the code-rejected message', () => {
