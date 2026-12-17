@@ -41,8 +41,7 @@
       "code_locked": "Demasiados códigos incorrectos. Empieza de nuevo para recibir uno nuevo.",
       "code_superseded": "Ese código es de un mensaje anterior y ha caducado. Usa el código del último.",
       "resend_expired": "Este código ha caducado. Empieza de nuevo para solicitar uno nuevo.",
-      "missing_data": "Rellena todos los campos.",
-      "identify_unavailable": "No hemos podido verificarte ahora mismo. Inténtalo de nuevo."
+      "missing_data": "Rellena todos los campos."
     },
     "step1": {
       "subtitle": "Introduce el código de verificación",

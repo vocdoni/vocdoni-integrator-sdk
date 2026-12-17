@@ -117,9 +117,10 @@ export const CspAuthCodeStep = () => {
     } catch (err) {
       if (flow !== getFlowGeneration()) return
       if (err instanceof CspCooldownError) {
-        // Server enforces a cooldown; use its duration and show the countdown in the notice slot.
+        // The countdown replaces any earlier "resent" notice: this send was refused.
         setResendAvailableAt(Date.now() + err.coolDownMs)
         setError(undefined)
+        setNotice(undefined)
         return
       }
       setNotice(undefined)
@@ -132,13 +133,11 @@ export const CspAuthCodeStep = () => {
     }
   }
 
-  // Show the countdown text whenever the server has set one; fall back to any existing notice.
+  // A send's confirmation stays beside the countdown its own coolDownTime starts.
   const resendNotice =
-    resendSecondsLeft > 0
-      ? t('csp.step1.resend_cooldown', { count: resendSecondsLeft })
-      : notice
-        ? t(notice)
-        : undefined
+    [notice && t(notice), resendSecondsLeft > 0 && t('csp.step1.resend_cooldown', { count: resendSecondsLeft })]
+      .filter(Boolean)
+      .join('. ') || undefined
 
   return (
     <Slot

@@ -114,10 +114,10 @@ describe('translateCspAuthError', () => {
     expect(translateCspAuthError(apiError(40001), t, options(false, 'resend')).message).toBe('csp.errors.resend_expired')
   })
 
-  it('maps 40001 on the identify step to the unavailable message', () => {
-    expect(translateCspAuthError(apiError(40001), t, options(false, 'identify')).message).toBe(
-      'csp.errors.identify_unavailable',
-    )
+  it('keeps the server message for 40001 on the identify step', () => {
+    // Step 0 answers an unpublished or canceled process with 40001: its reason must reach the voter.
+    const error = apiError(40001)
+    expect(translateCspAuthError(error, t, options(false, 'identify'))).toBe(error)
   })
 
   it('maps 40005 on the identify step to the missing-data message', () => {

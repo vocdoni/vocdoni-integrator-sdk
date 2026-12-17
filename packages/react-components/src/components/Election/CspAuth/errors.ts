@@ -76,8 +76,6 @@ export const translateCspAuthError = (
       case 40001:
         if (step === 'code') return new CspAuthError(t('csp.errors.code_rejected'))
         if (step === 'resend') return new CspAuthError(t('csp.errors.resend_expired'))
-        // On the identify step this is a backend storage or notification failure.
-        if (step === 'identify') return new CspAuthError(t('csp.errors.identify_unavailable'))
         break
       case 40005:
         // Required auth data is missing: the identify step only.
