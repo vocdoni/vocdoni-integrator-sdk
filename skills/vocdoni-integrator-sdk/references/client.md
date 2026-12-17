@@ -250,7 +250,8 @@ try {
   } else if (isApiError(err, ApiErrorCode.ZeroWeightVoter)) {
     // 40801 (401): the voter's census weight is zero. On a sign route err.data is { reason: 'zero_weight' }.
   } else if (isApiError(err, ApiErrorCode.NotSupported)) {
-    // 40025 (400): this backend has no SMS/email provider for the census's challenge.
+    // 40025 (400): the challenge can't be delivered: no SMS/email provider on this backend,
+    // or this number isn't reachable (a non-test number on a test-prefix-only backend). See err.message.
   }
   throw err
 }
