@@ -1,5 +1,17 @@
 # @vocdoni/ballot
 
+## 1.7.0
+
+### Minor Changes
+
+- a0ce355: Carry the ballot protocol minimums `minValue` and `minTotalCost` (optional, absent means no minimum) on `BallotProtocol` and `VoteType`, and refuse a ballot below them before it is encoded: `encodeBallot`, `encodeQuestionBallot` and `validateSelections` throw a `BallotMinimumError`, and `questionSelectionRange` raises a dense multichoice's minimum picks to `minTotalCost`. The chain drops an encrypted ballot below a minimum at tally without telling the voter, so this check is what protects secret elections.
+
+### Patch Changes
+
+- Updated dependencies [a0ce355]
+- Updated dependencies [bb5f9d5]
+  - @vocdoni/api-types@2.10.0
+
 ## 1.6.0
 
 ### Minor Changes
