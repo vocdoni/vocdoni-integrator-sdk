@@ -256,7 +256,7 @@ describe('CspAuth', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Resend code' }))
 
       // The countdown notice appears with the server-provided time (30 s), not an error alert.
-      expect(await screen.findByRole('status')).toHaveTextContent('You can request it again in 30s')
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('You can request it again in 30s'))
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Resend code' })).toBeDisabled()
     })
@@ -278,6 +278,51 @@ describe('CspAuth', () => {
       // After the cooldown expires the button re-enables.
       act(() => vi.advanceTimersByTime(46000))
       expect(screen.getByRole('button', { name: 'Resend code' })).not.toBeDisabled()
+    })
+
+    it('keeps the sent and resent confirmations beside the countdown they start', async () => {
+      const scope = makeScope({ election: twoFa() })
+      scope.auth0.mockResolvedValueOnce({ coolDownTime: 60000 })
+      scope.resend.mockResolvedValueOnce({ coolDownTime: 60000 })
+      renderCsp(<CspAuth />, scope)
+      openIdentify()
+      fireEvent.change(screen.getByLabelText('Member Number'), { target: { value: '42' } })
+      fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '+34600000000' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Receive Code' }))
+      await screen.findByLabelText('Enter the verification code')
+
+      const status = screen.getByRole('status')
+      expect(status).toHaveTextContent('Verification code sent')
+      expect(status).toHaveTextContent('You can request it again in 60s')
+
+      act(() => vi.advanceTimersByTime(61000))
+      fireEvent.click(screen.getByRole('button', { name: 'Resend code' }))
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Code resent successfully'))
+      expect(screen.getByRole('status')).toHaveTextContent('You can request it again in 60s')
+    })
+
+    it('drops the earlier resent notice when a later resend is refused for its wait', async () => {
+      const scope = makeScope({ election: twoFa() })
+      scope.resend
+        .mockResolvedValueOnce({})
+        .mockRejectedValueOnce(
+          new VocdoniApiError(429, { code: 40103, data: { coolDownTime: 5000 } }, 'cooldown', 40103),
+        )
+      renderCsp(<CspAuth />, scope)
+      openIdentify()
+      fireEvent.change(screen.getByLabelText('Member Number'), { target: { value: '42' } })
+      fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '+34600000000' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Receive Code' }))
+      await screen.findByLabelText('Enter the verification code')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Resend code' }))
+      expect(await screen.findByText('Code resent successfully')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Resend code' }))
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('You can request it again in 5s'))
+      expect(screen.getByRole('status')).not.toHaveTextContent('Code resent successfully')
+
+      act(() => vi.advanceTimersByTime(6000))
+      expect(screen.queryByText('Code resent successfully')).not.toBeInTheDocument()
     })
   })
 
@@ -371,19 +416,16 @@ describe('CspAuth', () => {
     )
   })
 
-  it('maps a 40001 on the identify step to a generic unavailable message', async () => {
-    // Backend sends 40001 on storage or notification failures at step 0.
+  it('shows the server reason for a 40001 on the identify step', async () => {
     const scope = makeScope({ election: twoFa() })
-    scope.auth0.mockRejectedValueOnce(new VocdoniApiError(500, { code: 40001 }, 'store failed', 40001))
+    scope.auth0.mockRejectedValueOnce(new VocdoniApiError(401, { code: 40001 }, 'process is canceled', 40001))
     renderCsp(<CspAuth />, scope)
     openIdentify()
     fireEvent.change(screen.getByLabelText('Member Number'), { target: { value: '42' } })
     fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '+34600000000' } })
     fireEvent.click(screen.getByRole('button', { name: 'Receive Code' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      "We couldn't verify you right now. Please try again.",
-    )
+    expect(await screen.findByRole('alert')).toHaveTextContent('process is canceled')
   })
 
   it('keeps a pending request across closing the dialog, and blocks a second one', async () => {

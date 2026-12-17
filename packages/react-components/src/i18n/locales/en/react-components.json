@@ -135,8 +135,7 @@
       "code_locked": "Too many wrong codes. Start over to get a new one.",
       "code_superseded": "That code is from an earlier message and has expired. Use the code in the latest one.",
       "resend_expired": "This code has expired. Start over to request a new one.",
-      "missing_data": "Fill in every field.",
-      "identify_unavailable": "We couldn't verify you right now. Please try again."
+      "missing_data": "Fill in every field."
     },
     "step1": {
       "subtitle": "Enter the verification code",

@@ -41,8 +41,7 @@
       "code_locked": "Massa codis incorrectes. Torna a començar per rebre'n un de nou.",
       "code_superseded": "Aquest codi és d'un missatge anterior i ha caducat. Fes servir el codi de l'últim.",
       "resend_expired": "Aquest codi ha caducat. Torna a començar per sol·licitar-ne un de nou.",
-      "missing_data": "Omple tots els camps.",
-      "identify_unavailable": "No hem pogut verificar-te ara mateix. Torna-ho a provar."
+      "missing_data": "Omple tots els camps."
     },
     "step1": {
       "subtitle": "Introdueix el codi de verificació",
