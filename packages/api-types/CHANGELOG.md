@@ -1,5 +1,25 @@
 # @vocdoni/api-types
 
+## 2.11.0
+
+### Minor Changes
+
+- 22f841f: `ApiErrorCode.NotSupported` (40025): CSP auth step 0 and resend answer it when the challenge can't be delivered, instead of accepting a code that is never sent: the backend has no SMS or email provider, or it can't reach this number (a non-test number on a backend that only sends to SMS test prefixes). `err.message` says which. It is the same code a backend without certificate gateway keys returns for certificate auth.
+- 4fc1d00: CspAuth: server-driven resend countdown, the code step's own refusals, and es/ca translations
+
+  - `auth0` and `resend` return the server's `coolDownTime` (ms); the code step counts down from it and
+    disables the resend button (`resendDisabled` slot prop), also after a 40103 (`CspCooldownError`).
+  - Words saas-backend's code refusals: 40104 wrong code, 40105 locked, 40106 expired (also on a resend),
+    40107 a code from an earlier, expired message. 40001 stays for older backends.
+  - A recognised refusal is thrown as `CspAuthError` and shown as worded, without the "Failed to resend
+    code" prefix. A 40103 with a wait says the seconds left.
+  - Adds Spanish (es) and Catalan (ca) translations for the CSP section.
+
+- cba8636: Support the scheduled maintenance window (vocdoni/saas-backend#872).
+
+  - `@vocdoni/api-types`: `InfoResponse` gains `maintenance?: { from: string; until: string }` (present until the window ends); `ApiErrorCode.Maintenance` (50304) is exported.
+  - `@vocdoni/api-client`: `VocdoniApiError.maintenance` carries the `X-Maintenance-Window` a refused write announced (`parseMaintenanceWindow` is exported too), next to the existing `retryAfterMs`. `jobs.waitFor` reads the window from every poll and, when it starts before the deadline, waits `timeoutMs` past its end, so jobs the backend holds through the window (votes relayed by `ElectionProvider` included) no longer time out. No option to pass. The window is compared against the server clock when the poll's `Date` header is readable (browsers need the API to expose it through CORS), so a skewed device clock does not cancel the extension.
+
 ## 2.10.0
 
 ### Minor Changes
