@@ -47,12 +47,16 @@ jobs:
       - name: Build packages
         run: pnpm build
 
-      # No NPM_TOKEN required - using npm trusted publishing via OIDC
+      # changesets/action v2 needs @changesets/cli v3; this repo is on cli v2.
       - name: Create Release Pull Request or Publish to npm
-        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
         with:
-          publish-script: pnpm release
-          version-script: pnpm version-packages
-          commit-message: 'chore(release): version packages'
-          pr-title: 'chore(release): version packages'
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          publish: pnpm release
+          version: pnpm version-packages
+          commit: 'chore(release): version packages'
+          title: 'chore(release): version packages'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # npm publishes through OIDC; the placeholder only satisfies the .npmrc
+          # setup-node writes, which references ${NODE_AUTH_TOKEN}.
+          NODE_AUTH_TOKEN: XXXXX-XXXXX-XXXXX-XXXXX

@@ -7,5 +7,9 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+    ignore:
+      # v2 needs @changesets/cli v3.
+      - dependency-name: changesets/action
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "ci(deps)"
