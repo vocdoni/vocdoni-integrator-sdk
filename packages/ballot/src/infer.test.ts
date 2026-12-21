@@ -254,6 +254,14 @@ describe('inferQuestionBallotType', () => {
     ).toBe(BallotType.MultiChoice)
   })
 
+  it('infers a singlechoice whose only choice is valued 0 as single-choice', () => {
+    const question = { type: 'singlechoice', choices: [{ title: { default: 'Only' }, value: 0 }] }
+    expect(inferQuestionBallotType(question)).toBe(BallotType.SingleChoice)
+    expect(inferQuestionBallotType({ ...question, ballotProtocol: bp() })).toBe(BallotType.SingleChoice)
+    // maxValue 0 is amounts: the protocol rules the name out.
+    expect(inferQuestionBallotType({ ...question, ballotProtocol: bp({ maxValue: 0 }) })).toBe(BallotType.Budget)
+  })
+
   it('reads the legacy vocabulary from the question metadata bag', () => {
     // In the SaaS model each question is its own vochain process, so a question mapped
     // from a legacy election carries that election's metadata.type. The bag takes the

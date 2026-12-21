@@ -678,6 +678,13 @@ describe('encodeQuestionBallot', () => {
       ).toThrow(/above maxValue 3/)
     })
 
+    it('bounds a named singlechoice whose only choice is valued 0 at maxValue 1', () => {
+      // The backend derives at least 1 there; a 0 bound would read as unbounded here.
+      const question = { type: 'singlechoice', choices: [{ title: { default: 'Only' }, value: 0 }] }
+      expect(encodeQuestionBallot(question, [0])).toEqual([0])
+      expect(() => encodeQuestionBallot(question, [2])).toThrow(/above maxValue 1/)
+    })
+
     it('throws on an out-of-range value on a repeatable pick-slot protocol too', () => {
       // uniqueValues false, so the verbatim pass-through path with no uniqueness —
       // the range check alone must still catch a value the chain would drop.
