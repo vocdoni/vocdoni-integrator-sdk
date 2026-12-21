@@ -136,11 +136,15 @@ The `up` step prints the two images it is using, so a run shows what it tested.
 Use `SAAS_BACKEND_IMAGE` and `saas-backend` the same way.
 
 Both upstreams are private, so building them locally needs your own SSH access to
-the respective repository. If the ghcr.io packages are private, run
+the respective repository. A saas-backend image also reads the vocdoni-sequencer Go
+module, with a token that can read it in `VOCDONI_SEQUENCER_TOKEN` (e.g.
+`VOCDONI_SEQUENCER_TOKEN=$(gh auth token)`). If the ghcr.io packages are private, run
 `docker login ghcr.io` before pulling them.
 
 CI needs the `VOCDONI_SEQUENCER_DEPLOY_KEY` and `SAAS_BACKEND_DEPLOY_KEY` repo
-secrets (read-only deploy keys) and read access to those packages for this repo.
+secrets (read-only deploy keys), the vocdoni-infra-bot `VOCDONI_INFRA_BOT_CLIENT_ID`
+variable and `VOCDONI_INFRA_BOT_PRIVATE_KEY` secret (a saas-backend build mints a
+vocdoni-sequencer token with them), and read access to those packages for this repo.
 Fork PR pushes get no secrets, so they cannot build a pinned source image; a
 maintainer's `/integration` comment can.
 

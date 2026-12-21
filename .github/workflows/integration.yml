@@ -222,6 +222,19 @@ jobs:
           path: .trusted
           persist-credentials: false
 
+      # A vocdoni-infra-bot token reading only vocdoni-sequencer, revoked when the job ends: the
+      # saas-backend image build reads that private Go module with it.
+      - name: vocdoni-sequencer token
+        id: sequencer-token
+        if: needs.resolve.outputs.saas_backend_ref != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.VOCDONI_INFRA_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.VOCDONI_INFRA_BOT_PRIVATE_KEY }}
+          owner: vocdoni
+          repositories: vocdoni-sequencer
+          permission-contents: read
+
       # Keep this step and the image pull below ahead of any step that runs PR code
       # (pnpm install runs install scripts): they handle the deploy key and the ghcr.io token.
       - name: Build pinned images
@@ -230,6 +243,7 @@ jobs:
         env:
           VOCDONI_SEQUENCER_DEPLOY_KEY: ${{ secrets.VOCDONI_SEQUENCER_DEPLOY_KEY }}
           SAAS_BACKEND_DEPLOY_KEY: ${{ secrets.SAAS_BACKEND_DEPLOY_KEY }}
+          VOCDONI_SEQUENCER_TOKEN: ${{ steps.sequencer-token.outputs.token }}
           SEQ_REF: ${{ needs.resolve.outputs.vocdoni_sequencer_ref }}
           SAAS_REF: ${{ needs.resolve.outputs.saas_backend_ref }}
         run: |

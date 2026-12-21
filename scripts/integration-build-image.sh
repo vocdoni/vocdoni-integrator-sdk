@@ -43,6 +43,11 @@ if [ "$repo" = saas-backend ] && [ "${GITHUB_ACTIONS:-}" = true ] && [ -z "${SAA
   exit 1
 fi
 
+if [ "$repo" = saas-backend ] && [ "${GITHUB_ACTIONS:-}" = true ] && [ -z "${VOCDONI_SEQUENCER_TOKEN:-}" ]; then
+  echo "ERROR: VOCDONI_SEQUENCER_TOKEN is empty: the saas-backend image reads the private vocdoni-sequencer module." >&2
+  exit 1
+fi
+
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 
@@ -100,7 +105,14 @@ if [ "$repo" = saas-backend ]; then
     echo "ERROR: no 'go' directive found in saas-backend go.mod" >&2
     exit 1
   fi
-  docker build --platform linux/amd64 --build-arg "GOLANG_VERSION=$go_version" -t "$tag" "$src" >&2
+  # saas-backend reads the private vocdoni-sequencer Go module with a token passed as a BuildKit
+  # secret: a vocdoni-infra-bot token in CI, e.g. `gh auth token` locally. Older refs ignore it.
+  secret_args=()
+  if [ -n "${VOCDONI_SEQUENCER_TOKEN:-}" ]; then
+    secret_args=(--secret id=sequencer_token,env=VOCDONI_SEQUENCER_TOKEN)
+  fi
+  docker build --platform linux/amd64 ${secret_args[@]+"${secret_args[@]}"} \
+    --build-arg "GOLANG_VERSION=$go_version" -t "$tag" "$src" >&2
 else
   docker build --platform linux/amd64 -t "$tag" "$src" >&2
 fi
