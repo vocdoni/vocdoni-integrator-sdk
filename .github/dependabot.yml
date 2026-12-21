@@ -7,5 +7,7 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+        # Its own PR: v2 needs @changesets/cli v3, and release.yml only runs on main.
+        exclude-patterns: ["changesets/action"]
     commit-message:
       prefix: "ci(deps)"
