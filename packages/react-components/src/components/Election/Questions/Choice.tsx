@@ -1,14 +1,21 @@
 import type { Choice } from '@vocdoni/api-types'
 import { ComponentPropsWithoutRef } from 'react'
 import { QuestionChoicePresentation, QuestionRankOption, QuestionSelectionMode } from '../../context/types'
+import { identityMediaUrl, MediaUrlResolver, resolveMedia, useResolveMediaUrl } from '../../context/media'
 import { useComponents } from '../../context/useComponents'
-import { linkifyIpfs } from '../../shared/ipfs'
 import { resolveTitle } from '../../../election/normalized'
 
 export type QuestionChoiceMeta = {
+  /** Present whenever the choice carries an image, even while it is pending. */
   image?: {
     default?: string
     thumbnail?: string
+    /**
+     * True when an image size the choice carries is not ready yet (its
+     * resolver answered `undefined`), so that size is absent here: render a
+     * placeholder for it.
+     */
+    pending?: boolean
   }
   description?: string
 }
@@ -24,18 +31,31 @@ const toNonEmpty = (value: unknown): string | undefined =>
  * question's `metadata.choices` on read — a question without those entries
  * yields an empty meta here, and so renders the basic presentation.
  */
-export const getQuestionChoiceMeta = (choice: Choice): QuestionChoiceMeta => {
+export const getQuestionChoiceMeta = (choice: Choice): QuestionChoiceMeta =>
+  resolveQuestionChoiceMeta(choice, identityMediaUrl)
+
+/**
+ * {@link getQuestionChoiceMeta}, with each image URL passed through the context's
+ * `resolveMediaUrl`. Not re-exported: the public function stays single-argument for `.map`.
+ */
+export const resolveQuestionChoiceMeta = (choice: Choice, resolve: MediaUrlResolver): QuestionChoiceMeta => {
   const meta = choice.meta ?? {}
 
   const imageDefault = toNonEmpty(meta.image?.default)
   const imageThumbnail = toNonEmpty(meta.image?.thumbnail)
   const description = toNonEmpty(meta.description)
-  const normalizedDefault = linkifyIpfs(imageDefault)
-  const normalizedThumbnail = linkifyIpfs(imageThumbnail)
+  const resolvedDefault = resolveMedia(imageDefault, resolve)
+  const resolvedThumbnail = resolveMedia(imageThumbnail, resolve)
+  const pending = resolvedDefault.pending || resolvedThumbnail.pending
 
+  // A size the resolver refused (`null`) is dropped; none left means no image at all.
   const image =
-    normalizedDefault || normalizedThumbnail
-      ? { default: normalizedDefault, thumbnail: normalizedThumbnail }
+    resolvedDefault.src || resolvedThumbnail.src || pending
+      ? {
+          default: resolvedDefault.src,
+          thumbnail: resolvedThumbnail.src,
+          ...(pending ? { pending: true } : {}),
+        }
       : undefined
 
   return {
@@ -53,13 +73,14 @@ export const hasExtendedChoiceMeta = (choice: Choice): boolean => {
  * Shared by both choice wrappers below: resolve `choice.meta` once, so a change to
  * choice-meta handling reaches the ranked and tick-box paths together.
  */
-const choicePresentationProps = (choice: Choice) => {
-  const metadata = getQuestionChoiceMeta(choice)
+const choicePresentationProps = (choice: Choice, resolve: MediaUrlResolver) => {
+  const metadata = resolveQuestionChoiceMeta(choice, resolve)
   return {
     label: resolveTitle(choice.title),
     description: metadata.description,
     image: metadata.image,
-    hasImage: Boolean(metadata.image?.default || metadata.image?.thumbnail),
+    // True for a pending image too, so the layout does not shift once it resolves.
+    hasImage: Boolean(metadata.image),
     canOpenImageModal: Boolean(metadata.image?.thumbnail && metadata.image?.default),
   }
 }
@@ -91,11 +112,12 @@ export const QuestionChoice = ({
   onSelect: (checked: boolean) => void
 }) => {
   const { QuestionChoice: Slot } = useComponents()
+  const resolveMediaUrl = useResolveMediaUrl()
 
   return (
     <Slot
       {...rest}
-      {...choicePresentationProps(choice)}
+      {...choicePresentationProps(choice, resolveMediaUrl)}
       choice={choice}
       value={value}
       compact={compact}
@@ -139,11 +161,12 @@ export const QuestionRankChoice = ({
   onRank: (position: number | null) => void
 }) => {
   const { QuestionRankChoice: Slot } = useComponents()
+  const resolveMediaUrl = useResolveMediaUrl()
 
   return (
     <Slot
       {...rest}
-      {...choicePresentationProps(choice)}
+      {...choicePresentationProps(choice, resolveMediaUrl)}
       choice={choice}
       value={value}
       compact={compact}
