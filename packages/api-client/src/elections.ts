@@ -408,7 +408,8 @@ export class ElectionsClient {
    * `GET /processes/{id}/participants?field=&value=`, with each match's
    * per-question voted status. Manager/Admin only. `field` is limited to
    * {@link ProcessParticipantLookupField} — name/surname/birthDate census auth
-   * fields are not queryable.
+   * fields are not queryable. Refused like {@link voters}: 403 · 40190 for an
+   * anonymous census, 409 · 40911 while a secret-until-the-end question is open.
    */
   async participants(
     id: string,

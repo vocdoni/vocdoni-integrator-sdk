@@ -445,6 +445,8 @@ const { participants } = await client.elections.participants(mongoId, {
 //                     questions: [{ questionId, upstreamId?, hasVoted, hasSigned?, hasVotedUnknown? }] }
 // hasSigned: the CSP signed the ballot; hasVoted: the vote is on chain; hasVotedUnknown: the chain
 // could not be asked, so hasVoted=false does not mean "not voted".
+// Same refusals as voters() below: 403 · 40190 for an anonymous census; 409 · 40911 while a
+// secretUntilTheEnd question is published and not every published question has ended.
 
 // Admin: who voted. One entry per member the CSP signed for on any published question, latest
 // signature first (an overwrite moves the member back to the top), same entry shape as above with

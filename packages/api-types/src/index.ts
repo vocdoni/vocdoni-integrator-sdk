@@ -1627,8 +1627,8 @@ export const ApiErrorCode = {
   InvalidBallot: 40187, // 400, the relay refuses a plaintext ballot that breaks its question's rules
   Maintenance: 50304, // 503, writes refused during scheduled maintenance window
   NotSupported: 40025, // 400, not supported for this request (no provider or keys on the backend, or this number/account); err.message says which
-  VotersListAnonymous: 40190, // 403, an anonymous census has no voters list
-  VotersListNotYetAvailable: 40911, // 409, a secret-until-the-end question keeps the voters list closed until every question ended
+  VotersListAnonymous: 40190, // 403, who voted (voters, participants) is never reported for an anonymous census
+  VotersListNotYetAvailable: 40911, // 409, a secret-until-the-end question keeps who voted (voters, participants) private until every question ended
 } as const
 
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode]
