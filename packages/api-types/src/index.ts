@@ -1425,7 +1425,7 @@ export interface ProcessVotersParams {
 
 /**
  * Response of `GET /processes/{id}/voters`: the members the CSP signed a ballot for, latest
- * signature first, each with every question in scope. A member deleted since keeps only `memberId`.
+ * signature first, each with every question in scope. A member deleted since keeps only `memberId` and `questions`.
  */
 export interface ProcessVotersResponse {
   voters: ProcessParticipantEntry[]
