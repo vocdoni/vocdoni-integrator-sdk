@@ -26,6 +26,8 @@ import type {
   ProcessPaymentStatusResponse,
   ProcessPriceResponse,
   ProcessSignInfoResponse,
+  ProcessVotersParams,
+  ProcessVotersResponse,
   PublicQuestionResponse,
   PublishProcessResponse,
   RelayVoteRequest,
@@ -413,6 +415,15 @@ export class ElectionsClient {
     params: { field: ProcessParticipantLookupField; value: string },
   ): Promise<ProcessParticipantsResponse> {
     return this.fetch<ProcessParticipantsResponse>(path`/processes/${id}/participants`, { params }).catch(handleError)
+  }
+
+  /**
+   * Voters list via `GET /processes/{id}/voters` (Manager/Admin or a `voting:write` key). The backend
+   * caches nothing, so polling page 1 follows the voting. 403 · 40190 for an anonymous census; 409 ·
+   * 40911 while a secret-until-the-end question keeps it closed.
+   */
+  async voters(id: string, params?: ProcessVotersParams): Promise<ProcessVotersResponse> {
+    return this.fetch<ProcessVotersResponse>(path`/processes/${id}/voters`, { params }).catch(handleError)
   }
 
   /**
