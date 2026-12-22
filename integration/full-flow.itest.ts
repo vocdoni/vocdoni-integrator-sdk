@@ -32,7 +32,8 @@ import { apiKey, makeAdminClient, makeClient } from './helpers'
 //      with its encryption keys, the anonymous process goes through the
 //      two-round blind flow (blindPoint → blind → blindSign → unblind) and
 //      proves its sign-info reports neither address nor nullifier, and each
-//      vote resolves a distinct nullifier
+//      vote resolves a distinct nullifier; the organizer then lists the voters
+//      (403 on the anonymous census, 409 while a secret question is open)
 //   7. reads the live per-question tallies (QuestionResults, saas-backend#596/
 //      #599) publicly and checks the vote counts AND the decoded per-choice
 //      tallies — the latter is the only thing that proves a vote was actually
@@ -817,6 +818,36 @@ suite('full election lifecycle (live — creates an org, processes and votes)', 
         }
       }
       step(`6b. sign-info verified — anonymous process reports no address and no nullifier`)
+
+      // 6c. Voters list (saas-backend#1028): every relay job above completed, so each voter of the
+      // single-choice process is signed and on chain. An anonymous census is never listed, and a
+      // secret-until-the-end question keeps the list closed while it is open.
+      const listed = processes.find((p) => p.label === 'single-choice')!
+      const { voters, pagination } = await admin.elections.voters(listed.draftId, { limit: 100 })
+      expect(pagination.totalItems, 'voters list total').toBe(VOTERS.length)
+      expect(voters.map((v) => v.memberNumber).sort(), 'voters list members').toEqual([...VOTERS].sort())
+      for (const v of voters) {
+        expect(v.questions, `voters list questions (member ${v.memberNumber})`).toHaveLength(listed.questions.length)
+        for (const q of v.questions) {
+          expect(q.hasSigned && q.hasVoted, `member ${v.memberNumber} not listed as signed and on chain`).toBe(true)
+        }
+      }
+      const votersRefusal = (draftId: string) =>
+        admin.elections.voters(draftId).then(
+          () => undefined,
+          (err: unknown) => err,
+        )
+      const anonymousProcess = processes.find((p) => p.anonymous)!
+      expect(
+        isApiError(await votersRefusal(anonymousProcess.draftId), ApiErrorCode.VotersListAnonymous),
+        'the anonymous census was listed',
+      ).toBe(true)
+      const secretProcess = processes.find((p) => p.label === 'secret single-choice')!
+      expect(
+        isApiError(await votersRefusal(secretProcess.draftId), ApiErrorCode.VotersListNotYetAvailable),
+        'the secret process was listed while open',
+      ).toBe(true)
+      step(`6c. voters list — ${voters.length} voters signed and on chain; anonymous 403, secret 409`)
 
       // 7. Live results (saas-backend#596 + #599): tallies are public and live —
       // no RESULTS status needed. Poll `GET /processes/{id}/results` until every
