@@ -408,8 +408,8 @@ export class ElectionsClient {
    * `GET /processes/{id}/participants?field=&value=`, with each match's
    * per-question voted status. Manager/Admin only. `field` is limited to
    * {@link ProcessParticipantLookupField} — name/surname/birthDate census auth
-   * fields are not queryable. Refused like {@link voters}: 403 · 40190 for an
-   * anonymous census, 409 · 40911 while a secret-until-the-end question is open.
+   * fields are not queryable. Refused like {@link voters}: 403 · 40190 for an anonymous census,
+   * 409 · 40911 while a secret-until-the-end question is published and not every published question has ended.
    */
   async participants(
     id: string,
@@ -419,9 +419,9 @@ export class ElectionsClient {
   }
 
   /**
-   * Voters list via `GET /processes/{id}/voters` (Manager/Admin or a `voting:write` key). The backend
-   * caches nothing, so polling page 1 follows the voting. 403 · 40190 for an anonymous census; 409 ·
-   * 40911 while a secret-until-the-end question keeps it closed.
+   * Voters list via `GET /processes/{id}/voters` (Manager/Admin, or a `voting:write` + `members:write` key).
+   * Uncached, so poll page 1 to follow the voting. 403 · 40190 for an anonymous census; 409 · 40911 while
+   * a secret-until-the-end question is published and not every published question has ended.
    */
   async voters(id: string, params?: ProcessVotersParams): Promise<ProcessVotersResponse> {
     return this.fetch<ProcessVotersResponse>(path`/processes/${id}/voters`, { params }).catch(handleError)

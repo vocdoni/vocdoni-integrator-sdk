@@ -1,3 +1,4 @@
+import { ApiErrorCode } from '@vocdoni/api-types'
 import type {
   CreateVotingProcessRequest,
   OrgMember,
@@ -6,6 +7,7 @@ import type {
 import { http, HttpResponse } from 'msw'
 import { server } from '../../../mocks/server'
 import { VocdoniApiClient } from './client'
+import { isApiError } from './errors'
 
 const BASE_URL = 'http://localhost'
 const ORG = '0xorg'
@@ -1354,6 +1356,17 @@ describe('admin / integrator client methods', () => {
       const res = await client.elections.voters('p1')
       expect(search).toBe('')
       expect(res.voters).toEqual([])
+    })
+
+    it('rejects with VotersListNotYetAvailable on 409 · 40911', async () => {
+      server.use(
+        http.get(`${BASE_URL}/processes/p1/voters`, () =>
+          HttpResponse.json({ error: 'voters list not yet available', code: 40911 }, { status: 409 }),
+        ),
+      )
+
+      const err = await client.elections.voters('p1').catch((e: unknown) => e)
+      expect(isApiError(err, ApiErrorCode.VotersListNotYetAvailable)).toBe(true)
     })
   })
 

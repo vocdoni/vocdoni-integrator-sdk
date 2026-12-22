@@ -450,8 +450,8 @@ const { participants } = await client.elections.participants(mongoId, {
 
 // Admin: who voted. One entry per member the CSP signed for on any published question, latest
 // signature first (an overwrite moves the member back to the top), same entry shape as above with
-// every question in scope. Manager/Admin or a voting:write key. page/limit (10, max 100) and an
-// optional questionId (400 when it names no published question). A member deleted since keeps
+// every question in scope. Manager/Admin, or an API key with both voting:write and members:write.
+// page/limit (10, max 100) and an optional questionId (400 when it names no published question). A member deleted since keeps
 // only memberId and questions.
 // "Realtime" is polling: the backend caches nothing, so re-read page 1 every few seconds while the
 // voting is open. Walking later pages during the voting can repeat or skip a member as new
@@ -461,6 +461,9 @@ const refresh = async () => {
   render(voters, pagination.totalItems) // your UI
 }
 const timer = setInterval(refresh, 10_000) // clearInterval(timer) once the process ended
+// In React, with react-query:
+//   useQuery({ queryKey: ['voters', mongoId], refetchInterval: 10_000,
+//     queryFn: () => client.elections.voters(mongoId, { page: 1 }) })
 // Refusals: 403 · 40190 (ApiErrorCode.VotersListAnonymous) for an anonymous census, never listed;
 // 409 · 40911 (ApiErrorCode.VotersListNotYetAvailable) while a secretUntilTheEnd question is
 // published and not every published question is ENDED/RESULTS/CANCELED — retry after the end.
