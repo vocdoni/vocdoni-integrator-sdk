@@ -376,7 +376,7 @@ function ballotProtocolToVoteType(bp: BallotProtocol): VoteType {
  * `ballotProtocol` when it carries one (the protocol overrides the named type at
  * creation), otherwise the named type's canonical derivation, mirroring saas-backend's
  * `BallotProtocolFromType` — `singlechoice` is one field whose `maxValue` covers the
- * highest `Choice.value` (values need not be contiguous), `multichoice` is the dense
+ * highest `Choice.value`, and at least 1 (values need not be contiguous), `multichoice` is the dense
  * 0/1 layout. A question with neither half has no derivable bounds.
  */
 function questionProtocolBounds(question: {
@@ -400,7 +400,8 @@ function questionProtocolBounds(question: {
     case 'singlechoice':
       return {
         maxCount: 1,
-        maxValue: Math.max(0, ...question.choices.map((choice) => choice.value)),
+        // At least 1, as the backend derives it: 0 would mean amounts, unbounded here.
+        maxValue: Math.max(1, ...question.choices.map((choice) => choice.value)),
         uniqueValues: false,
       }
     case 'multichoice': {

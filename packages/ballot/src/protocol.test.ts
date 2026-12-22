@@ -5,10 +5,12 @@ import {
   isUnsatisfiableProtocol,
   isUnsatisfiableQuestion,
   uncastableChoicesReason,
+  uncastableChoicesReasonFor,
   unsatisfiableProtocolReason,
   unsatisfiableQuestionReason,
   voteTypeBounds,
 } from './protocol'
+import { BallotType } from './types'
 
 const bp = (overrides: Record<string, number | boolean> = {}) => ({
   maxCount: 1,
@@ -256,19 +258,9 @@ describe('uncastableChoicesReason', () => {
     })
 
     it('treats maxValue 0 as unbounded, not as a ceiling of zero', () => {
-      // Same reading as assertEncodedBallot's `bounds.maxValue > 0 &&` guard and
-      // unsatisfiableProtocolReason: 0 means the chain imposes no upper bound. The
-      // declared type is what makes this reachable — inferQuestionBallotType resolves
-      // `singlechoice` by name before the shape rule that would read maxValue 0 as
-      // budget/quadratic. Read as a real ceiling, every value here would be reported
-      // unreachable and the draft refused over a bound that does not exist.
-      expect(
-        uncastableChoicesReason({
-          type: 'singlechoice',
-          ballotProtocol: bp({ maxCount: 1, maxValue: 0 }),
-          choices: valued([0, 1, 2]),
-        })
-      ).toBeNull()
+      // Same reading as assertEncodedBallot's `bounds.maxValue > 0 &&` guard: 0 means
+      // the chain imposes no upper bound, so no value here is out of reach.
+      expect(uncastableChoicesReasonFor(BallotType.SingleChoice, valued([0, 1, 2]), 0, false)).toBeNull()
     })
   })
 
