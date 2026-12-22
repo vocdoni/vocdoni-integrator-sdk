@@ -1307,6 +1307,56 @@ describe('admin / integrator client methods', () => {
     })
   })
 
+  describe('elections.voters', () => {
+    it('GETs the voters page with page/limit/questionId and returns the typed response', async () => {
+      let query: URLSearchParams | undefined
+      server.use(
+        http.get(`${BASE_URL}/processes/p1/voters`, ({ request }) => {
+          query = new URL(request.url).searchParams
+          return HttpResponse.json({
+            voters: [
+              {
+                memberId: 'm-1',
+                name: 'Ada',
+                questions: [
+                  { questionId: 'q-0', upstreamId: 'deadbeef', hasSigned: true, hasVoted: false, hasVotedUnknown: true },
+                ],
+              },
+              { memberId: 'm-2', questions: [{ questionId: 'q-0', upstreamId: 'deadbeef', hasSigned: true, hasVoted: true }] },
+            ],
+            pagination: { totalItems: 12, previousPage: 1, currentPage: 2, nextPage: null, lastPage: 2 },
+          })
+        }),
+      )
+
+      const res = await client.elections.voters('p1', { page: 2, limit: 10, questionId: 'q-0' })
+      expect(query?.get('page')).toBe('2')
+      expect(query?.get('limit')).toBe('10')
+      expect(query?.get('questionId')).toBe('q-0')
+      expect(res.voters.map((v) => v.memberId)).toEqual(['m-1', 'm-2'])
+      expect(res.voters[0].questions[0].hasVotedUnknown).toBe(true)
+      expect(res.voters[1].questions[0].hasVoted).toBe(true)
+      expect(res.pagination.totalItems).toBe(12)
+    })
+
+    it('sends no query without params', async () => {
+      let search: string | undefined
+      server.use(
+        http.get(`${BASE_URL}/processes/p1/voters`, ({ request }) => {
+          search = new URL(request.url).search
+          return HttpResponse.json({
+            voters: [],
+            pagination: { totalItems: 0, previousPage: null, currentPage: 1, nextPage: null, lastPage: 1 },
+          })
+        }),
+      )
+
+      const res = await client.elections.voters('p1')
+      expect(search).toBe('')
+      expect(res.voters).toEqual([])
+    })
+  })
+
   describe('elections.addCensusMembers', () => {
     it('PUTs { memberIds } to /processes/{id}/census and returns the added count + job', async () => {
       let body: unknown

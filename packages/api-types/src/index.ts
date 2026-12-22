@@ -1392,6 +1392,8 @@ export interface ProcessParticipantQuestionVote {
   hasVoted: boolean
   /** Whether the CSP authorized a vote for the member. Absent on older backends. */
   hasSigned?: boolean
+  /** The chain could not be asked about this vote: `hasVoted` is false without meaning "not voted". */
+  hasVotedUnknown?: boolean
 }
 
 /** A matched org member that is also a participant of the process census. */
@@ -1411,6 +1413,23 @@ export interface ProcessParticipantEntry {
  */
 export interface ProcessParticipantsResponse {
   participants: ProcessParticipantEntry[]
+}
+
+/** Query of `GET /processes/{id}/voters`: `limit` defaults to 10 and is capped at 100. */
+export interface ProcessVotersParams {
+  page?: number
+  limit?: number
+  /** Only this published question (its id); 400 when it names none. */
+  questionId?: string
+}
+
+/**
+ * Response of `GET /processes/{id}/voters`: the members the CSP signed a ballot for, latest
+ * signature first, each with every question in scope. A member deleted since keeps only `memberId`.
+ */
+export interface ProcessVotersResponse {
+  voters: ProcessParticipantEntry[]
+  pagination: Pagination
 }
 
 /**
@@ -1608,6 +1627,8 @@ export const ApiErrorCode = {
   InvalidBallot: 40187, // 400, the relay refuses a plaintext ballot that breaks its question's rules
   Maintenance: 50304, // 503, writes refused during scheduled maintenance window
   NotSupported: 40025, // 400, not supported for this request (no provider or keys on the backend, or this number/account); err.message says which
+  VotersListAnonymous: 40190, // 403, an anonymous census has no voters list
+  VotersListNotYetAvailable: 40911, // 409, a secret-until-the-end question keeps the voters list closed until every question ended
 } as const
 
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode]
