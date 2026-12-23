@@ -472,6 +472,9 @@ if (pending) await client.jobs.waitFor(pending.jobId, { timeoutMs: METADATA_UPDA
 // Or: updateProcessMetadataAndWait(mongoId, text) — waits 16 min by default and
 // resolves to the job: result.questions[] / result.parent hold each election's
 // new { processId, metadataURL, metadataHash, status, error? }.
+// A published process then reports `contentUpdatedAt` (when its text was last
+// edited), and getProcessMetadataHistory(mongoId) (Admin) lists the edits:
+// { edits: [{ at, by: { email?, name? }, changes, elections }] }, oldest first.
 
 // Admin: publish-readiness dry-run (GET /processes/{id}/validation).
 const { valid, errors } = await client.elections.validate(mongoId)

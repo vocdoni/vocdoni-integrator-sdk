@@ -715,6 +715,11 @@ export interface PublishedVotingProcessResponse extends VotingProcessBase {
   endDate: string
   /** Process-wide counters: single read only, once every published question's results are read. */
   results?: VotingProcessResults
+  /**
+   * When the published text was last edited (ISO 8601, UTC); absent when it
+   * never was. `GET /processes/{id}/metadata/history` lists the edits.
+   */
+  contentUpdatedAt?: string
 }
 
 /**
@@ -807,6 +812,28 @@ export interface VotingProcessMetadata {
   streamUri?: string
   /** One entry per question of the process, in process order. */
   questions: VotingProcessMetadataQuestion[]
+}
+
+/** Who made a {@link ProcessContentEdit}. */
+export interface ProcessContentEditAuthor {
+  email?: string
+  name?: string
+}
+
+/** One edit of a published process's text, once on chain. */
+export interface ProcessContentEdit {
+  /** When the edit was sent on chain (ISO 8601, UTC). */
+  at: string
+  by: ProcessContentEditAuthor
+  /** Number of fields the edit changed, across its elections. */
+  changes: number
+  /** Number of elections whose metadata the edit repointed on chain. */
+  elections: number
+}
+
+/** Response of `GET /processes/{id}/metadata/history` (Manager/Admin): oldest edit first. */
+export interface ProcessContentHistoryResponse {
+  edits: ProcessContentEdit[]
 }
 
 /** Per-question entry in `GET /processes/{id}/results` — a {@link QuestionResults} plus ids. */

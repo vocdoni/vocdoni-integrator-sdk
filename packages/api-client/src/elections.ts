@@ -43,6 +43,7 @@ import type {
   ValidateProcessCensusResponse,
   VerifyVotesResponse,
   VotingProcessListResponse,
+  ProcessContentHistoryResponse,
   VotingProcessMetadata,
   VotingProcessQuestionRequest,
   VotingProcessResponse,
@@ -540,6 +541,17 @@ export class ElectionsClient {
    */
   async getProcessMetadata(processId: string): Promise<VotingProcessMetadata> {
     return this.fetch<VotingProcessMetadata>(`/processes/${processId}/metadata`).catch(handleError)
+  }
+
+  /**
+   * List the edits of a published process's text, oldest first, with when
+   * and by whom each was made, via `GET /processes/{id}/metadata/history`
+   * (Manager/Admin).
+   */
+  async getProcessMetadataHistory(processId: string): Promise<ProcessContentHistoryResponse> {
+    return this.fetch<ProcessContentHistoryResponse>(path`/processes/${processId}/metadata/history`).catch(
+      handleError,
+    )
   }
 
   /**

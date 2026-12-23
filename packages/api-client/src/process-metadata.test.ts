@@ -66,6 +66,17 @@ describe('process metadata', () => {
     expect(body?.commitMetadataHash).toBe(true)
   })
 
+  it('lists the text edits from GET /processes/{id}/metadata/history', async () => {
+    const history = {
+      edits: [{ at: '2026-12-23T12:00:00Z', by: { email: 'a@example.com', name: 'Ann' }, changes: 3, elections: 2 }],
+    }
+    server.use(
+      http.get(`${BASE_URL}/processes/${PROCESS_ID}/metadata/history`, () => HttpResponse.json(history)),
+    )
+
+    await expect(client.elections.getProcessMetadataHistory(PROCESS_ID)).resolves.toEqual(history)
+  })
+
   it('reads the process text from GET /processes/{id}/metadata', async () => {
     server.use(
       http.get(`${BASE_URL}/processes/${PROCESS_ID}/metadata`, () => HttpResponse.json(METADATA)),
