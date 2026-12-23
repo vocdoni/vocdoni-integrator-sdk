@@ -1,0 +1,16 @@
+name: Docs line
+
+# Every PR, with no paths filter: a required check that never reports blocks the merge. The called workflow decides.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  docs:
+    uses: vocdoni/vocdoni-docs/.github/workflows/require-docs.yml@1828e2063daf0c46789607b936bab16b79c899c9 # main
+    with:
+      changesets: true
