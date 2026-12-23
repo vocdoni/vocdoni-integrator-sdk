@@ -35,13 +35,13 @@ See `integration/README.md` ("Pinning upstream commits") for the details.
 
 The SDK has consumers outside this repo that do not update themselves. Changing public API surface here leaves them stale until someone tells them, so suggest the follow-up to the user. Do not open issues or PRs in other repos without asking: suggest them, and let the user decide.
 
-### Developer docs (`vocdoni/vocdoni.io`)
+### Developer docs (`vocdoni/vocdoni-docs`)
 
-The public developer documentation lives in [vocdoni/vocdoni.io](https://github.com/vocdoni/vocdoni.io), under `content/developers/docs/en/` (e.g. `sdk-quickstart.md`, `sdks-and-tools.md`, `casting-votes.md`), served at `vocdoni.io/developers`. It is not generated from this repo, and the skill in `skills/` does not replace it.
+The public developer documentation lives in [vocdoni/vocdoni-docs](https://github.com/vocdoni/vocdoni-docs), under `docs/en/` (e.g. `sdk-quickstart.md`, `sdks-and-tools.md`, `casting-votes.md`), served at `vocdoni.io/developers`. It is not generated from this repo, and the skill in `skills/` does not replace it.
 
-**Rule: when a change adds, changes, renames or removes public API surface (the same list as in Skills Maintenance), or renames the plugin or skill (the docs quote `vocdoni-integrator-sdk` in their install commands), suggest opening an issue or a PR in `vocdoni/vocdoni.io` to update the docs.** Name the affected pages if you can, and describe what changed: the old and new signatures, the removed method and its replacement, the new step in the flow.
+**Rule: when a change adds, changes, renames or removes public API surface (the same list as in Skills Maintenance), or renames the plugin or skill (the docs quote `vocdoni-integrator-sdk` in their install commands), open a PR in `vocdoni/vocdoni-docs` and name it in this PR's body as `Docs: vocdoni/vocdoni-docs#<n>`, or write `Docs: none, <reason>`.** CI requires that line on PRs with a `minor` or `major` changeset or a breaking title. Name the affected pages in the docs PR, and describe what changed: the old and new signatures, the removed method and its replacement, the new step in the flow.
 
-Mind the timing: the docs describe what is on npm, and merging a feature PR to `main` does not publish anything. A new version reaches npm (along with its package READMEs) only when the `chore(release): version packages` PR is merged and CI runs `changeset publish`. An issue can be opened at any point, but a docs PR should not merge before that release PR does, or it documents APIs nobody can install yet (or drops methods the published version still exports).
+Mind the timing: the docs describe what is on npm, and merging a feature PR to `main` does not publish anything. A new version reaches npm (along with its package READMEs) only when the `chore(release): version packages` PR is merged and CI runs `changeset publish`. An issue can be opened at any point, but a docs PR in vocdoni-docs should not merge before that release PR does, or it documents APIs nobody can install yet (or drops methods the published version still exports).
 
 ### Vocdoni App (`vocdoni/vocdoni-app`)
 
