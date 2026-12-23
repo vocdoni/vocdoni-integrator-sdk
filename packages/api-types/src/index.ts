@@ -684,6 +684,8 @@ export interface VotingProcessBase {
   endedAt?: string
   /** Paid per-process add-ons; absent when none selected. */
   addOns?: ProcessAddOns
+  /** Echoes {@link CreateVotingProcessRequest.commitMetadataHash}; omitted when false. */
+  commitMetadataHash?: boolean
 }
 
 /**
@@ -713,6 +715,11 @@ export interface PublishedVotingProcessResponse extends VotingProcessBase {
   endDate: string
   /** Process-wide counters: single read only, once every published question's results are read. */
   results?: VotingProcessResults
+  /**
+   * When the published text was last edited (ISO 8601, UTC); absent when it
+   * never was. `GET /processes/{id}/metadata/history` lists the edits.
+   */
+  contentUpdatedAt?: string
 }
 
 /**
@@ -757,6 +764,76 @@ export interface PublicQuestionResponse {
    * {@link QuestionResults}.
    */
   results?: QuestionResults
+}
+
+/**
+ * A choice's extended display info in {@link VotingProcessMetadata}: the
+ * storage form of {@link ChoiceMeta}, i.e. a {@link ChoiceMetadataEntry}
+ * without its `value`, which is the choice's own and cannot be edited.
+ */
+export interface VotingProcessMetadataChoiceMeta {
+  description?: string
+  /** A plain URL, or the explicit `{ default, thumbnail }` sizes. */
+  image?: string | { default?: string; thumbnail?: string }
+  /** Creator-defined keys, stored verbatim. */
+  [key: string]: unknown
+}
+
+/** One choice's text in {@link VotingProcessMetadata}. */
+export interface VotingProcessMetadataChoice {
+  title: MultiLangString
+  /**
+   * The choice's extended display info. On update it replaces the choice's
+   * whole entry in the question's `metadata.choices` (keys left out are
+   * dropped); absent leaves the entry unchanged.
+   */
+  meta?: VotingProcessMetadataChoiceMeta
+}
+
+/** One question's text in {@link VotingProcessMetadata}. */
+export interface VotingProcessMetadataQuestion {
+  title: MultiLangString
+  description?: MultiLangString
+  /** One entry per choice of the question, in the question's choice order. */
+  choices: VotingProcessMetadataChoice[]
+}
+
+/**
+ * The human-readable text and media of a voting process: what `GET` and
+ * `PUT /processes/{id}/metadata` read and write. Questions and choices are
+ * matched by position, so an update must carry exactly as many questions as the
+ * process, and as many choices per question as it has (400 otherwise); only the
+ * text can change, never the ballot itself.
+ */
+export interface VotingProcessMetadata {
+  title: MultiLangString
+  description?: MultiLangString
+  header?: string
+  streamUri?: string
+  /** One entry per question of the process, in process order. */
+  questions: VotingProcessMetadataQuestion[]
+}
+
+/** Who made a {@link ProcessContentEdit}. */
+export interface ProcessContentEditAuthor {
+  email?: string
+  name?: string
+}
+
+/** One edit of a published process's text, once on chain. */
+export interface ProcessContentEdit {
+  /** When the edit was sent on chain (ISO 8601, UTC). */
+  at: string
+  by: ProcessContentEditAuthor
+  /** Number of fields the edit changed, across its elections. */
+  changes: number
+  /** Number of elections whose metadata the edit repointed on chain. */
+  elections: number
+}
+
+/** Response of `GET /processes/{id}/metadata/history` (Manager/Admin): oldest edit first. */
+export interface ProcessContentHistoryResponse {
+  edits: ProcessContentEdit[]
 }
 
 /** Per-question entry in `GET /processes/{id}/results` — a {@link QuestionResults} plus ids. */
@@ -856,6 +933,11 @@ export interface CreateVotingProcessRequest {
    * unless the org already paid that add-on.
    */
   addOns?: ProcessAddOns
+  /**
+   * Commit each election's metadata hash on chain at publish (default false). Votes must then
+   * attest it, and only such processes accept metadata edits once published (else 409 40912).
+   */
+  commitMetadataHash?: boolean
   questions: VotingProcessQuestionRequest[]
 }
 
@@ -949,6 +1031,7 @@ export type JobType =
   | 'relay_vote'
   | 'relay_votes'
   | 'publish_voting_process'
+  | 'set_process_metadata'
 
 /**
  * One envelope's outcome in a `relay_votes` batch job, index-aligned with the
@@ -977,6 +1060,27 @@ export interface QuestionJobResult {
   noOp?: boolean
 }
 
+/**
+ * One election's outcome in a `set_process_metadata` job: the metadata version
+ * its SET_PROCESS_METADATA transaction commits. Once `completed` it is what the
+ * election serves and every vote must attest; once `failed` the election kept
+ * its previous version.
+ */
+export interface MetadataJobElectionResult {
+  /** On-chain election id (hex). */
+  processId: string
+  metadataURL: string
+  /** SHA-256 (lowercase hex) of the document at `metadataURL`. */
+  metadataHash: string
+  status: JobStatus
+  error?: string
+}
+
+/** A question's entry in {@link JobResult.questions}. */
+export interface QuestionMetadataJobResult extends MetadataJobElectionResult {
+  questionId: string
+}
+
 /** Unified job result — each field is only populated by the job types that produce it. */
 export interface JobResult {
   address?: string
@@ -998,17 +1102,23 @@ export interface JobResult {
    */
   votes?: VoteJobResult[]
   /**
-   * Per-question outcomes of status-change and census-update jobs, in target
-   * order. A census-update job fails if any resize failed; the others still
-   * apply and the job error names each failed question.
+   * Per-question outcomes of status, census and metadata jobs, in target order. A
+   * census update fails if any resize failed, the others still applied; a
+   * `set_process_metadata` job lists only the questions whose metadata changed.
    */
-  questions?: QuestionJobResult[]
+  questions?: (QuestionJobResult | QuestionMetadataJobResult)[]
   /** Members/census rows imported so far — produced by member/census import jobs. */
   added?: number
   /** Total rows to import — produced by member/census import jobs. */
   total?: number
   /** added / total * 100 — produced by member/census import jobs. */
   progress?: number
+  /**
+   * The process parent election's outcome in a `set_process_metadata` job,
+   * when its metadata changed. Its shape is still being settled by the
+   * backend, so every field is optional.
+   */
+  parent?: Partial<MetadataJobElectionResult>
 }
 
 export interface JobStatusResponse {
