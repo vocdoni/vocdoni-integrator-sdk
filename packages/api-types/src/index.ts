@@ -684,6 +684,8 @@ export interface VotingProcessBase {
   endedAt?: string
   /** Paid per-process add-ons; absent when none selected. */
   addOns?: ProcessAddOns
+  /** Echoes {@link CreateVotingProcessRequest.commitMetadataHash}; omitted when false. */
+  commitMetadataHash?: boolean
 }
 
 /**
@@ -904,6 +906,11 @@ export interface CreateVotingProcessRequest {
    * unless the org already paid that add-on.
    */
   addOns?: ProcessAddOns
+  /**
+   * Commit each election's metadata hash on chain at publish (default false). Votes must then
+   * attest it, and only such processes accept metadata edits once published (else 409 40912).
+   */
+  commitMetadataHash?: boolean
   questions: VotingProcessQuestionRequest[]
 }
 

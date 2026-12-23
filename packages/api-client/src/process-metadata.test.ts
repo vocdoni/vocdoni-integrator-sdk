@@ -48,6 +48,24 @@ describe('process metadata', () => {
     client = new VocdoniApiClient({ apiUrl: BASE_URL })
   })
 
+  it('sends the commitMetadataHash opt-in when creating a process', async () => {
+    let body: Record<string, unknown> | undefined
+    server.use(
+      http.post(`${BASE_URL}/processes`, async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ processId: PROCESS_ID })
+      }),
+    )
+
+    await client.elections.create({
+      orgAddress: '0xabc',
+      title: 'Election',
+      questions: [],
+      commitMetadataHash: true,
+    })
+    expect(body?.commitMetadataHash).toBe(true)
+  })
+
   it('reads the process text from GET /processes/{id}/metadata', async () => {
     server.use(
       http.get(`${BASE_URL}/processes/${PROCESS_ID}/metadata`, () => HttpResponse.json(METADATA)),
