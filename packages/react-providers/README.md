@@ -54,7 +54,7 @@ import { ClientProvider, useClient } from '@vocdoni/react-providers'
 
 function App() {
   return (
-    <ClientProvider apiUrl="https://saas-api.vocdoni.net">
+    <ClientProvider apiUrl="https://api.vocdoni.io">
       <MyComponent />
     </ClientProvider>
   )
