@@ -58,7 +58,7 @@ inside:
 import { ClientProvider, ComponentsProvider } from '@vocdoni/react-components'
 
 export const App = () => (
-  <ClientProvider apiUrl="https://saas-api.vocdoni.net">
+  <ClientProvider apiUrl="https://api.vocdoni.io">
     <ComponentsProvider>
       {/* your voting UI */}
     </ComponentsProvider>
