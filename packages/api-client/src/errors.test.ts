@@ -24,8 +24,8 @@ describe('typed backend error codes and data', () => {
     expect(ApiErrorCode.NotSupported).toBe(40025)
     expect(ApiErrorCode.InvalidData).toBe(40037)
     expect(ApiErrorCode.QuestionChangePending).toBe(40905)
-    expect(ApiErrorCode.VotersListAnonymous).toBe(40190)
-    expect(ApiErrorCode.VotersListNotYetAvailable).toBe(40911)
+    expect(ApiErrorCode.VotersListAnonymous).toBe(40049)
+    expect(ApiErrorCode.VotersListNotYetAvailable).toBe(40915)
   })
 
   it('narrows a census-validation 400 to CensusValidationErrorData', async () => {

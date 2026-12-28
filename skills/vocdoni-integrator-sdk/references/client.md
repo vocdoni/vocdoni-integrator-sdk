@@ -445,7 +445,7 @@ const { participants } = await client.elections.participants(mongoId, {
 //                     questions: [{ questionId, upstreamId?, hasVoted, hasSigned?, hasVotedUnknown? }] }
 // hasSigned: the CSP signed the ballot; hasVoted: the vote is on chain; hasVotedUnknown: the chain
 // could not be asked, so hasVoted=false does not mean "not voted".
-// Same refusals as voters() below: 403 · 40190 for an anonymous census; 409 · 40911 while a
+// Same refusals as voters() below: 403 · 40049 for an anonymous census; 409 · 40915 while a
 // secretUntilTheEnd question is published and not every published question has ended.
 
 // Admin: who voted. One entry per member the CSP signed for on any published question, latest
@@ -464,8 +464,8 @@ const timer = setInterval(refresh, 10_000) // clearInterval(timer) once the proc
 // In React, with react-query:
 //   useQuery({ queryKey: ['voters', mongoId], refetchInterval: 10_000,
 //     queryFn: () => client.elections.voters(mongoId, { page: 1 }) })
-// Refusals: 403 · 40190 (ApiErrorCode.VotersListAnonymous) for an anonymous census, never listed;
-// 409 · 40911 (ApiErrorCode.VotersListNotYetAvailable) while a secretUntilTheEnd question is
+// Refusals: 403 · 40049 (ApiErrorCode.VotersListAnonymous) for an anonymous census, never listed;
+// 409 · 40915 (ApiErrorCode.VotersListNotYetAvailable) while a secretUntilTheEnd question is
 // published and not every published question is ENDED/RESULTS/CANCELED — retry after the end.
 
 // Admin: append org members to a PUBLISHED process's census (append-only;

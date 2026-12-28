@@ -1358,10 +1358,10 @@ describe('admin / integrator client methods', () => {
       expect(res.voters).toEqual([])
     })
 
-    it('rejects with VotersListNotYetAvailable on 409 · 40911', async () => {
+    it('rejects with VotersListNotYetAvailable on 409 · 40915', async () => {
       server.use(
         http.get(`${BASE_URL}/processes/p1/voters`, () =>
-          HttpResponse.json({ error: 'voters list not yet available', code: 40911 }, { status: 409 }),
+          HttpResponse.json({ error: 'voters list not yet available', code: 40915 }, { status: 409 }),
         ),
       )
 
