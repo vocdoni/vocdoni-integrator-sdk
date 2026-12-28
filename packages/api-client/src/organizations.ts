@@ -24,6 +24,7 @@ import type {
   OrganizationSubscriptionInfo,
   OrganizationType,
   OrgMember,
+  OrgMFAResponse,
   ProcessCheckoutResponse,
   SubscriptionPlan,
   UpdateGroupRequest,
@@ -206,6 +207,17 @@ export class OrganizationsClient {
   async deleteGroup(address: string, groupId: string): Promise<UpdateGroupResponse | undefined> {
     return this.fetch<UpdateGroupResponse | undefined>(path`/organizations/${address}/groups/${groupId}`, {
       method: 'DELETE',
+    }).catch(handleError)
+  }
+
+  /**
+   * Require (or stop requiring) a second factor from every member of the organization. Admin
+   * only; fails with `ApiErrorCode.StepUpRequired` until the session has stepped up.
+   */
+  async setMfaRequired(address: string, required: boolean): Promise<OrgMFAResponse> {
+    return this.fetch<OrgMFAResponse>(path`/organizations/${address}/mfa`, {
+      method: 'PUT',
+      body: { required },
     }).catch(handleError)
   }
 

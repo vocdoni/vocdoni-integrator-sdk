@@ -5,6 +5,7 @@ import { AuthClient } from './auth'
 import { ElectionsClient } from './elections'
 import { handleError, parseRejected } from './errors'
 import { JobsClient } from './jobs'
+import { MfaClient } from './mfa'
 import { networkFromChainId, type VocdoniNetwork } from './networks'
 import { OrganizationsClient } from './organizations'
 
@@ -28,6 +29,8 @@ export class VocdoniApiClient {
   readonly processes: ElectionsClient
   readonly organizations: OrganizationsClient
   readonly auth: AuthClient
+  /** The signed-in user's second factors (TOTP, passkeys, recovery codes). */
+  readonly mfa: MfaClient
   readonly jobs: JobsClient
   private readonly fetch: UpFetch
   private readonly config: ApiClientConfig
@@ -69,6 +72,7 @@ export class VocdoniApiClient {
     this.processes = this.elections // deprecated alias, not a second client
     this.organizations = new OrganizationsClient(fetcher)
     this.auth = new AuthClient(fetcher)
+    this.mfa = new MfaClient(fetcher)
     this.jobs = new JobsClient(fetcher)
   }
 
