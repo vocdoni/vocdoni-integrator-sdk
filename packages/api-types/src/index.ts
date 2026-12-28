@@ -10,6 +10,165 @@ export interface AuthToken {
   expirity: string
 }
 
+// ─── Account MFA ─────────────────────────────────────────────────────────────
+
+/**
+ * WebAuthn options and credentials cross the API as opaque JSON. The SDK never runs the
+ * browser ceremony: pass `publicKey` to `navigator.credentials.create()/get()` and send the
+ * credential's `toJSON()` back.
+ */
+export type WebAuthnJson = Record<string, unknown>
+
+/** Second factors a sign-in challenge accepts: authenticator code, passkey, recovery code. */
+export type MfaMethod = 'otp' | 'passkey' | 'recovery'
+
+/**
+ * Answer of `POST /auth/login` (and the Google `/oauth/exchange`) for an account with a second
+ * factor: no token yet, only a single-use challenge to redeem with `auth.verifyMfa` or the passkey calls.
+ */
+export interface MfaChallenge {
+  mfaRequired: true
+  mfaToken: string
+  methods: MfaMethod[]
+  /** RFC3339. */
+  expiresAt: string
+}
+
+/** Tells a login's {@link MfaChallenge} apart from its {@link AuthToken}. */
+export function isMfaChallenge(res: AuthToken | MfaChallenge): res is MfaChallenge {
+  return 'mfaRequired' in res && res.mfaRequired === true
+}
+
+/** Body of `POST /auth/mfa/verify`; `method` is `otp` or `recovery`. */
+export interface MfaVerifyRequest {
+  mfaToken: string
+  method: Exclude<MfaMethod, 'passkey'>
+  code: string
+}
+
+/** Session of a sign-in whose second factor verified. */
+export interface MfaVerifyResponse extends AuthToken {
+  /** A Google sign-in created the account. */
+  registered?: boolean
+  /** A Google sign-in linked the provider to the account. */
+  linked?: boolean
+  /** Present when a recovery code was used. */
+  recoveryCodesLeft?: number
+}
+
+/** Body of `POST /auth/stepup`; raises the current session to a second-factor level. */
+export interface StepUpRequest {
+  method: Exclude<MfaMethod, 'passkey'>
+  code: string
+}
+
+export interface MfaPasskeyVerifyRequest {
+  mfaToken: string
+  /** The `PublicKeyCredential` from `navigator.credentials.get()`, in its JSON form. */
+  credential: WebAuthnJson
+}
+
+/** Options for a passkey assertion for a known account (sign-in challenge or `auth.mfaPasskeyOptions`). */
+export interface PasskeyAssertionOptions {
+  /** `PublicKeyCredentialRequestOptions` for `navigator.credentials.get()`. */
+  publicKey: WebAuthnJson
+}
+
+/** Response of `POST /auth/passkey/options` (passwordless sign-in). */
+export interface PasskeyLoginOptions extends PasskeyAssertionOptions {
+  /** Opaque sealed ceremony, valid 5 minutes; send it back with the assertion. */
+  ceremony: string
+}
+
+export interface PasskeyLoginRequest {
+  ceremony: string
+  credential: WebAuthnJson
+}
+
+/** Response of `POST /auth/stepup/passkey/options`. */
+export interface StepUpPasskeyOptions extends PasskeyAssertionOptions {
+  /** Single-use token of this step-up. */
+  stepUpToken: string
+  /** RFC3339. */
+  expiresAt: string
+}
+
+export interface StepUpPasskeyRequest {
+  stepUpToken: string
+  credential: WebAuthnJson
+}
+
+/** Response of `POST /users/me/mfa/totp`: the pending secret, shown only here. */
+export interface TotpEnrollResponse {
+  /** Base32 secret for manual entry. */
+  secret: string
+  /** `otpauth://` URI with the same secret, for a QR code. */
+  uri: string
+  /** RFC3339; the pending secret lapses unless confirmed. */
+  expiresAt: string
+}
+
+/** Body of `POST /users/me/mfa/totp/confirm`. */
+export interface TotpConfirmRequest {
+  /** 6-digit code from the authenticator app. */
+  code: string
+}
+
+/** Session reissued once a factor is activated. */
+export interface MfaActivationResponse extends AuthToken {
+  /** Shown only here; absent when the account already holds a set. */
+  recoveryCodes?: string[]
+}
+
+/** Response of `POST /users/me/mfa/recovery-codes`: every previous code stops working. */
+export interface RecoveryCodesResponse {
+  recoveryCodes: string[]
+}
+
+/** Response of `POST /users/me/mfa/passkeys/options`. */
+export interface PasskeyRegistrationOptions {
+  /** `PublicKeyCredentialCreationOptions` for `navigator.credentials.create()`. */
+  publicKey: WebAuthnJson
+}
+
+/** Body of `POST /users/me/mfa/passkeys`. */
+export interface PasskeyRegisterRequest {
+  /** The `PublicKeyCredential` from `navigator.credentials.create()`, in its JSON form. */
+  credential: WebAuthnJson
+  /** At most 64 characters; the API uses "Passkey" when empty. */
+  name?: string
+}
+
+/** A registered passkey. */
+export interface PasskeyInfo {
+  /** Credential id, base64url. */
+  id: string
+  name: string
+  createdAt: string
+  lastUsedAt?: string
+}
+
+/** The user's second-factor state, in `GET /users/me`. */
+export interface UserMFAStatus {
+  totp: boolean
+  /** TOTP is paused after too many consecutive failures. */
+  totpDisabled: boolean
+  passkeys: PasskeyInfo[]
+  recoveryCodesLeft: number
+}
+
+/** Body of `PUT /organizations/{address}/mfa`. */
+export interface OrgMFARequest {
+  required: boolean
+}
+
+export interface OrgMFAResponse {
+  required: boolean
+  updatedAt: string
+  /** Id of the admin who last changed it. */
+  updatedBy: number
+}
+
 export interface JWTPayload {
   sub: string
   iat: number
@@ -57,6 +216,8 @@ export interface Organization {
   communications?: boolean
   /** Whether this org is subscribed to the (free) integrator plan. */
   integrator?: boolean
+  /** Whether every member must hold a second factor; set only for authenticated members. */
+  requireMfa?: boolean
   /** Creation timestamp, RFC3339. */
   createdAt?: string
   /**
@@ -1607,6 +1768,17 @@ export const ApiErrorCode = {
   QuestionChangePending: 40905, // 409, a status or end-date change of the question is being confirmed; retry in a few seconds
   InvalidBallot: 40187, // 400, the relay refuses a plaintext ballot that breaks its question's rules
   Maintenance: 50304, // 503, writes refused during scheduled maintenance window
+  MfaChallengeInvalid: 40168, // 401, the mfaToken or passkey ceremony is invalid, used or expired
+  MfaThrottled: 40169, // 429, too many attempts; see retryAfterMs
+  MfaInvalidCode: 40186, // 401, wrong TOTP or recovery code
+  MfaMethodUnavailable: 40192, // 403, the account has no such factor, or TOTP is paused
+  PasskeyCeremonyFailed: 40193, // 401, the passkey assertion or attestation was refused
+  StepUpRequired: 40194, // 401, repeat with auth.stepUp / the step-up passkey calls, then retry
+  SessionExpired: 40195, // 401, sign in again
+  OrgRequiresMfaEnroll: 40196, // 403, the organization requires MFA and the user has no factor
+  OrgRequiresMfaStepUp: 40197, // 403, the organization requires MFA; prove the factor in this session
+  MfaRequiredByOrg: 40198, // 409, an organization of the user requires MFA, so the last factor cannot be removed
+  MfaUnavailable: 50306, // 503, the server has no MFA configuration
   NotSupported: 40025, // 400, not supported for this request (no provider or keys on the backend, or this number/account); err.message says which
 } as const
 
@@ -1870,6 +2042,11 @@ export interface OrganizationMetaResponse {
 
 export interface OrganizationAddresses {
   addresses: string[]
+  /**
+   * Organizations the session cannot act on because they require MFA: `enroll` (no factor yet)
+   * or `stepup` (factor not proven in this session). Omitted when none.
+   */
+  mfaBlocked?: Record<string, 'enroll' | 'stepup'>
 }
 
 export interface JobsResponse {
