@@ -26,7 +26,8 @@ The providers compose from the top down, each one exposing a matching hook:
 
 - **`ClientProvider`** / `useClient` — configures the `@vocdoni/api-client` client. Wrap your
   app once.
-- **`AuthProvider`** / `useAuth` — account authentication state.
+- **`AuthProvider`** / `useAuth` — account authentication state. `login` resolves to an `MfaChallenge`
+  (no session stored) for accounts with a second factor; finish with `completeMfa`.
 - **`OrganizationProvider`** / `useOrganization` — the current organization and its data.
 - **`ElectionProvider`** / `useElection` and **`ActionsProvider`** / `useActions` — a single
   election plus the actions (vote, etc.) available on it.

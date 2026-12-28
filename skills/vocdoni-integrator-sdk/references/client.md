@@ -700,9 +700,46 @@ const session = await client.auth.login('user@example.com', 'secret')
 // already be sending the JWT as Bearer).
 const refreshed = await client.auth.refresh()
 
-// Organizations the logged-in user belongs to:
-const { addresses } = await client.auth.addresses()
+// Organizations the logged-in user belongs to (`mfaBlocked`: orgs that need MFA
+// enroll/stepup before the session can act on them):
+const { addresses, mfaBlocked } = await client.auth.addresses()
 ```
+
+### Account MFA (second factor)
+
+An account with a second factor gets no token from `login`: it returns an
+`MfaChallenge` (`{ mfaRequired: true, mfaToken, methods, expiresAt }`), so narrow
+with `isMfaChallenge`. API keys (`vsk_…`) are unaffected by MFA.
+
+```ts
+import { isMfaChallenge, ApiErrorCode, isApiError } from '@vocdoni/api-client'
+
+const res = await client.auth.login(email, password)
+const session = isMfaChallenge(res)
+  ? await client.auth.verifyMfa({ mfaToken: res.mfaToken, method: 'otp', code }) // or 'recovery'
+  : res
+// Passkey: SDK passes JSON through, YOU run navigator.credentials.get/create.
+//   const { publicKey } = await client.auth.mfaPasskeyOptions(res.mfaToken)
+//   await client.auth.verifyMfaPasskey({ mfaToken: res.mfaToken, credential })
+// Passwordless: passkeyOptions() → { publicKey, ceremony }; passkeyLogin({ ceremony, credential })
+
+// A sensitive call failing with ApiErrorCode.StepUpRequired (40194) → raise the session, retry:
+if (isApiError(err, ApiErrorCode.StepUpRequired)) {
+  const up = await client.auth.stepUp({ method: 'otp', code }) // or stepUpPasskeyOptions + stepUpPasskey
+  client.setAuthToken(up.token)
+}
+```
+
+`client.mfa` manages the factors (all need a JWT; may need step-up; the changing calls
+return the reissued session): `enrollTotp()` → `{ secret, uri }`, `confirmTotp({ code })`
+(first factor also returns `recoveryCodes`), `removeTotp()`, `regenerateRecoveryCodes()`,
+`passkeyOptions()`, `registerPasskey({ credential, name? })`, `removePasskey(id)`.
+`client.organizations.setMfaRequired(address, required)` makes every member need a factor
+(`Organization.requireMfa`). Error codes: `MfaChallengeInvalid` 40168, `MfaThrottled` 40169
+(see `retryAfterMs`), `MfaInvalidCode` 40186, `MfaMethodUnavailable` 40192,
+`PasskeyCeremonyFailed` 40193, `StepUpRequired` 40194, `SessionExpired` 40195,
+`OrgRequiresMfaEnroll` 40196, `OrgRequiresMfaStepUp` 40197, `MfaRequiredByOrg` 40198,
+`MfaUnavailable` 50306.
 
 ---
 
