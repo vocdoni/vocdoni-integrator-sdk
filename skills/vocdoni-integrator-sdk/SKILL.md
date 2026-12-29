@@ -1,11 +1,11 @@
 ---
 name: vocdoni-integrator-sdk
-description: Use this skill whenever working with the Vocdoni Integrator SDK packages — @vocdoni/api-client, @vocdoni/api-voting, @vocdoni/react-providers, or @vocdoni/react-components. Triggers on imports from any of those packages, mentions of VocdoniApiClient, VotingClient, ProcessProvider, ElectionProvider, CSP auth flow, vote relay, encrypted ballots (secretUntilTheEnd), or any task like "cast a vote", "set up voting in React", "build the vote transaction", "poll a job". The SDK talks exclusively to the Vocdoni SaaS API — no direct blockchain access.
+description: Use this skill whenever working with the Vocdoni Integrator SDK packages — @vocdoni/api-client, @vocdoni/api-voting, @vocdoni/react-providers, @vocdoni/react-components, or @vocdoni/metadata-verify. Triggers on imports from any of those packages, mentions of VocdoniApiClient, VotingClient, ProcessProvider, ElectionProvider, CSP auth flow, vote relay, encrypted ballots (secretUntilTheEnd), or any task like "cast a vote", "set up voting in React", "build the vote transaction", "poll a job", "verify the election metadata", "audit metadata changes". The SDK talks exclusively to the Vocdoni SaaS API — no direct blockchain access, except the @vocdoni/metadata-verify history audit, which reads the Vochain API.
 ---
 
 # Vocdoni Integrator SDK
 
-A monorepo of TypeScript packages that replaces the `@vocdoni/sdk` with a SaaS-first approach. Everything goes through the Vocdoni SaaS API; the SDK never talks to the blockchain directly.
+A monorepo of TypeScript packages that replaces the `@vocdoni/sdk` with a SaaS-first approach. Everything goes through the Vocdoni SaaS API; the SDK never talks to the blockchain directly, except the `@vocdoni/metadata-verify` history audit (and its optional independent check), which reads the Vochain API.
 
 ## Packages at a glance
 
@@ -16,6 +16,7 @@ A monorepo of TypeScript packages that replaces the `@vocdoni/sdk` with a SaaS-f
 | `@vocdoni/api-voting` | CSP auth, vote envelope, ballot encryption, vote-tx signing |
 | `@vocdoni/react-providers` | Headless React context providers and hooks |
 | `@vocdoni/react-components` | Unstyled React UI components built on react-providers |
+| `@vocdoni/metadata-verify` | Verify shown election content against its committed hashes; audit metadata history on the Vochain |
 
 ## Common task → reference
 
@@ -36,6 +37,7 @@ A monorepo of TypeScript packages that replaces the `@vocdoni/sdk` with a SaaS-f
 | Handle a CSP voter error (wrong credentials, too many attempts, cooldown) or a census validation error | `references/client.md` (Typed voter errors) | — |
 | Show a vote's explorer link in React | `references/react.md` (`explorerUrl`, `<Voted />`) | — |
 | Read the voting power or abstain row of a question's results | `references/voting.md` (Voting power per question) | — |
+| Verify what a page shows against the chain, or audit metadata updates | `references/metadata-verify.md` | — |
 
 ## The vote flow in one minute
 
