@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState } from 'react'
 import { useReactComponentsLocalize } from '../../../i18n/localize'
 import { useComponents } from '../../context/useComponents'
 import { CspAuthCodeStep } from './CspAuthCodeStep'
+import { isCertDialogOpen } from './dialogs'
 import { CspAuthIdentifyStep } from './CspAuthIdentifyStep'
 import { CspAuthSession, useCspAuthSession, useOptionalCspAuthSession } from './CspAuthSession'
 import { useCspAuthPending } from './mutations'
@@ -65,13 +66,13 @@ const CspAuthControls = ({ terms, requireTerms, className }: CspAuthProps) => {
     <>
       {connected ? (
         // Disabled while voting: a vote in flight still writes to this session, and would leak into the next voter's.
-        // Focused when it replaces an open dialog: the trigger that had focus is gone.
+        // Focused when it replaces an open dialog, a certificate one included: the trigger that had focus is gone.
         <CspAuthLogout
           className={className}
           label={t('csp.logout')}
           onClick={() => clear()}
           disabled={voting}
-          autoFocus={open}
+          autoFocus={open || isCertDialogOpen(processId)}
         />
       ) : (
         <CspAuthTrigger

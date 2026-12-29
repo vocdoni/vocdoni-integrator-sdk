@@ -467,6 +467,65 @@ export const defaultComponents: ComponentsDefinition = {
       </form>
     )
   },
+  CertAuthForm: ({
+    terms,
+    termsField,
+    contactField,
+    error,
+    notice,
+    hints,
+    loading,
+    submitLabel,
+    submitDisabled,
+    onSubmit,
+    openInBrowser,
+    copyLink,
+    ...props
+  }) => {
+    const termsId = useId()
+    const termsErrorId = termsField?.error ? `${termsId}-error` : undefined
+
+    return (
+      <form {...props} noValidate onSubmit={onSubmit}>
+        {notice ? <p role='status'>{notice}</p> : null}
+        {error ? <p role='alert'>{error}</p> : null}
+        {termsField ? (
+          <div>
+            <label>
+              <input
+                type='checkbox'
+                {...termsField.inputProps}
+                aria-invalid={termsField.error ? true : undefined}
+                aria-describedby={termsErrorId}
+              />
+              {terms}
+            </label>
+            {termsField.error ? <small id={termsErrorId} role='alert'>{termsField.error}</small> : null}
+          </div>
+        ) : (
+          terms
+        )}
+        {contactField ? <CspAuthFieldInput field={contactField} /> : null}
+        {submitLabel ? (
+          <button type='submit' disabled={loading || submitDisabled} aria-busy={loading || undefined}>
+            {submitLabel}
+          </button>
+        ) : null}
+        {openInBrowser ? <a href={openInBrowser.href}>{openInBrowser.label}</a> : null}
+        {copyLink ? (
+          <>
+            <button type='button' onClick={copyLink.onClick}>
+              {copyLink.label}
+            </button>
+            <p role='status'>{copyLink.status}</p>
+          </>
+        ) : null}
+        {hints.map((hint) => (
+          <p key={hint}>{hint}</p>
+        ))}
+      </form>
+    )
+  },
   ElectionActions: ({ actions, ...props }) => <div {...props}>{actions}</div>,
   ActionContinue: ActionButton,
   ActionPause: ActionButton,

@@ -1,4 +1,25 @@
 export { AuthClient } from './auth'
+export {
+  PROCESS_CERT_ERRORS,
+  RETRYABLE_CERT_ERRORS,
+  STICKY_CERT_ERRORS,
+  certAuthStorageKey,
+  certErrorKind,
+  codeChallengeOf,
+  readCertReturn,
+  startCertAuth,
+  unansweredCertAuth,
+  type CertErrorKind,
+  type CertReturn,
+  type StartCertAuthOptions,
+} from './cert-auth'
+export {
+  androidIntentUrl,
+  detectCertificateBrowser,
+  inAppPlatform,
+  type BrowserEnv,
+  type CertificateBrowser,
+} from './cert-browser'
 export { normalizeQuestionChoiceMeta } from './choice-meta'
 export {
   isBeforeStart,

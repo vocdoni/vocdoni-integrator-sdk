@@ -49,6 +49,45 @@ const client = new VocdoniApiClient({ apiUrl: 'https://api.vocdoni.io' })
 const election = await client.elections.get('<electionId>')
 ```
 
+### Certificate sign-in
+
+A census with `certAuth` signs voters in with a digital certificate, through the Vocdoni
+certificate gateway. These helpers are the browser side of that flow, with no framework. In
+React, use `useCertAuth` from `@vocdoni/react-providers` instead.
+
+```ts
+import { certErrorKind, readCertReturn, startCertAuth } from '@vocdoni/api-client'
+
+// On the sign-in button: leave for the gateway.
+const returnUrl = window.location.origin + window.location.pathname
+window.location.assign(await startCertAuth({ gatewayUrl, processId, returnUrl }))
+
+// On every load of the voting page: read the gateway's answer, once.
+const answer = readCertReturn(processId)
+if (answer?.kind === 'code') {
+  const { certCode, codeVerifier } = answer
+  const { authToken } = await client.elections.authStep0(processId, { certCode, codeVerifier })
+} else if (answer?.kind === 'error') {
+  console.log(answer.code, certErrorKind(answer.code)) // 'sticky' | 'process' | 'retryable' | 'unknown'
+}
+```
+
+- The gateway only returns voters to an origin on its allowlist, and to a page at
+  `/processes/<processId>` (a language prefix is allowed: `/ca/processes/<processId>`), with no
+  query.
+- `readCertReturn` strips the answer from the URL and forgets the stored login, so a second call
+  finds nothing: keep its result. `{ kind: 'mismatch' }` means the answer is not for a login this
+  tab started.
+- The code is single-use and short-lived. If step 0 refuses it (error code 40802), start again.
+- Error codes come in three groups: `STICKY_CERT_ERRORS` (about the certificate or the
+  voter: the same certificate gets the same answer), `PROCESS_CERT_ERRORS` (the process does not
+  take certificates right now: no attempt helps) and `RETRYABLE_CERT_ERRORS` (try again later).
+- `unansweredCertAuth(processId)` tells whether a login this tab started never came back.
+  `inAppPlatform()` detects an in-app browser, which cannot present a certificate, and
+  `androidIntentUrl()` builds the link that opens the page in the default browser on Android.
+- Importing is safe on the server. Without a window `readCertReturn` returns `null`,
+  `unansweredCertAuth` returns `false`, `inAppPlatform` returns `null` and `startCertAuth` rejects.
+
 ## License
 
 This package is licensed under the [GNU Lesser General Public License v3.0 or later](https://github.com/vocdoni/vocdoni-integrator-sdk/blob/main/LICENSE).

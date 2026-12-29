@@ -1,4 +1,5 @@
 export * from './Actions'
+export * from './CertAuth'
 export * from './Description'
 export * from './Election'
 export * from './Envelope'

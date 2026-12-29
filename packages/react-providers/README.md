@@ -66,6 +66,48 @@ function MyComponent() {
 }
 ```
 
+### Certificate sign-in
+
+`useCertAuth` signs a voter in with a digital certificate on a census with `certAuth`, through
+the Vocdoni certificate gateway. Call it under an `ElectionProvider`: it sends the voter to the
+gateway, reads the answer when the voter comes back, and redeems it.
+
+```tsx
+import { useCertAuth } from '@vocdoni/react-providers'
+
+function CertificateButton() {
+  const cert = useCertAuth({ gatewayUrl: 'https://<certificate-gateway-host>' })
+
+  if (cert.status === 'disabled' || cert.status === 'connected') return null
+  if (cert.status === 'error') return <p role="alert">{cert.error?.code}</p>
+  return (
+    <button onClick={() => cert.start()} disabled={!cert.ready || cert.status !== 'idle'}>
+      Sign in with a digital certificate
+    </button>
+  )
+}
+```
+
+`status` is one of `disabled`, `idle`, `starting`, `redeeming`, `contact`, `challenge`, `error`
+and `connected`. `redeeming` also covers sending the contact of a two-factor census. On a census with two-factor auth, `contact` asks for
+`redeem({ email })` or `redeem({ phone })`, and `challenge` for `useElectionAuth().auth1(code)`.
+When `error` is set during `contact`, the last redeem failed but the code is kept: show the error
+and let the voter correct the contact.
+The [certificate sign-in recipe](https://github.com/vocdoni/vocdoni-integrator-sdk/blob/main/skills/vocdoni-integrator-sdk/recipes/certificate-sign-in.tsx)
+handles every status.
+
+- The gateway only returns voters to an origin on its allowlist, and to a page at
+  `/processes/<processId>` (a language prefix is allowed: `/ca/processes/<processId>`), with no
+  query. `returnUrl` defaults to the current page without its query or fragment; a relative one
+  is resolved against the page.
+- Use one certificate process per page.
+- The code the gateway returns is single-use. When `status` is `error`,
+  `error.canRetry` says whether calling `start()` again can help.
+- `challenge` does not survive a reload: the voter starts again.
+- A custom `navigate` must leave the page. If it does not, `status` stays `starting`.
+- Importing and rendering are safe on the server. `ready` is `false` there and until the browser
+  has been read after hydration, so keep the button disabled until then.
+
 ## License
 
 This package is licensed under the [GNU Lesser General Public License v3.0 or later](https://github.com/vocdoni/vocdoni-integrator-sdk/blob/main/LICENSE).

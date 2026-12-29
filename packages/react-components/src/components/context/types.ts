@@ -172,6 +172,27 @@ export type CspAuthCodeFormSlotProps = BaseProps<HTMLFormElement> & {
   footer?: string
 }
 
+export type CertAuthFormSlotProps = BaseProps<HTMLFormElement> & {
+  /** The terms, shown with the start form. With `termsField` (`requireTerms`) it is the checkbox label. */
+  terms?: ReactNode
+  termsField?: CspAuthTermsField
+  /** The contact the 2FA code is sent to, after the gateway returned a code. */
+  contactField?: CspAuthField
+  error?: string
+  /** A status line: the in-app browser explanation, a page that didn't load, or "Signing you in…". */
+  notice?: string
+  hints: string[]
+  loading: boolean
+  /** Absent when there is no primary action, e.g. the certificate login is unavailable here. */
+  submitLabel?: string
+  /** Disabled until the browser was read after hydration. */
+  submitDisabled?: boolean
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void
+  /** Opens the page in the default browser from an Android in-app browser. */
+  openInBrowser?: { label: string; href: string }
+  copyLink?: { label: string; onClick: () => void; status?: string }
+}
+
 export type ElectionActionsSlotProps = BaseProps<HTMLDivElement> & { actions?: ReactNode }
 
 export type ActionButtonSlotProps = BaseProps<HTMLButtonElement> & {
@@ -360,6 +381,7 @@ export type ComponentsDefinition<ExternalProps extends object = {}> = {
   CspAuthModal: ComponentType<CspAuthModalSlotProps & ExternalProps>
   CspAuthIdentifyForm: ComponentType<CspAuthIdentifyFormSlotProps & ExternalProps>
   CspAuthCodeForm: ComponentType<CspAuthCodeFormSlotProps & ExternalProps>
+  CertAuthForm: ComponentType<CertAuthFormSlotProps & ExternalProps>
   ElectionActions: ComponentType<ElectionActionsSlotProps & ExternalProps>
   ActionContinue: ComponentType<ActionButtonSlotProps & ExternalProps>
   ActionPause: ComponentType<ActionButtonSlotProps & ExternalProps>
@@ -406,6 +428,7 @@ export type ElectionComponentsDefinition = Pick<
   | 'CspAuthModal'
   | 'CspAuthIdentifyForm'
   | 'CspAuthCodeForm'
+  | 'CertAuthForm'
   | 'ElectionActions'
   | 'ActionContinue'
   | 'ActionPause'

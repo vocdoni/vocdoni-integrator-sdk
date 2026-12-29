@@ -168,6 +168,7 @@ const res0 = await client.elections.authStep0(processId, {
 // A census with `certAuth: true` takes no typed field: step 0 is
 // authStep0(processId, { certCode, codeVerifier /*, email | phone when the census has 2FA */ }),
 // with the single-use code the certificate gateway returned to the voting page and its PKCE verifier.
+// See "Certificate sign-in helpers" below for the browser side of that round trip.
 // The answer also carries `voterRef`, a stable reference of that voter on the process.
 // res0.authToken — verified immediately if question.census.twoFaFields is empty (auth-only)
 //               — pending verification otherwise (proceed to step 1)
@@ -263,6 +264,77 @@ pick count or value out of range, blank combined with another pick, or a singlec
 one known value. The error's detail names the rule. Encrypted (`secretUntilTheEnd`) questions are
 not checked, so the client's own checks still apply (and a blank vote there marks a whole blank
 group to meet `minChoices`, see `references/voting.md`).
+
+### Certificate sign-in helpers
+
+A census with `certAuth: true` identifies the voter with a digital certificate. The certificate
+never reaches the voting page: the voter leaves for the Vocdoni certificate gateway, picks a
+certificate there, and comes back with a single-use code in the URL fragment, which step 0
+redeems. These framework-free helpers, exported from `@vocdoni/api-client`, are the browser side.
+In React, `useCertAuth` wraps them (see `references/react.md`).
+
+```ts
+import { certErrorKind, readCertReturn, startCertAuth, unansweredCertAuth } from '@vocdoni/api-client'
+
+// 1. On the sign-in button. Stores a random state and a PKCE verifier for the process in this
+//    tab's sessionStorage, and resolves to the gateway URL to navigate to.
+const url = await startCertAuth({
+  gatewayUrl,                                               // base origin of the gateway
+  processId,
+  returnUrl: window.location.origin + window.location.pathname,
+  language: 'ca-ES',                                        // optional; sent as es, ca or en only
+})
+window.location.assign(url)
+
+// 2. On every load of the voting page. Null when the fragment carries no answer.
+const answer = readCertReturn(processId)
+if (answer?.kind === 'code') {
+  // 3. Redeem. Add email or phone when the census has twoFaFields, then authStep1 as usual.
+  const { certCode, codeVerifier } = answer
+  const res0 = await client.elections.authStep0(processId, { certCode, codeVerifier })
+} else if (answer?.kind === 'error') {
+  certErrorKind(answer.code)   // 'sticky' | 'process' | 'retryable' | 'unknown'
+  answer.ref                   // the gateway's support reference (32 hex digits), when it sent one
+} else if (answer?.kind === 'mismatch') {
+  // The answer is not for a login this tab started: nothing to redeem, start again.
+} else if (unansweredCertAuth(processId)) {
+  // A login this tab started never came back: the gateway page likely failed to load.
+}
+```
+
+- **Return URL.** The gateway only returns voters to an origin on its allowlist, and to a page
+  at `/processes/<processId>` (a language prefix is allowed: `/ca/processes/<processId>`), with
+  no query. It refuses any other `returnUrl`, which must be an absolute `https` URL.
+- **`startCertAuth`** rejects when it cannot store the login: no `sessionStorage`, or no Web
+  Crypto (it needs a secure context). Each call uses a new random subdomain of `gatewayUrl`, so
+  the browser asks for the certificate again.
+- **`readCertReturn`** always strips the fragment (without a navigation) and deletes the stored
+  login, so a second call returns `null`: call it once per page load and keep the result. It
+  reads the login stored for the `processId` it is given, so use one certificate process per page.
+- **The code is single-use** and expires after five minutes. Step 0 answers 40802 (40029 on older
+  backends) for a used, expired or wrong code and for a contact that does not match, and the
+  code is spent either way: start again.
+- **Error codes.** `certErrorKind(code)` classifies a gateway error code:
+
+  | Kind | List | Meaning |
+  |---|---|---|
+  | `sticky` | `STICKY_CERT_ERRORS` | About the certificate or the voter (`no_certificate`, `expired`, `revoked`, `not_in_census`…). The same certificate gets the same answer; the browser may keep offering it until it is restarted |
+  | `process` | `PROCESS_CERT_ERRORS` | `process_not_open`, `not_cert_census`, `anonymous_unavailable`: no attempt helps. These codes are in `STICKY_CERT_ERRORS` too; `certErrorKind` reports `process` |
+  | `retryable` | `RETRYABLE_CERT_ERRORS` | `revocation_unavailable`, `internal`, `backend_unavailable`, `rate_limited`: try again later |
+  | `unknown` | — | A code the SDK does not know |
+
+- **`unansweredCertAuth(processId)`** is true once per login, on a later page load within 15
+  minutes of its start. Pass `{ restored: true }` from a `pageshow` event with `persisted` set.
+- **In-app browsers** (WhatsApp, Instagram, Gmail…) cannot present a certificate.
+  `inAppPlatform()` returns `'android'`, `'ios'`, `'other'`, or `null` in a regular browser.
+  `androidIntentUrl(pageUrl?)` returns the `intent://` link that opens the page in Android's
+  default browser. `detectCertificateBrowser(env)` is the user-agent check behind both.
+- **SSR.** Importing is safe on the server. Without a window `readCertReturn` returns `null`,
+  `unansweredCertAuth` returns `false`, `inAppPlatform` returns `null`, `startCertAuth` rejects
+  and `androidIntentUrl()` throws unless it is given a URL.
+- Also exported: `certAuthStorageKey(processId)` (the `sessionStorage` key,
+  `vocdoni.certAuth.<processId>`), `codeChallengeOf(codeVerifier)` (the PKCE S256 challenge), and
+  the types `StartCertAuthOptions`, `CertReturn`, `CertErrorKind`, `CertificateBrowser`, `BrowserEnv`.
 
 ### Anonymous census: blind signing
 
