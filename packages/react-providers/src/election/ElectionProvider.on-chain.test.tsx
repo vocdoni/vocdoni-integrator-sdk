@@ -1086,14 +1086,17 @@ describe('ElectionProvider — questions the voter is not eligible for', () => {
     expect(result.current.voteStatus).toEqual({ 'q-0': 'signed' })
   })
 
-  it('a voter outside the census reads no ineligible state', async () => {
+  it.each([undefined, 'not_in_census'])('a voter outside the census reads no ineligible state (%s)', async (reason) => {
     useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
     server.use(
       http.post('http://localhost/processes/:processId/check', () =>
         HttpResponse.json({
           belongsToProcess: false,
           weight: MOCK_WEIGHT_HEX,
-          questions: [q('q-0', UPSTREAM_A, { canVote: false }), q('q-1', UPSTREAM_B, { canVote: false })],
+          questions: [
+            q('q-0', UPSTREAM_A, { canVote: false, reason }),
+            q('q-1', UPSTREAM_B, { canVote: false, reason }),
+          ],
         }),
       ),
     )

@@ -138,8 +138,8 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * from the CSP check. `hasVoted` means on chain: an anonymous-census question confirmed
    * through `POST /votes/verify` reads `hasVoted: true` here even though the
    * backend reports `false`. A `canVote: false` question with reason `not_in_census` or
-   * `not_eligible` is `ineligible` in {@link voteStatus}. Empty until the voter is
-   * connected and the membership check resolves.
+   * `not_eligible` is `ineligible` in {@link voteStatus}, unless {@link isInCensus} is false:
+   * a voter outside the census has no entry there. Empty until the membership check resolves.
    */
   voterQuestions: ProcessQuestionStatus[]
   /**

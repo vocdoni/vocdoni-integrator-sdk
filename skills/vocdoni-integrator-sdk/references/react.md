@@ -168,7 +168,7 @@ const {
   voterQuestions,// ProcessQuestionStatus[] — per-question canVote/hasVoted/hasSigned/votableNow/reason (empty until connected);
                  //   hasVoted = on chain (an anonymous question verified via /votes/verify reads true);
                  //   canVote false with reason not_in_census/not_eligible = not this voter's question
-                 //   (its voteStatus reads 'ineligible'); canVote false with reason closed = the process
+                 //   (its voteStatus reads 'ineligible' while isInCensus); canVote false with reason closed = the process
                  //   is over; votableNow false = not votable right now (reason says why), skipped by
                  //   vote() and not read at connect. See "Voter check reasons"
   hasVoted,      // boolean — true once every question is on chain or ineligible, and at least one is on chain,
@@ -222,7 +222,7 @@ const {
                  //   |'unconfirmed'|'signed'|'ineligible'> — per-question progress of the current/last
                  //   vote() (already-voted → 'confirmed'); 'unconfirmed'/'signed'/'ineligible' also set
                  //   on connect ('ineligible' = the check's reason is not_in_census or not_eligible,
-                 //   before and after the end; see "Voter check reasons")
+                 //   before and after the end, for a voter in the census; see "Voter check reasons")
   voteIds,       // Record<questionId, string> — EVERY vote id (nullifier) the voter holds
   voteId,        // string | null — DEPRECATED: only ever one of them; read voteIds
   clearVoter,    // () => void — clears the auth session and vote state
@@ -297,7 +297,8 @@ census, on a question not already voted, pending or signed:
 | `canVote: true`, `zero_weight` | no entry | `zeroWeight` is true; `vote()` skips the question |
 | `canVote: true`, any other reason | no entry | `vote()` skips it (`droppedQuestions` / `NoOpenQuestionError`) |
 
-A question is the voter's to answer when `voterLoaded && voteStatus[id] !== 'ineligible'`.
+A voter outside the census (`isInCensus` false) gets no `ineligible` entry at all, so a question is
+the voter's to answer when `voterLoaded && isInCensus && voteStatus[id] !== 'ineligible'`.
 
 **`endedByServer`.** A check with any `canVote: false` + `closed` question means the process
 is over by the server's clock, which is the end date plus a one-minute grace, so it turns true
