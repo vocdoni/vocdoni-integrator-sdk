@@ -166,6 +166,18 @@ refused outright — a ranking fills the whole ballot, so rank per question inst
   at all, so it is structurally always `0` — call `questionReservesAbstain(question)` to
   decide whether an "Abstention" field is worth rendering.
 
+**Is the answer complete?** A UI that shows one question at a time has to decide by itself when
+the voter may move on or cast. `isQuestionAnswered(question, answer)` takes the form value as
+the form holds it, a `string` for single-choice and a `string[]` for multichoice, approval and
+ranked, and returns whether it is a complete answer. It does not check that the values are
+castable: the encoders still do.
+
+```ts
+import { isQuestionAnswered } from '@vocdoni/ballot'
+
+const canContinue = isQuestionAnswered(question, answers[step]) // e.g. '1', ['0', '2'], undefined
+```
+
 ## Decoding semantics
 
 `decodeResults` / `decodeQuestionResults` read the raw on-chain matrix, whose layout
@@ -410,6 +422,20 @@ export function blankChoice(question: { choices: Choice[] }): Choice | undefined
 // True when `selections` holds only blank choices' values. A blank vote is a real vote, so it
 // skips the `minChoices` check.
 export function isBlankSelection(question: { choices: Choice[] }, selections: number[]): boolean
+
+// Whether a form value is a complete answer: a value for single-choice, every position for
+// ranked, 1+ picks within `questionSelectionRange` or the blank alone for multichoice and
+// approval. Always false for budget, quadratic and unknown types. Values are not validated.
+export function isQuestionAnswered(
+  question: {
+    ballotProtocol?: BallotProtocol
+    type?: string
+    metadata?: Record<string, unknown>
+    typeSetup?: QuestionTypeSetup
+    choices: Choice[]
+  },
+  answer: string | string[] | undefined
+): boolean
 
 // The trailing run of blank choices (`start`, `size`); `ok` is false when a blank sits before
 // a non-blank choice. A blank group is K copies of the blank, one dense field each.

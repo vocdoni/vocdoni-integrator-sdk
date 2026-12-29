@@ -598,6 +598,35 @@ throws `PartialVoteError` (`succeeded` holds the named questions, `failed` the o
 a step-by-step UI should read `PartialVoteError.succeeded` (or `voteIds`) before deciding not to advance.
 Repeating the same call then throws `QuestionsAlreadyVotedError` and re-sends nothing: the retry must name the failed question (or drop `only`); a connect also re-sends it.
 
+**Is a question answered?** The form validates only the mounted fields, so a UI that mounts one
+question at a time and gates its own "Next" or "Vote" button decides by itself whether each answer
+is complete. Use `isQuestionAnswered(question, answer)` from `@vocdoni/ballot` (see
+[voting.md](voting.md)) on the form value, which is `''` until the voter touches the field. A
+locked question renders no fields and needs no answer, so check it first:
+
+```tsx
+const { fmethods } = useQuestionsForm()
+const { election, status, pendingVotes, voteStatus, voterQuestions } = useElection()
+// `step` is the index of the question on screen.
+const question = election?.questions[step]
+if (!question) return null
+const locked = lockedQuestionNotice(question.id, pendingVotes, voteStatus, {
+  questionStatus: question.status,
+  processStatus: status,
+  voted: voterQuestions?.some((q) => q.questionId === question.id && q.hasVoted),
+})
+const canContinue = Boolean(locked) || isQuestionAnswered(question, fmethods.watch(String(step)))
+```
+
+The multichoice, ranked and single-choice fields validate with the same rule. The fields accept
+three things it rejects, so `handleSubmit` can pass where `isQuestionAnswered` is `false`:
+
+- **Multichoice, empty answer** when `questionSelectionRange(question).min` is 0 (a pick-slot
+  question that reserves abstain and sets `typeSetup.minChoices: 0`).
+- **Approval, any selection of one or more choices**: below a minimum above 1, above the cap, or
+  the blank mixed with other picks.
+- **Budget and quadratic**: they render as radios and a pick passes.
+
 Known limit: on an anonymous census a question cast from
 another device reads `signed`, so `hasVoted` stays false on this one even after every
 question has been cast.
