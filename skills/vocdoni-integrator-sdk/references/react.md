@@ -48,7 +48,7 @@ import { ClientProvider, useClient } from '@vocdoni/react-providers'
 
 // Setup
 <ClientProvider
-  apiUrl="https://saas-api-lts.vocdoni.net"
+  apiUrl="https://api.vocdoni.io"
   authToken={() => myStore.getJwt()}  // optional; re-evaluated per request
 >
   ...
@@ -738,7 +738,7 @@ function VotingForm() {
 export function App() {
   return (
     <QueryClientProvider client={qc}>
-      <ClientProvider apiUrl="https://saas-api-lts.vocdoni.net">
+      <ClientProvider apiUrl="https://api.vocdoni.io">
         <ElectionProvider id="<processMongoId>">
           <VoterAuth />
           <VotingForm />

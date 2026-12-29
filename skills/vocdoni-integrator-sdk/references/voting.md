@@ -221,11 +221,12 @@ is this binary format **when `uniqueValues` is false** — the one with
 > `client.elections.create/update` rejects `typeSetup.uniqueChoices` on
 > `type: 'multichoice'` (as the API itself does) and throws on an unsatisfiable
 > `ballotProtocol`; `encodeQuestionBallot` refuses to encode a ballot for such a
-> question rather than casting a vote that will never count. The encoders also
+> question rather than casting a vote that can't count. The encoders also
 > check the ballot they *produce* (`assertEncodedBallot`): a field above
 > `maxValue` or a repeated value under `uniqueValues` throws instead of casting a
-> vote the chain accepts and never counts. To check a question you did not
-> create:
+> vote the chain rejects (plaintext: the relay job fails with `invalid vote: ...`)
+> or accepts and never counts (`secretUntilTheEnd`). To check a question you did
+> not create:
 >
 > ```ts
 > import { unsatisfiableQuestionReason } from '@vocdoni/ballot'
@@ -238,8 +239,10 @@ is this binary format **when `uniqueValues` is false** — the one with
 > for.** `unsatisfiableQuestionReason` asks "can *any* ballot count here?";
 > `uncastableChoicesReason` asks the narrower and more common "can every *published
 > choice* be recorded?". The second failure is nastier: the election runs, most votes
-> count, and the unreachable option quietly polls zero while `voteCount` keeps
-> rising. Two ways to get there, both only via a raw `ballotProtocol`:
+> count, and nobody can vote the unreachable option. A plaintext ballot for it is
+> rejected at submission (`invalid vote: ...`); on a `secretUntilTheEnd` question it
+> is counted in `voteCount` and dropped at tally, so the option quietly polls zero.
+> Two ways to get there, both only via a raw `ballotProtocol`:
 >
 > - **single-choice** — a `choice.value` above `maxValue`, or two choices sharing one
 >   value. Value-addressed, so the first addresses a column the protocol forbids and

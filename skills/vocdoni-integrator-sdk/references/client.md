@@ -16,7 +16,7 @@ pnpm add @vocdoni/api-client
 import { VocdoniApiClient } from '@vocdoni/api-client'
 
 const client = new VocdoniApiClient({
-  apiUrl: 'https://saas-api-lts.vocdoni.net',
+  apiUrl: 'https://api.vocdoni.io',
   // Optional — string or sync/async getter; resolved and attached as Bearer on every request
   authToken: () => myStore.getToken(),
   // Optional — string or sync/async getter; ?lang= selects the OTP language

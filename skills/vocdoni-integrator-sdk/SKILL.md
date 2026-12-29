@@ -5,7 +5,7 @@ description: Use this skill whenever working with the Vocdoni Integrator SDK pac
 
 # Vocdoni Integrator SDK
 
-A monorepo of TypeScript packages that replaces the `@vocdoni/sdk` with a SaaS-first approach. Everything goes through the Vocdoni SaaS API (saas-backend); the SDK never talks to the chain directly. The chain behind saas-backend is `vocdoni-sequencer` (the minimal single-node Vochain), which replaced the archived `vocdoni-node`. Production API: `https://saas-api-lts.vocdoni.net` (staging `saas-api-stg`, development `saas-api-dev`).
+A monorepo of TypeScript packages that replaces the `@vocdoni/sdk` with a SaaS-first approach. Everything goes through the Vocdoni SaaS API (saas-backend); the SDK never talks to the chain directly. The chain behind saas-backend is `vocdoni-sequencer` (the minimal single-node Vochain), which replaced the archived `vocdoni-node`. Production API: `https://api.vocdoni.io`; test against `https://api-try.vocdoni.io`.
 
 ## Packages at a glance
 
@@ -104,7 +104,7 @@ import { EphemeralSigner, VotingClient } from '@vocdoni/api-voting'
 
 const processId = '<process-mongo-id>'
 
-const client = new VocdoniApiClient({ apiUrl: 'https://saas-api-lts.vocdoni.net' })
+const client = new VocdoniApiClient({ apiUrl: 'https://api.vocdoni.io' })
 const voting = new VotingClient({ client })
 
 // 0. Public process read (published processes need no auth; drafts 404) — the

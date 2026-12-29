@@ -29,7 +29,7 @@ import { EphemeralSigner, VotingClient } from '@vocdoni/api-voting'
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 
-const API_URL = 'https://saas-api-lts.vocdoni.net'
+const API_URL = 'https://api.vocdoni.io'
 const PROCESS_ID = '<process-mongo-id>' // the SaaS process id (24-hex Mongo ObjectID)
 const VOTER = { memberNumber: '42' }
 
