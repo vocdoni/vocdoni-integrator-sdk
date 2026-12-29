@@ -293,3 +293,26 @@ export const deriveQuestionState = (
   if (question.status === 'PAUSED' && (question.results?.voteCount ?? 0) > 0) return 'paused'
   return 'toOpen'
 }
+
+/**
+ * True when every counted question carries the chain's final tally. A canceled question, or one the vote ended before
+ * it opened, has nothing to wait for; a question without `results` still counts, so a missing tally is not final.
+ * The epoch keeps the schedule out of {@link deriveQuestionState}: the device clock never decides it.
+ */
+export const resultsFinal = (process: VotingProcessResponse): boolean => {
+  const counted = process.questions.filter(
+    (question) =>
+      question.status !== 'CANCELED' &&
+      (question.results === undefined || deriveQuestionState(question, process, new Date(0)) !== 'notOpened'),
+  )
+  if (!counted.length) return true
+  return counted.every((question) => question.results?.finalResults === true)
+}
+
+/**
+ * Nothing will change any more: every question is over on the server (a terminal status, or its end recorded) and the
+ * results are final. The device clock never decides it: a device ahead of the server would read questions still paused
+ * as never opened, and stop polling too early.
+ */
+export const isSettledProcess = (process: VotingProcessResponse | null | undefined): boolean =>
+  !!process?.questions.length && process.questions.every(isOverQuestion) && resultsFinal(process)

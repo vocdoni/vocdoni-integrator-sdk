@@ -96,13 +96,16 @@ export {
   electionQueryKeys,
   useElection,
   useElectionAuth,
+  useElectionPolling,
   type ElectionAuthContextValue,
   type ElectionContextValue,
+  type ElectionPolling,
   type ElectionProviderBaseProps,
   type ElectionProviderProps,
   type ElectionQueryOptions,
   type ElectionResultsQueryOptions,
   type ElectionSignResult,
+  type UseElectionPollingOptions,
 } from '@vocdoni/react-providers'
 
 export {

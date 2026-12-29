@@ -31,6 +31,8 @@ The providers compose from the top down, each one exposing a matching hook:
 - **`ElectionProvider`** / `useElection` and **`ActionsProvider`** / `useActions` — a single
   election plus the actions (vote, etc.) available on it.
 - `useElectionAuth` — the voter-facing CSP auth session, provided by `ElectionProvider`.
+- `useElectionPolling` — the polling options for `ElectionProvider`: it polls while the vote
+  can still change and stops once it is settled.
 
 If you also want ready-made UI, use [`@vocdoni/react-components`](https://github.com/vocdoni/vocdoni-integrator-sdk/tree/main/packages/react-components), which
 re-exports everything here.

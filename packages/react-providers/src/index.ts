@@ -54,6 +54,12 @@ export {
 } from './election/use-election-auth'
 
 export {
+  useElectionPolling,
+  type ElectionPolling,
+  type UseElectionPollingOptions,
+} from './election/use-election-polling'
+
+export {
   ActionsProvider,
   useActions,
   type ActionsContextValue,
