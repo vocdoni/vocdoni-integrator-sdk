@@ -382,8 +382,8 @@ export class ElectionsClient {
 
   /**
    * Update a draft via `PUT /processes/{id}`, which replaces the whole draft: send
-   * `addOns` back on every update or they are cleared. Resolves to void (bare `200 OK`),
-   * so re-{@link get} for the updated shape. Fails with 409 once published.
+   * `addOns` and `initialStatus` back on every update or they are reset. Resolves to void
+   * (bare `200 OK`), so re-{@link get} for the updated shape. Fails with 409 once published.
    */
   async update(draftId: string, data: CreateVotingProcessRequest): Promise<void> {
     const body = normalizeVotingProcessRequest(data)

@@ -12,8 +12,14 @@ export {
   computeProcessStatus,
   questionsEndedAt,
   resolveEndDate,
+  deriveQuestionState,
+  deriveVoteState,
+  isQuestionByQuestion,
+  isTerminalQuestion,
   type ComputeProcessStatusOptions,
   type EndDates,
+  type QuestionState,
+  type VoteState,
 } from './election-status'
 export { ApiErrorCode } from '@vocdoni/api-types'
 export { VocdoniApiClient } from './client'

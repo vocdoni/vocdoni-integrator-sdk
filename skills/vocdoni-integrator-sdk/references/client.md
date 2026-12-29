@@ -384,6 +384,9 @@ const draftId = await client.elections.create({
   title: 'My election',
   // endDate is required; omit startDate to start immediately on publish.
   endDate: new Date(Date.now() + 2 * 3_600_000).toISOString(),
+  // initialStatus: 'PAUSED',  // publish every question paused, to open one by one with
+  //                           // status 'ready'. Default 'READY'. update() replaces it: omit it
+  //                           // and the draft is back to READY. Reads carry only 'PAUSED'.
   questions: [
     {
       title: 'Approve?',
@@ -497,7 +500,7 @@ await client.elections.validateCensus({ orgAddress, census: { authFields: ['memb
 
 // Drafts: update(id, draft) PUTs the same shape as create and resolves void
 // (re-get() for the stored shape; 409 once published). delete(id) removes it.
-// The PUT replaces the whole draft, `addOns` included: resend them on every update.
+// The PUT replaces the whole draft, `addOns` and `initialStatus` included: resend them on every update.
 // signInfo(id, { authToken }) → { consumed: [{ questionId, nullifier, … }] },
 // one entry per question the voter already cast.
 
@@ -748,6 +751,78 @@ const { addresses } = await client.auth.addresses()
 
 ---
 
+## Vote and question state
+
+Pure functions that derive what the statuses alone don't say. Both take a process
+as `client.elections.get` returns it; a raw wire `READY` is accepted and reads as `ONGOING`.
+
+```ts
+import {
+  deriveVoteState, deriveQuestionState, isQuestionByQuestion, isTerminalQuestion,
+  type VoteState, type QuestionState,
+} from '@vocdoni/api-client'
+
+deriveVoteState(process, now?: Date, remembered?: ReadonlySet<string>): VoteState
+// First match wins:
+// 'draft'    — not published
+// 'ready'    — published with no questions ('closed' after the scheduled end)
+// 'canceled' — every question is CANCELED
+// 'closed'   — every question is over (terminal status or an endedAt), or the scheduled
+//              end (resolveEndDate) has passed, whatever the stored statuses say
+// 'ready'    — before startDate
+// 'live'     — a question is open
+// 'paused'   — started and no question is open
+// A question-by-question vote differs from 'ready' down:
+// 'live'     — a question is open, or none is but one is already over (between questions)
+// 'paused'   — started, none open, and a PAUSED question was open before: one of
+//              `remembered` if any of those is paused, else any with votes
+// 'ready'    — otherwise: no question opened yet
+
+deriveQuestionState(question, process, now?: Date): QuestionState
+// First match wins:
+// 'canceled'  — status CANCELED
+// 'notOpened' — the vote seems to have ended before this question opened (see below)
+// 'closed'    — terminal status or an endedAt, or the process's scheduled end has passed
+// 'open'      — ONGOING (startDate is not checked)
+// 'paused'    — PAUSED with votes
+// 'toOpen'    — anything else; a PAUSED question with no votes cannot be told from one never opened
+
+isQuestionByQuestion(process): boolean   // process.initialStatus === 'PAUSED'; false for null/undefined
+isTerminalQuestion(question): boolean    // status is ENDED, RESULTS or CANCELED (raw READY is not)
+```
+
+`now` defaults to `new Date()`; pass server time to stay off the local clock.
+
+`notOpened` needs a question-by-question vote and a question with no votes
+(`results.voteCount`). The question is then `notOpened` when its stored status is still
+`PAUSED` past the scheduled end, or when the vote is over and it closed in the vote's last batch
+with at least one other question: ending a vote closes its questions about a block
+apart, so the batch is the latest `endedAt` plus every earlier one less than 25 s
+from the next. A question that closed alone is `closed`.
+
+Treat `notOpened` as a best guess, since the API keeps no opened-at time:
+
+- A question that was open but got no votes reads `notOpened` if it closed in the last
+  batch. So does one closed by hand within 25 s of another end (a canceled question
+  counts too), and it can turn from `closed` to `notOpened` once the vote is over.
+- A question never opened reads `closed` once the chain ends it on schedule and its
+  stored status syncs to `ENDED` or `RESULTS` (no `endedAt` is recorded then), or when a
+  resent transaction ends it more than 25 s from the rest of its batch.
+
+Use `deriveQuestionState` for question-by-question votes only. In an all-at-once vote a
+paused question with no votes reads `toOpen`, though it was open from the start.
+
+Vote counts come with `results`, which only the single read carries, so a list item
+looks as if nobody voted. Call `deriveQuestionState` on the single read: on a list
+item it never gives `paused`, and gives `notOpened` for questions that had votes. The
+single read also omits a question's `results` when its tally could not be read: then
+its votes are unknown, not zero, so read again before trusting the state.
+`deriveVoteState` works on list items, except that it reads a paused
+question-by-question vote as `ready` or `live` unless `remembered` holds the ids of
+the questions the caller paused.
+
+---
+
 ## Key types from @vocdoni/api-types
 
 ```ts
@@ -771,6 +846,9 @@ interface VotingProcessBase {
                                       // (and ignores an endedAt before startDate).
                                       // ABSENT does not mean "ran to schedule": also omitted while any
                                       // question is open or before a historical process is backfilled
+  initialStatus?: 'PAUSED'            // published with every question paused (question by question);
+                                      // absent for the default. Set at publish: later status changes
+                                      // don't move it
 }
 interface DraftVotingProcessResponse extends VotingProcessBase {
   published: false
