@@ -25,7 +25,8 @@
  *   format you get from client.elections.create({ type: 'multichoice' }).
  *   ⚠️ uniqueValues / typeSetup.uniqueChoices MUST be false here: uniqueness is
  *   checked against the raw 0/1 field values, so any dense ballot over more than
- *   two options repeats one and the chain discards it at tally — the election
+ *   two options repeats one. A plaintext election rejects it (the relay job fails
+ *   with `invalid vote: ...`); a secretUntilTheEnd one discards it at tally and
  *   reports zeros while voteCount keeps rising. encodeQuestionBallot throws for
  *   such a question instead of casting a vote that cannot count.
  *
@@ -69,7 +70,7 @@ import { encodeQuestionBallot } from '@vocdoni/ballot'
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 
-const API_URL = 'https://saas-api.vocdoni.net'
+const API_URL = 'https://api.vocdoni.io'
 const PROCESS_ID = '<process-mongo-id>' // the SaaS process id (24-hex Mongo ObjectID)
 const VOTER = { memberNumber: '42' } // fields required by election.census.authFields
 
@@ -195,8 +196,8 @@ for (const [i, status] of votable.entries()) {
   // produces the exact on-chain `choices` array — including abstain-padding for
   // the legacy pick-slot multichoice. It THROWS when the question's ballot config
   // can never be tallied (e.g. a dense multichoice created with uniqueChoices
-  // true), so the voter sees an error instead of casting a vote that is silently
-  // discarded during aggregation.
+  // true), so the voter sees an error instead of casting a vote the chain rejects
+  // (plaintext) or silently discards at tally (secretUntilTheEnd).
   const choices = encodeQuestionBallot(question, selections)
 
   const jobId = await voting.vote({
