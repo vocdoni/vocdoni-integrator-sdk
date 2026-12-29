@@ -457,10 +457,16 @@ const { participants } = await client.elections.participants(mongoId, {
 // voting is open. Walking later pages during the voting can repeat or skip a member as new
 // signatures reorder the list; pagination.totalItems is exact, and so is a re-read after the end.
 const refresh = async () => {
-  const { voters, pagination } = await client.elections.voters(mongoId, { page: 1, limit: 50 })
-  render(voters, pagination.totalItems) // your UI
+  try {
+    const { voters, pagination } = await client.elections.voters(mongoId, { page: 1, limit: 50 })
+    render(voters, pagination.totalItems) // your UI
+  } catch (err) {
+    // an anonymous census is never listed; 40915 and transient errors clear on a later poll
+    if (isApiError(err, ApiErrorCode.VotersListAnonymous)) clearInterval(timer)
+  }
 }
 const timer = setInterval(refresh, 10_000) // clearInterval(timer) once the process ended
+void refresh() // the first read, without waiting for the interval
 // In React, with react-query:
 //   useQuery({ queryKey: ['voters', mongoId], refetchInterval: 10_000,
 //     queryFn: () => client.elections.voters(mongoId, { page: 1 }) })
