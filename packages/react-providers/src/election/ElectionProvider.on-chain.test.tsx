@@ -1086,14 +1086,17 @@ describe('ElectionProvider — questions the voter is not eligible for', () => {
     expect(result.current.voteStatus).toEqual({ 'q-0': 'signed' })
   })
 
-  it('a voter outside the census reads no ineligible state', async () => {
+  it.each([undefined, 'not_in_census'])('a voter outside the census reads no ineligible state (%s)', async (reason) => {
     useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
     server.use(
       http.post('http://localhost/processes/:processId/check', () =>
         HttpResponse.json({
           belongsToProcess: false,
           weight: MOCK_WEIGHT_HEX,
-          questions: [q('q-0', UPSTREAM_A, { canVote: false }), q('q-1', UPSTREAM_B, { canVote: false })],
+          questions: [
+            q('q-0', UPSTREAM_A, { canVote: false, reason }),
+            q('q-1', UPSTREAM_B, { canVote: false, reason }),
+          ],
         }),
       ),
     )
@@ -3683,5 +3686,402 @@ describe('ElectionProvider — vote() with `only`', () => {
     expect(err.failed.map((f: { questionId: string }) => f.questionId)).toEqual(['q-1'])
     expect(result.current.voteId).toBeNull()
     expect(result.current.voteIds).toEqual({ 'q-0': NULLIFIER })
+  })
+})
+
+describe('ElectionProvider — voter check reasons, server end, zero weight and lifecycle', () => {
+  const FUTURE_END = '2099-01-01T00:00:00Z'
+  const NULLIFIER = '5a'.repeat(32)
+
+  // The process re-reads itself every few ms, so a changed end date reaches the provider.
+  function RefetchingWrapper({ children }: { children: React.ReactNode }) {
+    return (
+      <TestProvider>
+        <ElectionProvider id={mockProcess.id} queryOptions={{ refetchInterval: 20 }} voteOptions={{ jobTimeoutMs: 300, reconcile: { attempts: 3, intervalMs: 20 } }}>
+          {children}
+        </ElectionProvider>
+      </TestProvider>
+    )
+  }
+
+  /** Signs in without waiting for membership: for a check that fails. */
+  async function signIn(result: { current: ReturnType<typeof useVoter> }) {
+    await waitFor(() => expect(result.current.election).not.toBeNull())
+    await act(async () => {
+      await result.current.auth0({ memberNumber: '5' })
+    })
+    await act(async () => {
+      await result.current.auth1(['123456'])
+    })
+  }
+
+  /** The process is past its end by the server's clock: every question blocked as closed. */
+  const closedAll = () => [
+    q('q-0', UPSTREAM_A, { canVote: false, votableNow: false, reason: 'closed' }),
+    q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'closed' }),
+  ]
+
+  it('a running process the server reads as closed: no voteStatus, endedByServer, status ENDED, and vote() throws NoOpenQuestionError', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    mockCheck(closedAll)
+    mockSignInfo(() => [])
+    const { signCalls, batches } = mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+    expect(result.current.voteStatus).toEqual({})
+    expect(result.current.status).toBe('ENDED')
+
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect(err).not.toBeInstanceOf(NoEligibleQuestionError)
+    expect(signCalls.count).toBe(0)
+    expect(batches).toHaveLength(0)
+  })
+
+  it('closed on q-0 and not_eligible on q-1: only q-1 is ineligible', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { canVote: false, votableNow: false, reason: 'closed' }),
+      q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'not_eligible' }),
+    ])
+    mockSignInfo(() => [])
+    mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+    expect(result.current.voteStatus).toEqual({ 'q-1': 'ineligible' })
+  })
+
+  it('the end date in the past, q-0 canVote true and q-1 not_eligible: q-1 is ineligible and the process is not ended', async () => {
+    useTwoQuestions(false, ['READY', 'READY'])
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B, { canVote: false, reason: 'not_eligible' })])
+    mockSignInfo(() => [])
+    mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    expect(result.current.voteStatus).toEqual({ 'q-1': 'ineligible' })
+    expect(result.current.endedByServer).toBe(false)
+    expect(result.current.status).toBe('ONGOING')
+  })
+
+  it('not_eligible on every question, end two minutes ahead: every question is ineligible', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], new Date(Date.now() + 2 * 60_000).toISOString())
+    mockCheck(() => [q('q-0', UPSTREAM_A, { canVote: false, reason: 'not_eligible' }), q('q-1', UPSTREAM_B, { canVote: false, reason: 'not_eligible' })])
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    expect(result.current.voteStatus).toEqual({ 'q-0': 'ineligible', 'q-1': 'ineligible' })
+  })
+
+  it('an unknown reason with canVote false follows the legacy rule: not ineligible after the end date, ineligible while running', async () => {
+    useTwoQuestions(false, ['READY', 'READY'])
+    mockCheck(() => [q('q-0', UPSTREAM_A, { canVote: false, reason: 'some_future_reason' }), q('q-1', UPSTREAM_B, { canVote: false, reason: 'some_future_reason' })])
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    expect(result.current.voteStatus).toEqual({})
+  })
+
+  it('an unknown reason with canVote false while running: ineligible when another question reads canVote true', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B, { canVote: false, reason: 'some_future_reason' })])
+    mockSignInfo(() => [])
+    mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    expect(result.current.voteStatus).toEqual({ 'q-1': 'ineligible' })
+  })
+
+  it('after the server ended the process, clearVoter keeps endedByServer and status', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    mockCheck(closedAll)
+    mockSignInfo(() => [])
+    mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+
+    act(() => result.current.clearVoter())
+    expect(result.current.endedByServer).toBe(true)
+    expect(result.current.status).toBe('ENDED')
+  })
+
+  it('after the server ended the process, a check that reads canVote true and refreshVoter() release it', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    let ended = true
+    mockCheck(() => (ended ? closedAll() : [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)]))
+    mockSignInfo(() => [])
+    mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+
+    ended = false
+    act(() => result.current.refreshVoter())
+    await waitFor(() => expect(result.current.endedByServer).toBe(false))
+    expect(result.current.status).toBe('ONGOING')
+  })
+
+  it('after the server ended the process, a new end date drops endedByServer', async () => {
+    let endDate = FUTURE_END
+    server.use(
+      http.get('http://localhost/processes/:id', ({ params }) =>
+        HttpResponse.json({
+          ...mockProcess,
+          id: params.id as string,
+          endDate,
+          questions: [
+            { ...mockProcess.questions[0], id: 'q-0', upstreamId: UPSTREAM_A, status: 'READY' },
+            { ...mockProcess.questions[0], id: 'q-1', upstreamId: UPSTREAM_B, status: 'READY' },
+          ],
+        }),
+      ),
+    )
+    mockSignInfo(() => [])
+    mockSignAndRelay()
+    let ended = true
+    mockCheck(() => (ended ? closedAll() : [q('q-0', UPSTREAM_A, { canVote: false, reason: 'not_eligible' }), q('q-1', UPSTREAM_B, { canVote: false, reason: 'not_eligible' })]))
+
+    const { result } = renderHook(useVoter, { wrapper: RefetchingWrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+
+    ended = false
+    endDate = '2099-06-01T00:00:00Z'
+    await waitFor(() => expect(result.current.endedByServer).toBe(false))
+  })
+
+  it('canVote false with no reason, past the end date: not ended by the server', async () => {
+    useTwoQuestions(false, ['READY', 'READY'])
+    mockCheck(() => [q('q-0', UPSTREAM_A, { canVote: false }), q('q-1', UPSTREAM_B, { canVote: false })])
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    expect(result.current.endedByServer).toBe(false)
+    expect(result.current.status).toBe('ONGOING')
+  })
+
+  it('zero_weight with canVote true: zeroWeight is true with no voteStatus, and false after clearVoter', async () => {
+    useTwoQuestions(false, ['READY', 'READY'], FUTURE_END)
+    mockCheck(() => [q('q-0', UPSTREAM_A, { reason: 'zero_weight' }), q('q-1', UPSTREAM_B)])
+    mockSignInfo(() => [])
+    mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    expect(result.current.zeroWeight).toBe(true)
+    expect(result.current.voteStatus).toEqual({})
+
+    act(() => result.current.clearVoter())
+    expect(result.current.zeroWeight).toBe(false)
+  })
+
+  it('voterLoaded is false until the check on connect is applied, and voterError is null', async () => {
+    useTwoQuestions(false, ['READY', 'READY'])
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)])
+
+    const { result } = renderHook(useVoter, { wrapper })
+    expect(result.current.voterLoaded).toBe(false)
+    await connect(result)
+    expect(result.current.voterLoaded).toBe(true)
+    expect(result.current.voterError).toBeNull()
+  })
+
+  it('a failing check on connect sets voterError with its status; refreshVoter() clears it once the check works', async () => {
+    useTwoQuestions(false, ['READY', 'READY'])
+    let fail = true
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)], () => fail)
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await signIn(result)
+    await waitFor(() => expect(result.current.voterError).not.toBeNull())
+    expect(result.current.voterError).toBeInstanceOf(VocdoniApiError)
+    expect((result.current.voterError as VocdoniApiError).status).toBe(500)
+    expect(result.current.voterLoaded).toBe(false)
+
+    fail = false
+    act(() => result.current.refreshVoter())
+    await waitFor(() => expect(result.current.voterError).toBeNull())
+    expect(result.current.voterLoaded).toBe(true)
+    expect(result.current.isInCensus).toBe(true)
+  })
+
+  it('a failed refresh after a success keeps voterQuestions and sets voterError', async () => {
+    useTwoQuestions(false, ['READY', 'READY'])
+    let fail = false
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)], () => fail)
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    const questions = result.current.voterQuestions
+    expect(questions).toHaveLength(2)
+
+    fail = true
+    act(() => result.current.refreshVoter())
+    await waitFor(() => expect(result.current.voterError).not.toBeNull())
+    expect(result.current.voterQuestions).toBe(questions)
+    expect(result.current.voterLoaded).toBe(true)
+  })
+
+  it('a session opened after the end with q-0 on chain and q-1 not_eligible: hasVoted is true', async () => {
+    useTwoQuestions(false, ['ENDED', 'ENDED'])
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { canVote: false, hasVoted: true, votableNow: false, reason: 'closed' }),
+      q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'not_eligible' }),
+    ])
+    mockSignInfo(() => [])
+    mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    expect(result.current.hasVoted).toBe(true)
+  })
+
+  it('with the server end and a stored pending tx for the voter, the tx stays in the store and is not re-sent', async () => {
+    useTwoQuestions(false, ['ONGOING', 'ONGOING'], FUTURE_END)
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { canVote: false, hasSigned: true, votableNow: false, reason: 'closed' }),
+      q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'closed' }),
+    ])
+    mockSignInfo(() => [{ questionId: 'q-0', nullifier: NULLIFIER }])
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    const { batches } = mockSignAndRelay(() => 'pending')
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+    await act(() => sleep(50))
+    expect(listPendingVotes(UPSTREAM_A)).toHaveLength(1)
+    expect(batches).toEqual([])
+    expect(result.current.voteStatus['q-0']).not.toBe('submitting')
+    expect(result.current.voteStatus['q-0']).not.toBe('confirming')
+  })
+
+  it('a re-send in flight when refreshVoter() reads the server end: once the job settles, the question is not stuck', async () => {
+    useTwoQuestions(false, ['ONGOING', 'ONGOING'], FUTURE_END)
+    // A pending job must stay in flight past the test's waits; the default 300 ms would fail it first.
+    const LongJobWrapper = ({ children }: { children: React.ReactNode }) => (
+      <TestProvider>
+        <ElectionProvider id={mockProcess.id} voteOptions={{ jobTimeoutMs: 60_000, reconcile: { attempts: 3, intervalMs: 20 } }}>
+          {children}
+        </ElectionProvider>
+      </TestProvider>
+    )
+    let ended = false
+    mockCheck(() => (ended ? closedAll() : [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)]))
+    mockSignInfo(() => [{ questionId: 'q-0', nullifier: NULLIFIER }])
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    let settle = false
+    const { batches } = mockSignAndRelay(() => (settle ? jobOf(['failed']) : 'pending'))
+
+    const { result } = renderHook(useVoter, { wrapper: LongJobWrapper })
+    await connect(result)
+    await waitFor(() => expect(['submitting', 'confirming']).toContain(result.current.voteStatus['q-0']))
+    expect(batches).toHaveLength(1)
+
+    ended = true
+    act(() => result.current.refreshVoter())
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+
+    settle = true
+    await waitFor(() => expect(result.current.voting).toBe(false))
+    expect(result.current.voteStatus['q-0']).not.toBe('submitting')
+    expect(result.current.voteStatus['q-0']).not.toBe('confirming')
+  })
+
+  it('a check applied inside vote() sets the server end, and the latch flip settles', async () => {
+    useTwoQuestions(false, ['ONGOING', 'ONGOING'], FUTURE_END)
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)])
+    mockSignInfo(() => [])
+    mockSignAndRelay()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    expect(result.current.endedByServer).toBe(false)
+
+    // The process closes between the connect check and the cast's own check.
+    const calls = mockCheck(closedAll)
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+    expect(result.current.status).toBe('ENDED')
+
+    await act(() => sleep(50))
+    const settled = calls.count
+    await act(() => sleep(100))
+    expect(calls.count).toBe(settled)
+  })
+
+  it('re-identifying on an auth-only census starts from no voter state: a 401 check after a zero-weight one reads not loaded', async () => {
+    server.use(
+      http.get('http://localhost/processes/:id', ({ params }) =>
+        HttpResponse.json({
+          ...mockProcess,
+          id: params.id as string,
+          endDate: FUTURE_END,
+          census: { ...mockProcess.census, twoFaFields: [] },
+          questions: [
+            { ...mockProcess.questions[0], id: 'q-0', upstreamId: UPSTREAM_A, status: 'ONGOING' },
+            { ...mockProcess.questions[0], id: 'q-1', upstreamId: UPSTREAM_B, status: 'ONGOING' },
+          ],
+        }),
+      ),
+    )
+    let tokens = 0
+    server.use(
+      http.post('http://localhost/processes/:processId/auth/0', () => HttpResponse.json({ authToken: `tok-${++tokens}` })),
+    )
+    // tok-1: zero weight; tok-2: refused; tok-3: held until released.
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let hold = false
+    server.use(
+      http.post('http://localhost/processes/:processId/check', async ({ request }) => {
+        const { authToken } = (await request.json()) as { authToken: string }
+        if (authToken === 'tok-2') return HttpResponse.json({ error: 'refused' }, { status: 401 })
+        if (authToken === 'tok-3' && hold) await held
+        return HttpResponse.json({
+          belongsToProcess: true,
+          weight: MOCK_WEIGHT_HEX,
+          questions: [q('q-0', UPSTREAM_A, { reason: 'zero_weight' }), q('q-1', UPSTREAM_B)],
+        })
+      }),
+    )
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await waitFor(() => expect(result.current.election).not.toBeNull())
+    await act(async () => {
+      await result.current.auth0({ memberNumber: '5' })
+    })
+    await waitFor(() => expect(result.current.zeroWeight).toBe(true))
+    expect(result.current.voterLoaded).toBe(true)
+
+    await act(async () => {
+      await result.current.auth0({ memberNumber: '5' })
+    })
+    await waitFor(() => expect(result.current.voterError).not.toBeNull())
+    expect((result.current.voterError as VocdoniApiError).status).toBe(401)
+    expect(result.current.voterLoaded).toBe(false)
+    expect(result.current.zeroWeight).toBe(false)
+
+    hold = true
+    await act(async () => {
+      await result.current.auth0({ memberNumber: '5' })
+    })
+    await act(() => sleep(50))
+    expect(result.current.voterError).toBeNull()
+    expect(result.current.voterLoaded).toBe(false)
+    expect(result.current.zeroWeight).toBe(false)
+
+    release()
+    await waitFor(() => expect(result.current.voterLoaded).toBe(true))
+    expect(result.current.zeroWeight).toBe(true)
   })
 })

@@ -51,6 +51,14 @@ import {
   type ElectionAuthContextValue,
 } from './use-election-auth'
 import { useProcessStatus } from './use-process-status'
+import {
+  isIneligibleQuestion,
+  isZeroWeight,
+  serverEndKey,
+  serverEndOf,
+  withServerEnd,
+  type ServerEnd,
+} from './voter-check'
 
 /**
  * Query keys the election provider reads through. Exported so consumers can
@@ -72,7 +80,7 @@ export const electionQueryKeys = {
  * - `signed`: the CSP authorized the vote of an anonymous census, and this tab
  *   cannot confirm it on chain (no stored nullifier).
  * Neither can be voted again.
- * - `ineligible`: `canVote` false, so never signed. Set on connect.
+ * - `ineligible`: `canVote` false for an eligibility reason, so never signed. Set on connect.
  */
 export type QuestionVoteStatus =
   | 'signing'
@@ -108,7 +116,7 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
   /**
    * Derived process status from all question statuses. A process whose
    * `startDate` is still ahead reads as `UPCOMING` and flips to `ONGOING` by
-   * itself at the start, without a refetch.
+   * itself at the start. It reads `ENDED` while {@link endedByServer} holds.
    */
   status: QuestionStatus | null
   /** Vochain chain id the process's votes are signed against. */
@@ -129,17 +137,34 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * Per-question voter state (`canVote`/`hasVoted`/`hasSigned`/`votableNow`/`reason`)
    * from the CSP check. `hasVoted` means on chain: an anonymous-census question confirmed
    * through `POST /votes/verify` reads `hasVoted: true` here even though the
-   * backend reports `false`. A `canVote: false` question is `ineligible` in
-   * {@link voteStatus} while the process runs. Empty until the voter is
-   * connected and the membership check resolves.
+   * backend reports `false`. A `canVote: false` question with reason `not_in_census` or
+   * `not_eligible` is `ineligible` in {@link voteStatus}, unless {@link isInCensus} is false:
+   * a voter outside the census has no entry there. Empty until the membership check resolves.
    */
   voterQuestions: ProcessQuestionStatus[]
   /**
    * true once every question is on chain or ineligible, and at least one is on chain.
-   * After the process ends the check no longer tells an ineligible question from an
-   * unvoted one, so a session opened after the end reads false for such a voter.
+   * On a backend without reasons, the check cannot tell an ineligible question from an
+   * unvoted one after the end, so a session opened then reads false for such a voter.
    */
   hasVoted: boolean
+  /**
+   * The voter check said the process is past its end by the server's clock. Kept across
+   * {@link clearVoter} for this process and end date; a changed end date or a check that
+   * reads a question `canVote` drops it.
+   */
+  endedByServer: boolean
+  /** The last check reports the voter's census weight as zero (`reason: 'zero_weight'`). False once the process ended. */
+  zeroWeight: boolean
+  /** A voter check has been applied for this session. False until then, and after {@link clearVoter}. */
+  voterLoaded: boolean
+  /**
+   * Why the last voter check the provider ran by itself failed (a `VocdoniApiError` keeps
+   * its status); one inside {@link vote} throws instead. Null after any check succeeds.
+   */
+  voterError: Error | null
+  /** Runs the voter check again and applies it, re-sending stored txs as on connect. No-op when disconnected. */
+  refreshVoter(): void
   /**
    * Questions whose signed tx is stored in this tab but not on chain yet,
    * keyed by question id. They are re-sent (the same tx, no new CSP signature)
@@ -445,6 +470,10 @@ interface VoterState {
   unverified: boolean
   /** Open questions the check reads, or a sign refusal names, as not votable now, with the reason. */
   notVotable: Record<string, { reason?: ProcessQuestionStatus['reason'] | SignRefusal['reason'] }>
+  serverEnd: ServerEnd
+  /** The process and end date `serverEnd` was read against (see {@link serverEndKey}). */
+  endKey: string | null
+  zeroWeight: boolean
 }
 
 /** One envelope of a relay: a fresh tx, or a stored one re-sent. */
@@ -462,7 +491,7 @@ interface RelayItem {
  * - an own entry with its tx → pending (re-send it);
  * - signed, nothing of ours stored → `unconfirmed` (plain census: the backend
  *   checked the chain) or `signed` (anonymous: it cannot);
- * - not signed, `canVote` false while the process runs → ineligible (never signed);
+ * - not signed, `canVote` false for an eligibility reason (see `isIneligibleQuestion`) → ineligible (never signed);
  * - not signed → open (`votableNow` false: also listed in `notVotable`, which `vote()` skips).
  * An entry is the voter's own only when its owner is this session's, the CSP
  * signed the question, and (plain census) its nullifier is the one sign-info
@@ -539,7 +568,7 @@ async function resolveVoterState(
       states[question.id] = 'pending'
     } else if (q?.hasSigned) {
       states[question.id] = anonymous ? 'signed' : 'unconfirmed'
-    } else if (checked.belongsToProcess && q?.canVote === false && (someEligible || running)) {
+    } else if (checked.belongsToProcess && q && isIneligibleQuestion(q, someEligible || running)) {
       // Not in the eligibility subset: the CSP would refuse the whole batch.
       states[question.id] = 'ineligible'
     } else {
@@ -548,7 +577,17 @@ async function resolveVoterState(
       if (q?.votableNow === false) notVotable[question.id] = { reason: q.reason }
     }
   }
-  return { checked, states, own, consumed, unverified, notVotable }
+  return {
+    checked,
+    states,
+    own,
+    consumed,
+    unverified,
+    notVotable,
+    serverEnd: serverEndOf(checked),
+    endKey: serverEndKey(election),
+    zeroWeight: isZeroWeight(checked),
+  }
 }
 
 /**
@@ -686,7 +725,10 @@ export function ElectionProvider({
     return (override || explorerBaseUrl(chainId)) ?? null
   }, [explorerOverride, chainId])
 
-  const status = useProcessStatus(election)
+  const wireStatus = useProcessStatus(election)
+  const [endedKey, setEndedKey] = useState<string | null>(null)
+  const endedByServer = !!endedKey && endedKey === serverEndKey(election)
+  const status = withServerEnd(wireStatus, endedByServer)
   // The CSP authorises a batch as a unit and refuses it whole if any question
   // in it is not open or not eligible, so only those are ever signed or relayed.
   // `status` folds in the start date: live questions before it read UPCOMING.
@@ -703,6 +745,9 @@ export function ElectionProvider({
   const [voterQuestions, setVoterQuestions] = useState<ProcessQuestionStatus[]>([])
   const [pendingVotes, setPendingVotes] = useState<Record<string, true>>({})
   const [droppedQuestions, setDroppedQuestions] = useState<DroppedQuestion[]>([])
+  const [zeroWeight, setZeroWeight] = useState(false)
+  const [voterLoaded, setVoterLoaded] = useState(false)
+  const [voterError, setVoterError] = useState<Error | null>(null)
 
   // Hard-guards overlapping relays — a vote() call, or the re-send on connect.
   // A second vote() while the first is still relaying would re-sign the same
@@ -712,6 +757,8 @@ export function ElectionProvider({
   // Questions this session's relay confirmed, for the session they were cast in.
   // A voter-state snapshot fetched before the relay landed must not downgrade them.
   const relayConfirmedRef = useRef<{ scope: string; ids: Set<string> }>({ scope: '', ids: new Set() })
+  // The session scope whose voter check outcome (loaded, error, zero weight) is shown.
+  const voterScopeRef = useRef('')
   // Set when the connect effect skipped its re-send because a relay was in flight.
   // The relay's settle then re-runs the effect once, so those txs are re-sent.
   const resyncRef = useRef(false)
@@ -733,6 +780,11 @@ export function ElectionProvider({
     const states = { ...vs.states }
     for (const id of relayConfirmedRef.current.ids) states[id] = 'confirmed'
     for (const [id, st] of Object.entries(states)) if (st === 'ineligible') shownIneligibleRef.current.add(id)
+    if (vs.serverEnd === 'ended') setEndedKey(vs.endKey)
+    else if (vs.serverEnd === 'open') setEndedKey(null)
+    setZeroWeight(vs.zeroWeight)
+    setVoterLoaded(true)
+    setVoterError(null)
     setIsInCensus(checked.belongsToProcess)
     setVoterQuestions(
       checked.questions.map((q) => (states[q.questionId] === 'confirmed' && !q.hasVoted ? { ...q, hasVoted: true } : q)),
@@ -1015,12 +1067,13 @@ export function ElectionProvider({
     )
 
   // A process that is over can never take its stored txs: drop them, whoever owns them.
+  // Reads the wire status: a server end is only a latch, and must not delete a tx.
   useEffect(() => {
-    if (!election || !(status === 'ENDED' || status === 'RESULTS' || status === 'CANCELED')) return
+    if (!election || !(wireStatus === 'ENDED' || wireStatus === 'RESULTS' || wireStatus === 'CANCELED')) return
     for (const question of election.questions) {
       if (question.upstreamId) clearPendingVotes(question.upstreamId)
     }
-  }, [election, status])
+  }, [election, wireStatus])
 
   // Resolve the voter's state once the session is connected: membership,
   // per-question state, the vote ids of what is on chain. Then re-send the
@@ -1028,10 +1081,18 @@ export function ElectionProvider({
   // signing. The disconnect branch also resets the vote state, so clearing the
   // session from useElectionAuth() propagates here.
   useEffect(() => {
-    const key = `${session.connected}|${session.authToken}|${session.owner}|${election?.id}|${status}`
+    // Keyed on the wire status: a server end alone must not cancel a relay in flight.
+    const key = `${session.connected}|${session.authToken}|${session.owner}|${election?.id}|${wireStatus}`
     connectKeyRef.current = key
     const scope = `${session.connected}|${session.authToken}|${session.owner}|${election?.id}`
     if (relayConfirmedRef.current.scope !== scope) relayConfirmedRef.current = { scope, ids: new Set() }
+    // An auth-only census changes the token without a disconnect: a new session starts unloaded.
+    if (voterScopeRef.current !== scope) {
+      voterScopeRef.current = scope
+      setZeroWeight(false)
+      setVoterLoaded(false)
+      setVoterError(null)
+    }
     if (!session.connected || !election) {
       setIsInCensus(false)
       setVoterQuestions([])
@@ -1041,6 +1102,9 @@ export function ElectionProvider({
       setVoteStatus({})
       setPendingVotes({})
       setDroppedQuestions([])
+      setZeroWeight(false)
+      setVoterLoaded(false)
+      setVoterError(null)
       shownIneligibleRef.current.clear()
       stateScopeRef.current = ''
       return
@@ -1058,7 +1122,8 @@ export function ElectionProvider({
         stateScopeRef.current = scope
 
         const items = pendingItems(vs)
-        if (items.length === 0 || status !== 'ONGOING') return
+        // A server end means the process is over: the render's status does not know yet.
+        if (vs.serverEnd === 'ended' || items.length === 0 || status !== 'ONGOING') return
         // Skipped when a vote() (or the other StrictMode run) already relays.
         if (castInFlightRef.current) {
           resyncRef.current = true
@@ -1081,14 +1146,15 @@ export function ElectionProvider({
           setVoting(false)
         }
       })
-      .catch(() => {
-        // ineligible / network error — leave membership as not-in-census
+      .catch((err) => {
+        // Keeps the last applied state; voterError carries the reason.
+        if (!cancelled) setVoterError(err instanceof Error ? err : new Error(String(err)))
       })
     return () => {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.authToken, session.owner, election?.id, status, questionStatuses, resync])
+  }, [session.authToken, session.owner, election?.id, status, wireStatus, questionStatuses, resync])
 
   const castVotes = useCallback(
     async (encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteCallOptions): Promise<string> => {
@@ -1504,10 +1570,15 @@ export function ElectionProvider({
     setVoterQuestions([])
     setPendingVotes({})
     setDroppedQuestions([])
+    setZeroWeight(false)
+    setVoterLoaded(false)
+    setVoterError(null)
     shownIneligibleRef.current.clear()
     stateScopeRef.current = ''
     session.clear()
   }, [session])
+
+  const refreshVoter = useCallback(() => setResync((n) => n + 1), [])
 
   const isAbleToVote =
     session.connected &&
@@ -1546,6 +1617,11 @@ export function ElectionProvider({
       isInCensus,
       voterQuestions,
       hasVoted,
+      endedByServer,
+      zeroWeight,
+      voterLoaded,
+      voterError,
+      refreshVoter,
       pendingVotes,
       droppedQuestions,
       vote,
@@ -1556,7 +1632,7 @@ export function ElectionProvider({
       isAbleToVote,
       clearVoter,
     }),
-    [election, status, chainId, explorer, results, loading, error, session, isInCensus, voterQuestions, hasVoted, pendingVotes, droppedQuestions, vote, voting, voteStatus, voteIds, voteId, isAbleToVote, clearVoter],
+    [election, status, chainId, explorer, results, loading, error, session, isInCensus, voterQuestions, hasVoted, endedByServer, zeroWeight, voterLoaded, voterError, refreshVoter, pendingVotes, droppedQuestions, vote, voting, voteStatus, voteIds, voteId, isAbleToVote, clearVoter],
   )
 
   return (
