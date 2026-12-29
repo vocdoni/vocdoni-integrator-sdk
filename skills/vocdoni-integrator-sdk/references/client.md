@@ -821,6 +821,28 @@ its votes are unknown, not zero, so read again before trusting the state.
 question-by-question vote as `ready` or `live` unless `remembered` holds the ids of
 the questions the caller paused.
 
+### Settlement
+
+```ts
+import { resultsFinal, isSettledProcess } from '@vocdoni/api-client'
+
+resultsFinal(process): boolean       // every question that is not CANCELED has results.finalResults === true
+isSettledProcess(process): boolean   // every question is over and resultsFinal(process);
+                                     // false for null/undefined or a process with no questions
+```
+
+A settled process will not change any more, so it is the point to stop polling. A
+question is over with a terminal status or an `endedAt`. Neither function takes a `now`: the
+scheduled end is ignored, so a device clock ahead of the server cannot settle a vote early.
+
+`resultsFinal` skips `CANCELED` questions only, and is true when no other is left. A
+question the vote ended before it opened is not skipped: the chain finalises it too, a block
+or more after it ends.
+
+A question without `results` is not final. Only the single read carries `results`,
+so call both on the single read: a list item reads as not settled unless every question is
+`CANCELED`.
+
 ---
 
 ## Key types from @vocdoni/api-types

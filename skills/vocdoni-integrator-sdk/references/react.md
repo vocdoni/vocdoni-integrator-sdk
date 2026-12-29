@@ -136,6 +136,10 @@ import { ElectionProvider, useElection } from '@vocdoni/react-providers'
 // back). Defaults to the explorer of the process's own chainId, so pass it only to override that.
 <ElectionProvider id="<processMongoId>" explorerUrl="https://explorer.example">...</ElectionProvider>
 
+// Or let useElectionPolling decide when to poll and when to stop (see "useElectionPolling" below).
+const { endPassed, ...polling } = useElectionPolling({ id: '<processMongoId>' })
+<ElectionProvider id="<processMongoId>" {...polling}>...</ElectionProvider>
+
 const {
   // data
   election,      // VotingProcessResponse | null — full process with questions[]
@@ -235,6 +239,80 @@ keeps each confirmed nullifier in the tab's `sessionStorage` and re-verifies it
 on connect (`client.elections.verifyVotes`), so a reload of the same tab
 recovers `hasVoted` and `voteIds`. A new tab or device has nothing to verify:
 the question reads `signed` (authorized, not confirmable from here).
+
+### useElectionPolling
+
+Returns the `queryOptions` and `resultsQueryOptions` that make `ElectionProvider` poll while
+the vote can still change and stop once nothing is left to read: the vote is settled
+(`isSettledProcess`, see `references/client.md`) and every question's stored status is
+terminal (`ENDED`, `RESULTS` or `CANCELED`). One read can carry a question's `endedAt` and
+final results while its status still lags, so settlement alone does not stop it. Call it
+above the provider, under the same `QueryClientProvider`, with the `id` and `election` the
+provider gets. It also returns `endPassed`, which is not a provider prop: take it out
+before spreading the rest.
+
+```tsx
+import { ElectionProvider, useElectionPolling } from '@vocdoni/react-providers'
+
+const { endPassed, ...polling } = useElectionPolling({ id, election })
+
+<ElectionProvider id={id} election={election} {...polling}>...</ElectionProvider>
+
+// With options of your own, merge them: a `queryOptions` prop replaces the hook's.
+<ElectionProvider
+  id={id}
+  election={election}
+  {...polling}
+  queryOptions={{ ...polling.queryOptions, staleTime: 30_000 }}
+>...</ElectionProvider>
+```
+
+The process read is polled at the first interval that applies:
+
+| When | Option | Default |
+| --- | --- | --- |
+| The vote is settled and every question's status is terminal | none: polling stops | |
+| From the scheduled end until `endWindowMs` (120 000 ms) later | `endPollMs` | 5 000 ms |
+| A question-by-question vote has started and is `ready`, `live` or `paused` | `questionByQuestionPollMs` | 10 000 ms |
+| Otherwise | `pollMs` | 30 000 ms |
+
+It is also read once just after the scheduled end, and on window focus and on reconnect for
+as long as it is polled. A hidden tab does not poll.
+
+Other options:
+
+- `id`, `election`: the election to poll. `id` falls back to `election.id`; `election` is
+  read until the cache holds the process.
+- `jitter` (default `0.2`): each mounted hook draws a factor once, between `1 - jitter`
+  and `1 + jitter`, and multiplies every interval by it, so the tabs of a room do not poll
+  together. Clamped to 0..0.9; a non-finite value means the default.
+- `pollResults` (default `false`): poll the results read at the same cadence. Without it
+  the results read is fetched on mount and refetched only when the polling stops (below).
+  Set it when rendering `<ElectionResults />` live; `election.questions[].results` on the
+  process read is live without it.
+- `serverNow`: the server's clock (ms epoch), for a device whose clock is off. Ignored
+  while the device clock is within `clockToleranceMs` (default 120 000 ms) of it. Pass a
+  reading taken when the hook mounts: the age of an older one, such as a timestamp from
+  the initial page reused after client-side navigation, counts as clock error once it is
+  past `clockToleranceMs`, and delays the fast poll and the read at the scheduled end.
+
+The results read is fetched once more when the polling stops while the hook is mounted,
+with or without `pollResults`, so the final tally replaces the live one. A results read
+that fails from then on is retried every `pollMs`, and on window focus and on reconnect,
+until it succeeds.
+
+`endPassed` is true once the scheduled end held by the process read has passed, on the
+clock corrected by `serverNow`. It turns true at that instant without waiting for a read,
+is already true when the hook mounts after the end, and goes back to false if the end is
+moved later. It is false on the server and while hydrating. Use it to close the ballot on
+time, before a read says the vote ended.
+
+Settlement comes from the process read alone: its statuses, `endedAt` times and
+`results.finalResults`. A wrong device clock, or a wrong `serverNow`, shifts the cadence
+and the read at the scheduled end, and can make `endPassed` wrong, but cannot stop the
+polling early: `endPassed` never decides settlement. A question
+that is not `CANCELED` and has no `results` is not final, so the vote keeps polling until
+the read carries them.
 
 ### Verified vote status and the pending-vote store
 
