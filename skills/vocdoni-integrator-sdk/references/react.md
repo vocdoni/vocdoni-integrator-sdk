@@ -351,6 +351,46 @@ useEffect(() => {
 const checking = connected && !voterLoaded && !voterError
 ```
 
+### Votable questions
+
+`useVotableQuestionIds(now?)` returns the ids, in process order, of the questions this voter can
+vote on now, ready to pass to `vote(…, { only })`. `votableQuestionIds(voter, now?)` is the same
+as a pure function that takes the `useElection()` value (`VotableQuestionsInput`, the fields it
+reads). All three are exported from `@vocdoni/react-providers`. A question is votable when:
+
+- `deriveQuestionState` (from `@vocdoni/api-client`) reads `open`;
+- the voter is eligible for it;
+- the voter has no vote on it on chain, signed, being relayed or in `pendingVotes` (`voteStatus` `signing` still counts
+  as votable: no vote exists yet).
+
+A question whose vote failed with no stored tx (the CSP did not sign it, say) is votable again.
+One that failed after its tx was stored is in `pendingVotes`, so it is not: its ballot is fixed,
+and the stored tx is re-sent on connect, by `refreshVoter()`, and by a `vote()` without `only` or
+one that names the question.
+
+The array is empty unless `status` is `ONGOING` (so before the start date and once
+`endedByServer` is true), and also until `voterLoaded`, for a voter outside the census and with
+`zeroWeight`. Before `voterLoaded` an empty array means "not known yet", not "nothing to vote".
+`vote()` throws on an empty `only`, so check the length first. `now` defaults to the device
+clock: pass server time when you have it. The hook returns the same array while the ids do not
+change. `votableNow` is not read: `vote()` runs its own check and lists what it skipped in
+`droppedQuestions`.
+
+```tsx
+import { useElection, useVotableQuestionIds } from '@vocdoni/react-providers'
+
+// Inside a component below <ElectionProvider>:
+const { election, vote } = useElection()
+const only = useVotableQuestionIds()
+
+// answers: one encoded ballot per question id. One entry per question, [] outside only.
+const castVotable = async (answers: Record<string, number[]>) => {
+  if (!election || !only.length) return
+  const ballots = election.questions.map((q) => (only.includes(q.id) ? answers[q.id] : []))
+  await vote(ballots, undefined, { only })
+}
+```
+
 ### Voter authentication
 
 For a ready-made UI, `<CspAuth />` from `@vocdoni/react-components` runs this whole flow (fields, one-time code, resend, logout); see "CSP voter identify" below. The calls here are what it uses, for a custom flow.
@@ -377,7 +417,7 @@ await auth1('123456')
 
 `vote(encodedBallots, memos?)` takes one pre-encoded `number[]` per question (plus optional per-question memo strings — free-text notes like an open "Other" answer, max 256 UTF-8 bytes each, validated pre-flight; ⚠️ memos ride the envelope in cleartext even for secret questions), casts a separate Vochain vote for each, and returns the first nullifier cast by the call. In `react-components`, registering reserved `memo.{index}` fields (`memo.0`, `memo.1`, …) in the questions form collects memos automatically.
 
-**Casting a subset.** `vote(encodedBallots, memos, { only: questionIds })` (`VoteCallOptions`, exported from `@vocdoni/react-providers`) signs and relays only the named questions; an open question outside `only` gets no CSP signature, tx, `voteStatus` entry (any previous one is cleared) or `droppedQuestions` entry and stays answerable by a later call, while the others keep reporting their usual status (`hasVoted` stays false until every question is done). `encodedBallots` still has one entry per question: pass `[]` for the others, whose entries and memos are ignored (memos are not even size-checked). `only` must be a non-empty array of this process's question ids, else `vote()` throws before anything is checked or signed; it is copied on entry. A named question that is not signable now (on chain, ineligible, not open, not votable) is handled as without `only`, and when every named one is already on chain `vote()` throws `QuestionsAlreadyVotedError` (`questions: {questionId}[]`, exported from `@vocdoni/react-providers`), even if an unrelated question is pending. A pending question (stored tx) outside `only` is re-sent only by a call that sends at least one named question; a call that can send none throws first and re-sends nothing (the next call or a connect re-sends it). The call returns a named question's vote id (the first in question order) and sets `voteId` to it, never a re-sent outside question's; `voteIds` holds every question the call landed. `useQuestionsForm().vote(values, { only })` throws the same invalid-`only` error before opening the confirmation, instead of showing it as `root.vote`. A 401 refusal never widens the set: both the named-refusal and the re-check paths sign only questions in `only`. Without `only`, nothing changes.
+**Casting a subset.** `vote(encodedBallots, memos, { only: questionIds })` (`VoteCallOptions`, exported from `@vocdoni/react-providers`) signs and relays only the named questions; an open question outside `only` gets no CSP signature, tx, `voteStatus` entry (any previous one is cleared) or `droppedQuestions` entry and stays answerable by a later call, while the others keep reporting their usual status (`hasVoted` stays false until every question is done). `encodedBallots` still has one entry per question: pass `[]` for the others, whose entries and memos are ignored (memos are not even size-checked). `only` must be a non-empty array of this process's question ids, else `vote()` throws before anything is checked or signed; it is copied on entry. A named question that is not signable now (on chain, ineligible, not open, not votable) is handled as without `only`, and when every named one is already on chain `vote()` throws `QuestionsAlreadyVotedError` (`questions: {questionId}[]`, exported from `@vocdoni/react-providers`), even if an unrelated question is pending. A pending question (stored tx) outside `only` is re-sent only by a call that sends at least one named question; a call that can send none throws first and re-sends nothing (the next call or a connect re-sends it). The call returns a named question's vote id (the first in question order) and sets `voteId` to it, never a re-sent outside question's; `voteIds` holds every question the call landed. `useQuestionsForm().vote(values, { only })` throws the same invalid-`only` error before opening the confirmation, instead of showing it as `root.vote`. A 401 refusal never widens the set: both the named-refusal and the re-check paths sign only questions in `only`. Without `only`, nothing changes. For the ids this voter can vote on now, use `useVotableQuestionIds()` (see "Votable questions").
 
 Casting is **phased** so a failure can never half-vote silently:
 
