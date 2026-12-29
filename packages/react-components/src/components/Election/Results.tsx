@@ -7,6 +7,7 @@ import { linkifyIpfs } from '../shared/ipfs'
 import { useReactComponentsLocalize } from '../../i18n/localize'
 import { useElection } from '@vocdoni/react-providers'
 import { resolveTitle } from '../../election/normalized'
+import { visibleChoices } from './Questions/visible-choices'
 
 const formatPercent = (pct: number | null) => (pct ?? 0).toFixed(1) + '%'
 
@@ -58,11 +59,12 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
     if (tryInferQuestionBallotType(question) === undefined) {
       return {
         title,
-        choices: question.choices.map((choice) => ({
+        choices: visibleChoices(question.choices).map((choice) => ({
           title: resolveTitle(choice.title),
           votes: '',
           percent: '',
           image: linkifyIpfs(choice.meta?.image?.default),
+          ...(choice.blank === true ? { blank: true } : {}),
         })),
       }
     }
@@ -70,6 +72,10 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
     const rawResults = resultsByQuestionId.get(question.id)?.results ?? []
     const decoded = decodeQuestionResults(question, rawResults)
     const choiceByValue = new Map(question.choices.map((choice) => [choice.value, choice]))
+    // Copies of a blank group are not options: the decoder drops them, but an older ballot peer keeps
+    // them as rows, so the blank's row and percentage count each copy and read low.
+    const visible = visibleChoices(question.choices)
+    const hiddenValues = new Set(question.choices.filter((choice) => !visible.includes(choice)).map((c) => c.value))
 
     return {
       title,
@@ -77,6 +83,7 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
         // Same rule as ballot's isAbstainVisible, inlined while the ballot peer range
         // still admits releases without it.
         .filter((row) => row.choice !== 'abstain' || row.votes > 0 || questionReservesAbstain(question))
+        .filter((row) => row.choice === 'abstain' || !hiddenValues.has(row.choice))
         .map((row) => {
           if (row.choice === 'abstain') {
             return {
@@ -87,6 +94,8 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
             }
           }
 
+          // Read from the creator's choice, not the decoded row, so ballot peers without
+          // a blank flag still mark it.
           const choice = choiceByValue.get(row.choice)
           const image = choice?.meta?.image?.default
 
@@ -95,6 +104,7 @@ export const ElectionResults = ({ forceRender, ...rest }: ElectionResultsProps) 
             votes: String(row.votes),
             percent: formatPercent(row.percentage),
             image: linkifyIpfs(image),
+            ...(choice?.blank === true ? { blank: true } : {}),
           }
         }),
     }

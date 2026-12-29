@@ -1,5 +1,81 @@
 # @vocdoni/api-client
 
+## 2.12.0
+
+### Minor Changes
+
+- cba8636: Support the scheduled maintenance window (vocdoni/saas-backend#872).
+
+  - `@vocdoni/api-types`: `InfoResponse` gains `maintenance?: { from: string; until: string }` (present until the window ends); `ApiErrorCode.Maintenance` (50304) is exported.
+  - `@vocdoni/api-client`: `VocdoniApiError.maintenance` carries the `X-Maintenance-Window` a refused write announced (`parseMaintenanceWindow` is exported too), next to the existing `retryAfterMs`. `jobs.waitFor` reads the window from every poll and, when it starts before the deadline, waits `timeoutMs` past its end, so jobs the backend holds through the window (votes relayed by `ElectionProvider` included) no longer time out. No option to pass. The window is compared against the server clock when the poll's `Date` header is readable (browsers need the API to expose it through CORS), so a skewed device clock does not cancel the extension.
+
+### Patch Changes
+
+- Updated dependencies [22f841f]
+- Updated dependencies [4fc1d00]
+- Updated dependencies [cba8636]
+  - @vocdoni/api-types@2.11.0
+  - @vocdoni/ballot@1.7.1
+
+## 2.11.1
+
+### Patch Changes
+
+- bb5f9d5: Add `totalCensus` and `identifiedUsers` to `QuestionResults`, and a process-wide `VotingProcessResults` (`voteCount`, `totalCensus`, `identifiedUsers`), flattened at the root of `VotingProcessResultsResponse` and as `results` on a published process read. `QuestionResults.abstentions` is removed, as the backend no longer sends it. Its replacement means something different: `max(totalCensus - voteCount, 0)` counts every eligible voter who didn't vote and changes live (a revocation lowers `totalCensus`), while the old field counted only voters who logged in without voting, frozen at close. For that meaning, start from `identifiedUsers`, which can be below `voteCount`.
+- Updated dependencies [a0ce355]
+- Updated dependencies [bb5f9d5]
+  - @vocdoni/api-types@2.10.0
+  - @vocdoni/ballot@1.7.0
+
+## 2.11.0
+
+### Minor Changes
+
+- c4e1b66: Send a secret-until-the-end multichoice blank as the K = max(minChoices, 1) trailing blank choices the backend stores. `elections.create` and `elections.update` build the group from the one blank sent, and drop that question's `ballotProtocol` when type and typeSetup derive it; a `ballotProtocol` they can't express throws. The blank-choice checks now refuse a group larger than `maxChoices`. On singlechoice and plaintext multichoice, a trailing run of copies of the first blank collapses to that one blank, and a typed question's `ballotProtocol` is dropped with it. A different second blank is refused on every question type. `Choice.blank` documents the group.
+- 0ac2d75: A refused `sign`, `sign-batch`, `blind-point` or `blind-sign` now says why (saas-backend#906). `@vocdoni/api-types` adds `SignRefusalData` (`{ reason?, ballots? }`, never both), `SignRefusal` (`{ index, upstreamId, reason }`) and `SignRefusalReason` (the check's reasons plus `unknown_election`), types the `data` of 40001, 40018 and 40801 as `SignRefusalData | undefined`, and adds `SignRefusalData` to the `data` of 40037. `@vocdoni/api-client` adds `signRefusal(err)`, which reads it from any `VocdoniApiError` (including the 400 40037 `unavailable` of a blind round, and one thrown by another copy of the package), skips malformed ballot entries, reads a missing `upstreamId` as `''`, and returns `undefined` when the error carries no reason and no well-formed ballot.
+
+  `vote()` reads the refusal instead of re-checking. A sign batch refused with `data.ballots` drops exactly the refused questions, lists the ones given a ballot in `droppedQuestions` with the CSP's reason, and signs the rest once; it relays the stored txs alone when nothing else is left. With none stored, it throws `NoOpenQuestionError` (each refused question with its reason) when every reason says the question is not open (`closed`, `canceled`, `paused`, `not_started`, `not_published`), and rethrows the refusal otherwise. A ballot with no `upstreamId` maps by its index only outside an anonymous census, where a blind-sign index does not match the request. A whole-request `data.reason` (`not_in_census`, `zero_weight`, `unavailable`, even sent with `ballots`), a refused ballot outside the batch, or a second refusal is thrown with its `data`. A 401 with no `data` (an older backend), or with no well-formed ballot, keeps the re-check of the previous release.
+
+  `<ElectionQuestions />` words a refusal by its reasons: closed, not open yet and ineligible ballots reuse those texts, `not_in_census` and `zero_weight` reuse the form and auth texts, and `unavailable` and `unknown_election` get `errors.vote_refused_unavailable` and `errors.vote_refused_unknown_election`.
+
+  Org-key tx jobs can stay pending ~15 min when the chain drops a tx, up to ~30 min while the organization recovers a dropped publish tx (saas-backend#925). `ActionsProvider` now waits up to 35 min for its status job, and stops waiting when it unmounts or the election changes; `jobs.waitFor` keeps its 5 min default, so pass `timeoutMs` of at least 35 min to wait for `setQuestionStatus`, `bulkSetQuestionStatus` or `addCensusMembers` jobs. A status change may answer 409 40905, now `ApiErrorCode.QuestionChangePending` (a change of this question is still being confirmed; retry in a few seconds), and 503 50303 while the organization's txs are busy (retry after Retry-After).
+
+### Patch Changes
+
+- Updated dependencies [c4e1b66]
+- Updated dependencies [7c5a2e9]
+- Updated dependencies [c4e1b66]
+- Updated dependencies [0ac2d75]
+  - @vocdoni/ballot@1.6.0
+  - @vocdoni/api-types@2.9.0
+
+## 2.10.0
+
+### Minor Changes
+
+- 75d12ea: Add `Choice.blank` for the explicit blank-vote choice, and have `elections.create` and `elections.update` reject misplaced blank choices before sending them. The vote relay's refusal of a plaintext ballot that breaks its question's rules is now `ApiErrorCode.InvalidBallot` (40187).
+
+### Patch Changes
+
+- Updated dependencies [75d12ea]
+- Updated dependencies [75d12ea]
+  - @vocdoni/ballot@1.5.0
+  - @vocdoni/api-types@2.8.0
+
+## 2.9.0
+
+### Minor Changes
+
+- 232a4c3: Add the `try` network: `VocdoniNetwork` gains `'try'`, `VOCDONI_NETWORKS.try` points at `https://api-try.vocdoni.net/v2` and `https://try.explorer.vote`, and `networkFromChainId` maps the `TRY` chain segment (`vocdoni/TRY/1`) to it, so explorer links resolve on that chain.
+
+## 2.8.2
+
+### Patch Changes
+
+- Updated dependencies [8b29aef]
+  - @vocdoni/api-types@2.7.0
+  - @vocdoni/ballot@1.4.2
+
 ## 2.8.1
 
 ### Patch Changes

@@ -3,7 +3,9 @@ import { BallotType, type BallotSelections } from './types'
 import { declaresRanked, electionNamesRanked, inferBallotType, inferQuestionBallotType, isPickSlotLayout } from './infer'
 import { normalizeSelections } from './selections'
 import { requiredAbstainMaxValue } from './abstain'
+import { blankChoiceReason, blankSelectionReason, blankVoteRefusal, expandBlankSelection } from './blank'
 import {
+  assertBallotMinimums,
   assertEncodedBallot,
   duplicateRankedValuesReason,
   pickSlotCollisionReason,
@@ -43,6 +45,7 @@ import {
  *   `maxValue`, or a repeat under `uniqueChoices` — see {@link assertEncodedBallot}),
  *   which refuses only the voter who picked it. Either way the chain would accept the
  *   vote and drop it at tally, so refuse rather than cast a vote that never counts.
+ *   A ballot below `minValue` / `minTotalCost` throws a {@link BallotMinimumError}.
  */
 export function encodeBallot(
   input: Pick<Election, 'questions' | 'voteType'> & { type?: string; meta?: Record<string, unknown> },
@@ -94,31 +97,11 @@ export function encodeBallot(
     }
   }
   const perQuestion = normalizeSelections(input, selections)
-
-  const ballot = ((): number[] => {
-    switch (ballotType) {
-      case BallotType.SingleChoice:
-        return encodeSingleChoice(questions, perQuestion)
-
-      case BallotType.Approval:
-        // approval: dense 0/1 vector, confirmed correct vs vochain scrutinizer
-        // (NOT the legacy Form.tsx index list, which is buggy for >2 options)
-        return encodeApproval(questions[0], perQuestion[0] ?? [])
-
-      case BallotType.MultiChoice:
-        return encodeMultiChoice(voteType, questions[0], perQuestion[0] ?? [])
-
-      case BallotType.Ranked:
-        return encodeRanked(perQuestion[0] ?? [], questions[0]?.choices.length ?? 0)
-
-      case BallotType.Budget:
-      case BallotType.Quadratic:
-        return encodeBudgetOrQuadratic(perQuestion[0] ?? [])
-
-      default:
-        throw new Error(`Unknown ballot type: ${ballotType}`)
-    }
-  })()
+  const blankRefusal = blankVoteRefusal(questions, perQuestion, ballotType)
+  if (blankRefusal) {
+    throw new Error(`cannot encode a ballot for question ${blankRefusal.question}: ${blankRefusal.reason}`)
+  }
+  const ballot = encodeElectionBallot(ballotType, questions, voteType, perQuestion)
 
   // The config being satisfiable does not make this ballot satisfying: a stray
   // selection value or a duplicated unique pick still yields a ballot the chain
@@ -134,7 +117,7 @@ export function encodeBallot(
   } catch (err) {
     // Only the questions that actually reached the wire can explain this ballot.
     // Single-choice lays out one field per question; every other type encodes
-    // questions[0] alone (see the switch above), so blaming questions[1] for a
+    // questions[0] alone (see encodeElectionBallot), so blaming questions[1] for a
     // failure it could not have caused would be a worse diagnosis than none.
     const encoded = ballotType === BallotType.SingleChoice ? questions : questions.slice(0, 1)
     for (const [q, question] of encoded.entries()) {
@@ -145,7 +128,42 @@ export function encodeBallot(
     }
     throw err
   }
+  assertBallotMinimums(ballot, bounds)
   return ballot
+}
+
+/**
+ * Lay out normalized per-question selections as the election-level wire ballot for
+ * `ballotType`, without judging the result against the protocol bounds.
+ */
+export function encodeElectionBallot(
+  ballotType: BallotType,
+  questions: Question[],
+  voteType: VoteType,
+  perQuestion: number[][]
+): number[] {
+  switch (ballotType) {
+    case BallotType.SingleChoice:
+      return encodeSingleChoice(questions, perQuestion)
+
+    case BallotType.Approval:
+      // approval: dense 0/1 vector, confirmed correct vs vochain scrutinizer
+      // (NOT the legacy Form.tsx index list, which is buggy for >2 options)
+      return encodeApproval(questions[0], expandBlankSelection(questions[0], perQuestion[0] ?? []))
+
+    case BallotType.MultiChoice:
+      return encodeMultiChoice(voteType, questions[0], perQuestion[0] ?? [])
+
+    case BallotType.Ranked:
+      return encodeRanked(perQuestion[0] ?? [], questions[0]?.choices.length ?? 0)
+
+    case BallotType.Budget:
+    case BallotType.Quadratic:
+      return encodeBudgetOrQuadratic(perQuestion[0] ?? [])
+
+    default:
+      throw new Error(`Unknown ballot type: ${ballotType}`)
+  }
 }
 
 /**
@@ -194,8 +212,8 @@ function encodeApproval(question: Question, selections: number[]): number[] {
  * Throws only when there are more selections than `maxCount`. Fewer than `maxCount` is
  * always allowed: padded with abstain sentinels when the config reserves enough room (the
  * reservation formula `maxValue >= choices.length - 1 + (uniqueChoices ? maxCount : 1)`),
- * otherwise returned short — the vochain accepts it, and a minimum-pick count is the UI's
- * concern (`typeSetup.minChoices`), not the encoder's (there is no on-chain minimum).
+ * otherwise returned short — the vochain accepts it, and a minimum-pick count is enforced by
+ * the client form (`typeSetup.minChoices`) and the relay, not the encoder.
  */
 function encodeMultiChoice(voteType: VoteType, question: Question, selections: number[]): number[] {
   const numChoices = question.choices.length
@@ -348,6 +366,8 @@ function ballotProtocolToVoteType(bp: BallotProtocol): VoteType {
     costExponent: bp.costExponent,
     uniqueChoices: bp.uniqueValues,
     costFromWeight: bp.costFromWeight,
+    minValue: bp.minValue,
+    minTotalCost: bp.minTotalCost,
   }
 }
 
@@ -356,7 +376,7 @@ function ballotProtocolToVoteType(bp: BallotProtocol): VoteType {
  * `ballotProtocol` when it carries one (the protocol overrides the named type at
  * creation), otherwise the named type's canonical derivation, mirroring saas-backend's
  * `BallotProtocolFromType` — `singlechoice` is one field whose `maxValue` covers the
- * highest `Choice.value` (values need not be contiguous), `multichoice` is the dense
+ * highest `Choice.value`, and at least 1 (values need not be contiguous), `multichoice` is the dense
  * 0/1 layout. A question with neither half has no derivable bounds.
  */
 function questionProtocolBounds(question: {
@@ -380,15 +400,24 @@ function questionProtocolBounds(question: {
     case 'singlechoice':
       return {
         maxCount: 1,
-        maxValue: Math.max(0, ...question.choices.map((choice) => choice.value)),
+        // At least 1, as the backend derives it: 0 would mean amounts, unbounded here.
+        maxValue: Math.max(1, ...question.choices.map((choice) => choice.value)),
         uniqueValues: false,
       }
-    case 'multichoice':
+    case 'multichoice': {
+      // Mirrors saas-backend's multiChoiceMinTotalCost: minChoices clamped to what a
+      // ballot can select, and to 1 with a single blank so a blank-only ballot passes.
+      const reachable = question.typeSetup?.maxChoices || question.choices.length
+      const blanks = question.choices.filter((choice) => choice.blank === true).length
+      const min = Math.min(question.typeSetup?.minChoices ?? 0, reachable)
       return {
         maxCount: question.choices.length,
         maxValue: 1,
         uniqueValues: question.typeSetup?.uniqueChoices ?? false,
+        costExponent: 1,
+        minTotalCost: blanks === 1 ? Math.min(min, 1) : min,
       }
+    }
     default:
       return null
   }
@@ -408,6 +437,7 @@ function questionProtocolBounds(question: {
  *   tally while still counting towards `voteCount`, so refuse instead of letting the
  *   voter cast a vote that never counts. The first refuses every voter, the last only
  *   the one whose selection is out of range — see the note in {@link encodeBallot}.
+ *   A ballot below `minValue` / `minTotalCost` throws a {@link BallotMinimumError}.
  */
 export function encodeQuestionBallot(
   question: { ballotProtocol?: BallotProtocol; type?: string; metadata?: Record<string, unknown>; typeSetup?: QuestionTypeSetup; choices: Choice[] },
@@ -436,18 +466,24 @@ export function encodeQuestionBallot(
       throw new Error(`cannot encode a ballot for this question: ${ambiguous}`)
     }
   }
+  const blankReason = blankChoiceReason(question) ?? blankSelectionReason(question, selections)
+  if (blankReason) {
+    throw new Error(`cannot encode a ballot for this question: ${blankReason}`)
+  }
+  // A blank vote sets every field of its group, so the cap and the encoding below see all of them.
+  const picks = expandBlankSelection(question, selections)
   const fakeQuestion: Question = { title: { default: '' }, choices: question.choices }
 
   const ballot = ((): number[] => {
     switch (ballotType) {
       case BallotType.SingleChoice:
-        if (selections.length !== 1) {
-          throw new Error(`single-choice requires exactly one choice (got ${selections.length})`)
+        if (picks.length !== 1) {
+          throw new Error(`single-choice requires exactly one choice (got ${picks.length})`)
         }
-        return [selections[0]]
+        return [picks[0]]
 
       case BallotType.Approval:
-        return encodeApproval(fakeQuestion, selections)
+        return encodeApproval(fakeQuestion, picks)
 
       case BallotType.MultiChoice: {
         const bp = question.ballotProtocol
@@ -464,12 +500,12 @@ export function encodeQuestionBallot(
         // the two disagreeing is how a ballot goes out on the wrong axis.
         if (!isPickSlotLayout(question)) {
           const cap = bp?.maxTotalCost || question.typeSetup?.maxChoices || 0
-          if (cap > 0 && selections.length > cap) {
+          if (cap > 0 && picks.length > cap) {
             throw new Error(
-              `multichoice: too many selections (${selections.length}); at most ${cap} allowed`
+              `multichoice: too many selections (${picks.length}); at most ${cap} allowed`
             )
           }
-          return encodeApproval(fakeQuestion, selections)
+          return encodeApproval(fakeQuestion, picks)
         }
         if (!bp) {
           // Only reachable via a legacy pick-slot name on a protocol-less read. Pick-slot
@@ -481,15 +517,15 @@ export function encodeQuestionBallot(
               'the pick-slot layout needs maxCount/maxValue to pad abstain slots'
           )
         }
-        return encodeMultiChoice(ballotProtocolToVoteType(bp), fakeQuestion, selections)
+        return encodeMultiChoice(ballotProtocolToVoteType(bp), fakeQuestion, picks)
       }
 
       case BallotType.Ranked:
-        return encodeRanked(selections, question.choices.length)
+        return encodeRanked(picks, question.choices.length)
 
       case BallotType.Budget:
       case BallotType.Quadratic:
-        return encodeBudgetOrQuadratic(selections)
+        return encodeBudgetOrQuadratic(picks)
 
       default:
         throw new Error(`Unknown ballot type: ${ballotType}`)
@@ -505,8 +541,9 @@ export function encodeQuestionBallot(
   // a voter meets a question that published an option nobody can cast, and the bounds
   // error alone reads as if they mistyped something. Failure path only, so the common
   // case never pays for the extra inference.
+  const bounds = questionProtocolBounds(question) ?? { maxCount: ballot.length, maxValue: 0, uniqueValues: false }
   try {
-    assertEncodedBallot(ballot, questionProtocolBounds(question) ?? { maxCount: ballot.length, maxValue: 0, uniqueValues: false })
+    assertEncodedBallot(ballot, bounds)
   } catch (err) {
     const uncastable = uncastableChoicesReason(question)
     if (uncastable) {
@@ -514,5 +551,6 @@ export function encodeQuestionBallot(
     }
     throw err
   }
+  assertBallotMinimums(ballot, bounds)
   return ballot
 }

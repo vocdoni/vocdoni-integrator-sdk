@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { JobsClient } from '@vocdoni/api-client'
+import { describe, expect, it, vi } from 'vitest'
 import { mockProcess } from '../../../../mocks/handlers'
 import { server } from '../../../../mocks/server'
 import { TestProvider } from '../test-utils'
@@ -50,6 +51,41 @@ describe('ActionsProvider', () => {
 
     expect(capture.last()).toMatchObject({ status })
     expect(result.current.actions.loading).toBe(false)
+  })
+
+  it('waits up to 35 minutes for the status job, which can stay pending ~30 min', async () => {
+    captureStatus()
+    const waitFor_ = vi.spyOn(JobsClient.prototype, 'waitFor')
+    try {
+      const { result } = renderHook(useActor, { wrapper })
+      await waitFor(() => expect(result.current.election.election).not.toBeNull())
+      await act(async () => {
+        await result.current.actions.pause()
+      })
+      expect(waitFor_).toHaveBeenCalledWith('job-status-1', { timeoutMs: 35 * 60_000, signal: expect.any(AbortSignal) })
+    } finally {
+      waitFor_.mockRestore()
+    }
+  })
+
+  it('aborts a pending status wait on unmount', async () => {
+    captureStatus()
+    let signal: AbortSignal | undefined
+    const waitFor_ = vi.spyOn(JobsClient.prototype, 'waitFor').mockImplementation((_id, opts) => {
+      signal = opts?.signal
+      return new Promise(() => {})
+    })
+    try {
+      const { result, unmount } = renderHook(useActor, { wrapper })
+      await waitFor(() => expect(result.current.election.election).not.toBeNull())
+      void result.current.actions.pause()
+      await waitFor(() => expect(signal).toBeDefined())
+      expect(signal!.aborted).toBe(false)
+      unmount()
+      expect(signal!.aborted).toBe(true)
+    } finally {
+      waitFor_.mockRestore()
+    }
   })
 
   it('rejects with "Election not loaded" when the election failed to load', async () => {

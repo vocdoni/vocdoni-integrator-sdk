@@ -44,7 +44,7 @@ pnpm add @vocdoni/api-client
 ```ts
 import { VocdoniApiClient } from '@vocdoni/api-client'
 
-const client = new VocdoniApiClient({ apiUrl: 'https://saas-api.vocdoni.net' })
+const client = new VocdoniApiClient({ apiUrl: 'https://api.vocdoni.io' })
 
 const election = await client.elections.get('<electionId>')
 ```

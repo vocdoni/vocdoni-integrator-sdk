@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { useReactComponentsLocalize } from '../../../i18n/localize'
 import { useComponents } from '../../context/useComponents'
 import { useCspAuthSession } from './CspAuthSession'
+import { CspAuthError, CspCooldownError } from './errors'
 import { useCspAuth1, useCspAuthPending, useCspResend, useIsCspAuthBusy } from './mutations'
 
 const CODE_LENGTH = 6
@@ -9,13 +10,25 @@ const CODE_LENGTH = 6
 // Step 1: confirms the one-time code sent to the contact captured at step 0.
 export const CspAuthCodeStep = () => {
   const t = useReactComponentsLocalize()
-  const { contact, pendingNotice, setPendingNotice, resetFlow, error, setError, getFlowGeneration } = useCspAuthSession()
+  const {
+    contact,
+    pendingNotice,
+    setPendingNotice,
+    resetFlow,
+    error,
+    setError,
+    getFlowGeneration,
+    resendAvailableAt,
+    setResendAvailableAt,
+  } = useCspAuthSession()
   const { CspAuthCodeForm: Slot } = useComponents()
   const [code, setCode] = useState('')
   // The complete code that auto-submit already sent, so a code that waited for a busy flow goes out once.
   const autoSubmitted = useRef<string | undefined>(undefined)
   // i18n keys, translated at render.
   const [notice, setNotice] = useState<string | undefined>(pendingNotice)
+  // Seconds left in the resend cooldown; derived from resendAvailableAt in the session.
+  const [resendSecondsLeft, setResendSecondsLeft] = useState<number>(0)
   const auth = useCspAuth1()
   const resend = useCspResend()
   const authPending = useCspAuthPending()
@@ -25,6 +38,21 @@ export const CspAuthCodeStep = () => {
   useEffect(() => {
     setPendingNotice(undefined)
   }, [setPendingNotice])
+
+  // The countdown follows the session's resendAvailableAt, set from the server's coolDownTime on a step 0 or
+  // resend success and on a 40103 refusal; it is never started locally, since the server's wait grows.
+  useEffect(() => {
+    const computeLeft = () => Math.max(0, Math.ceil(((resendAvailableAt ?? 0) - Date.now()) / 1000))
+    setResendSecondsLeft(computeLeft())
+    if (!resendAvailableAt || resendAvailableAt <= Date.now()) return
+
+    const id = setInterval(() => {
+      const left = computeLeft()
+      setResendSecondsLeft(left)
+      if (left === 0) clearInterval(id)
+    }, 1000)
+    return () => clearInterval(id)
+  }, [resendAvailableAt])
 
   const submitCode = async (value: string) => {
     // Also guards the auto-submit, which runs without the disabled button.
@@ -76,17 +104,40 @@ export const CspAuthCodeStep = () => {
     if (isAuthBusy()) return
     const flow = getFlowGeneration()
     try {
-      await resend.mutateAsync(contact)
+      const result = await resend.mutateAsync(contact)
       if (flow !== getFlowGeneration()) return
+      // coolDownTime is the wait before the next send; it is absent once the code's resends are spent.
+      if (result.coolDownTime) {
+        setResendAvailableAt(Date.now() + result.coolDownTime)
+      } else {
+        setResendAvailableAt(undefined)
+      }
       setError(undefined)
       setNotice('csp.step1.resend_success')
     } catch (err) {
       if (flow !== getFlowGeneration()) return
+      if (err instanceof CspCooldownError) {
+        // The countdown replaces any earlier "resent" notice: this send was refused.
+        setResendAvailableAt(Date.now() + err.coolDownMs)
+        setError(undefined)
+        setNotice(undefined)
+        return
+      }
       setNotice(undefined)
+      if (err instanceof CspAuthError) {
+        setError(err.message)
+        return
+      }
       const detail = err instanceof Error ? err.message : ''
       setError(detail ? t('csp.step1.resend_failed_detail', { detail }) : t('csp.step1.resend_failed'))
     }
   }
+
+  // A send's confirmation stays beside the countdown its own coolDownTime starts.
+  const resendNotice =
+    [notice && t(notice), resendSecondsLeft > 0 && t('csp.step1.resend_cooldown', { count: resendSecondsLeft })]
+      .filter(Boolean)
+      .join('. ') || undefined
 
   return (
     <Slot
@@ -96,13 +147,14 @@ export const CspAuthCodeStep = () => {
       length={CODE_LENGTH}
       onCodeChange={onCodeChange}
       error={error}
-      notice={notice ? t(notice) : undefined}
+      notice={resendNotice}
       loading={authPending}
       submitLabel={t('csp.authenticate')}
       onSubmit={onSubmit}
       resendLabel={t('csp.step1.resend')}
       onResend={() => void onResend()}
       resending={resend.isPending}
+      resendDisabled={resendSecondsLeft > 0}
       startOverLabel={t('csp.step1.start_over')}
       onStartOver={() => resetFlow()}
       actionsDisabled={authPending}

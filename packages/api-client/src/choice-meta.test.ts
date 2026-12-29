@@ -91,6 +91,18 @@ describe('normalizeQuestionChoiceMeta', () => {
     expect(metaOf(normalized, 0)).toEqual({ color: 'red' })
   })
 
+  it('keeps choice.blank on the choice when metadata.choices folds in', () => {
+    const base = question({ choices: [{ value: 2, description: 'Skip the vote' }] })
+    const withBlank = {
+      ...base,
+      choices: base.choices.map((choice) => (choice.value === 2 ? { ...choice, blank: true } : choice)),
+    }
+
+    const normalized = normalizeQuestionChoiceMeta(withBlank)
+    expect(normalized.choices.find((choice) => choice.value === 2)?.blank).toBe(true)
+    expect(metaOf(normalized, 2)).toEqual({ description: 'Skip the vote' })
+  })
+
   it('never copies the value join key onto the meta', () => {
     const normalized = normalizeQuestionChoiceMeta(
       question({ choices: [{ value: 0, description: 'Peeled beforehand' }] }),

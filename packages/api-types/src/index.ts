@@ -299,6 +299,12 @@ export interface Choice {
    * {@link QuestionResults.memos}. Singlechoice, multichoice or cumulative only.
    */
   openValue?: boolean
+  /**
+   * The explicit blank-vote choice: an active vote, not an empty ballot. Singlechoice or
+   * multichoice only, never with `openValue`. A secret multichoice stores K = max(minChoices, 1)
+   * trailing blanks; reads return all K. Needs saas-backend#963; older backends drop it silently.
+   */
+  blank?: boolean
 }
 
 export interface Question {
@@ -314,6 +320,10 @@ export interface VoteType {
   costExponent: number
   uniqueChoices: boolean
   costFromWeight: boolean
+  /** Smallest value any ballot field may take; absent or 0 means no minimum. See {@link BallotProtocol.minValue}. */
+  minValue?: number
+  /** Smallest total cost a ballot may have; absent or 0 means no minimum. See {@link BallotProtocol.minTotalCost}. */
+  minTotalCost?: number
 }
 
 export interface ElectionType {
@@ -416,6 +426,20 @@ export interface BallotProtocol {
   maxValue: number
   maxVoteOverwrites: number
   /**
+   * Smallest value any ballot field may take; absent or 0 means no minimum.
+   * Optional because APIs that predate it omit it.
+   */
+  minValue?: number
+  /**
+   * Smallest total cost a ballot may have, the cost being the sum of
+   * `value ** costExponent` over its fields (`0 ** 0` is 1, so with
+   * `costExponent: 0` it is the number of fields); absent or 0 means no minimum.
+   * The chain rejects a plaintext ballot below it at submission but accepts an
+   * encrypted one and drops it at tally, so `@vocdoni/ballot` checks it before
+   * encoding. Optional because APIs that predate it omit it.
+   */
+  minTotalCost?: number
+  /**
    * Every ballot field must carry a distinct value. Applied by the scrutinizer to
    * the **raw field values**, not to "the choices a voter picked" — so it is
    * unsatisfiable whenever there are fewer legal values than fields, and in
@@ -467,6 +491,21 @@ export interface QuestionResults {
    * question has one row per choice, each `[notSelected, selected]`.
    */
   results?: string[][]
+  /**
+   * Tally of the {@link Choice.blank} choice, in the same unit as `results` (weight on a weighted
+   * census). Absent when the question has no blank choice or the tally isn't out yet.
+   */
+  blankVotes?: string
+  /**
+   * Least of `maxVoters`, the census size and the eligibility subset's size, in voters (not weight).
+   * Live, so a revocation can drop it below `voteCount`. Manager/Admin-only; absent on legacy processes.
+   */
+  totalCensus?: number
+  /**
+   * Voters who logged in while eligible for the question, frozen at its close. Can be below `voteCount`.
+   * Manager/Admin-only; absent on legacy processes and, transiently, when it can't be counted.
+   */
+  identifiedUsers?: number
   /**
    * Free-text memos of votes that picked the {@link Choice.openValue} choice.
    * Manager-only read (the memos are public on-chain), best effort: absent, not
@@ -589,7 +628,7 @@ export interface EligibilitySpec {
  * Body of `POST /processes/census/validation` — a pre-flight check of a
  * {@link CensusSpec} against an organization's members, without creating
  * anything. On 400 (40037) the error `data` is a {@link CensusValidationErrorData};
- * narrow it with `isApiError(err, ApiErrorCode.InvalidData)`.
+ * narrow it with `isApiError(err, ApiErrorCode.InvalidData)` and `'duplicates' in err.data`.
  */
 export interface ValidateProcessCensusRequest {
   orgAddress: string
@@ -672,6 +711,8 @@ export interface PublishedVotingProcessResponse extends VotingProcessBase {
   published: true
   startDate: string
   endDate: string
+  /** Process-wide counters: single read only, once every published question's results are read. */
+  results?: VotingProcessResults
 }
 
 /**
@@ -724,8 +765,24 @@ export interface VotingProcessQuestionResults extends QuestionResults {
   upstreamId?: string
 }
 
-/** Response of `GET /processes/{id}/results`. */
-export interface VotingProcessResultsResponse {
+/** A published process's counters across its questions. */
+export interface VotingProcessResults {
+  /**
+   * Highest question `voteCount`: a lower bound on distinct voters. Questions may have different
+   * electorates, so don't subtract it from the other counters to get abstentions.
+   */
+  voteCount: number
+  /** Current census size; clamp differences at 0. Manager/Admin-only, absent when unreadable. */
+  totalCensus?: number
+  /** Distinct voters who logged in while eligible for any question. Manager/Admin-only. */
+  identifiedUsers?: number
+}
+
+/**
+ * Response of `GET /processes/{id}/results`: the {@link VotingProcessResults} flattened at the root
+ * (absent on a legacy projection or with no question on chain), plus one entry per question.
+ */
+export interface VotingProcessResultsResponse extends Partial<VotingProcessResults> {
   id: string
   questions: VotingProcessQuestionResults[]
 }
@@ -769,10 +826,9 @@ export interface VotingProcessQuestionRequest {
    */
   type?: VotingProcessQuestionType
   /**
-   * Type-specific configuration. Required for `"multichoice"`, which validates
-   * `1 <= maxChoices <= choices.length` and `minChoices <= maxChoices`.
-   * `"singlechoice"` ignores it. See {@link QuestionTypeSetup.uniqueChoices} for
-   * why that one flag is rejected on multichoice.
+   * Type-specific configuration, required for `"multichoice"`: `1 <= maxChoices <=`
+   * the choice count (the non-blank count with a `blank` choice), `minChoices <= maxChoices`.
+   * `"singlechoice"` ignores it. Multichoice rejects `uniqueChoices`, see {@link QuestionTypeSetup.uniqueChoices}.
    */
   typeSetup?: QuestionTypeSetup
   secretUntilTheEnd?: boolean
@@ -1035,6 +1091,13 @@ export interface AuthResponse {
    * tab's pending votes to it.
    */
   voterRef?: string
+  /**
+   * Server-provided resend cooldown in milliseconds; present on step-0 and
+   * resend success responses when a code is pending. `0` means the voter may
+   * resend immediately; absent when no code is pending (auth-only census or
+   * the code has already been confirmed).
+   */
+  coolDownTime?: number
 }
 
 export interface AuthResendRequest {
@@ -1048,6 +1111,42 @@ export interface CheckMembershipRequest {
   authToken: string
   /** Optional Vochain election id filter; the check reports all questions without it. */
   electionId?: string
+}
+
+/** Why a question is not votable now, set only when {@link ProcessQuestionStatus.votableNow} is false. */
+export type QuestionNotVotableReason =
+  | 'not_in_census'
+  | 'not_eligible'
+  | 'zero_weight'
+  | 'not_published'
+  | 'canceled'
+  | 'closed'
+  | 'signature_limit_reached'
+  | 'not_started'
+  | 'paused'
+  | 'unavailable'
+
+/**
+ * Why a sign request refused a ballot. Per ballot the backend sends not_eligible, closed, canceled,
+ * not_started, paused or unknown_election; the whole-request reasons are not_in_census, zero_weight and unavailable.
+ */
+export type SignRefusalReason = QuestionNotVotableReason | 'unknown_election'
+
+/** One ballot a sign request refused; `index` is its position in the request. */
+export interface SignRefusal {
+  index: number
+  /** The refused ballot's election id, as sent (hex, no `0x`). */
+  upstreamId: string
+  reason: SignRefusalReason | (string & {})
+}
+
+/**
+ * `data` of a refused `sign`, `sign-batch`, `blind-point` or `blind-sign`: `reason` when the
+ * whole request is refused, `ballots` (every refused ballot, in request order) otherwise. Never both.
+ */
+export interface SignRefusalData {
+  reason?: SignRefusalReason | (string & {})
+  ballots?: SignRefusal[]
 }
 
 /** One question's eligibility/vote status in {@link ProcessCheckResponse}. */
@@ -1070,6 +1169,14 @@ export interface ProcessQuestionStatus {
    * census. Absent on a backend that predates it.
    */
   hasSigned?: boolean
+  /**
+   * Whether a sign request made now would pass every CSP check, so the question
+   * can be voted right now. `false` only when it cannot (see {@link reason}).
+   * Absent on a backend that predates it: unknown, not `false`.
+   */
+  votableNow?: boolean
+  /** Why {@link votableNow} is `false`. Set only then. Absent on a backend that predates it. */
+  reason?: QuestionNotVotableReason | (string & {})
 }
 
 /**
@@ -1408,6 +1515,16 @@ export type ProcessPaymentStatus = 'pending' | 'failed' | 'paid' | 'refunded'
 export interface ProcessPriceResponse extends ProcessQuote {
   currency: string
   paymentStatus?: ProcessPaymentStatus
+  /** Whether a published process paid for the signed results certificate; false for a draft. Gate on this, not on the quote's line. */
+  signedCertificatePaid: boolean
+  /** What `buySignedCertificate(processId)` would debit; only on a published process whose certificate is unpaid. */
+  signedCertificateDueCents?: number
+}
+
+/** `amountCents`: what was debited, 0 when the certificate was already paid. */
+export interface SignedCertificatePurchaseResponse {
+  amountCents: number
+  currency: string
 }
 
 /** Query of the public `GET /pricing` calculator. `voters` >= 1. */
@@ -1487,7 +1604,7 @@ export const ApiErrorCode = {
   InsufficientWalletBalance: 40175, // 402, integrator wallet short for a managed org's debit
   QuoteRequired: 40176, // 422, census > 50 000
   PaymentSessionConflict: 40177, // 409, checkout open/completing, draft already paid, payment being refunded, add-on after payment
-  PaymentRequired: 40178, // 402, standard org wallet short at publish, or census growth past the paid price
+  PaymentRequired: 40178, // 402, standard org wallet short at publish or for the signed certificate, or census growth past the paid price
   ManagedOrgHasNoWallet: 40181, // 403
   MaxWritersReached: 40182, // 400, 5 admins/managers incl. pending invites
   SpendCapReached: 40183, // 402
@@ -1497,11 +1614,16 @@ export const ApiErrorCode = {
   VerificationMaxAttempts: 40017, // 400, rate limited, carries RateLimitedData
   AttemptCooldown: 40103, // 401, cooldown between attempts, carries AttemptCooldownData
   ZeroWeightVoter: 40801, // 401, the voter's census weight is zero
+  QuestionChangePending: 40905, // 409, a status or end-date change of the question is being confirmed; retry in a few seconds
+  ProcessIsDraft: 40910, // 409, the signed certificate is bought on a published process; a draft selects it with addOns
+  InvalidBallot: 40187, // 400, the relay refuses a plaintext ballot that breaks its question's rules
+  Maintenance: 50304, // 503, writes refused during scheduled maintenance window
+  NotSupported: 40025, // 400, not supported for this request (no provider or keys on the backend, or this number/account); err.message says which
 } as const
 
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode]
 
-/** 40178 data at publish: the quote flattened plus the wallet balance and what it lacks. */
+/** 40178 data at publish and when buying the signed certificate: the quote flattened plus the wallet balance and what it lacks. */
 export interface PaymentRequiredData extends ProcessQuote {
   balanceCents: number
   shortfallCents: number
@@ -1543,7 +1665,7 @@ export interface AttemptCooldownData {
 
 /**
  * 40037 data on `POST /processes/census/validation`. `null` stands for an empty
- * list. Other 40037 errors carry no data.
+ * list. A refused blind round's 40037 carries a {@link SignRefusalData}; others carry no data.
  */
 export interface CensusValidationErrorData {
   /** Members that pass the check. */
@@ -1558,15 +1680,20 @@ export interface CensusValidationErrorData {
 
 /**
  * The `data` each error code carries. Codes typed `| undefined` can arrive
- * without data (e.g. 40183 when the backend cannot re-read the wallet).
+ * without data (e.g. 40183 when the backend cannot re-read the wallet). Read a sign
+ * refusal with api-client's `signRefusal()`: it also covers 40037 `unavailable`.
  */
 export interface ApiErrorDataByCode {
+  40001: SignRefusalData | undefined
   40017: RateLimitedData | undefined
-  40037: CensusValidationErrorData | undefined
+  40018: SignRefusalData | undefined
+  // A blind round's refusal also arrives as 400 40037 (`{ reason: 'unavailable' }`).
+  40037: CensusValidationErrorData | SignRefusalData | undefined
   40103: AttemptCooldownData
   40175: InsufficientWalletBalanceData
   40178: PaymentRequiredData | CensusGrowthQuote
   40183: SpendCapReachedData | undefined
+  40801: SignRefusalData | undefined
 }
 
 // ─── Organization members (memberbase) ──────────────────────────────────────────
@@ -1839,6 +1966,8 @@ export interface InfoResponse {
   chainId: string
   version: string
   goVersion: string
+  /** Scheduled downtime window, present until it ends (RFC 3339 strings). */
+  maintenance?: { from: string; until: string }
 }
 
 // ─── Client config ────────────────────────────────────────────────────────────

@@ -59,7 +59,7 @@ type MakeProcessQuestionInput = {
    * `meta` mirrors what the API client derives from the question's
    * `metadata.choices` — set it to exercise the extended choice presentation.
    */
-  choices?: Array<{ title: string; value: number; meta?: ChoiceMeta }>
+  choices?: Array<{ title: string; value: number; meta?: ChoiceMeta; blank?: boolean }>
   ballotProtocol?: Partial<BallotProtocol>
   /**
    * Named question type as stored. Inference reads it ahead of the protocol, so it
@@ -136,6 +136,7 @@ export function makeProcess(opts: MakeProcessOptions = {}): VotingProcessRespons
       title: { default: c.title },
       value: c.value,
       ...(c.meta && { meta: c.meta }),
+      ...(c.blank ? { blank: true } : {}),
     })),
     ballotProtocol: { ...DEFAULT_BALLOT_PROTOCOL, ...bpOverrides, ...(q.ballotProtocol ?? {}) },
     // A protocol override means a raw-`ballotProtocol` question, which the backend stores

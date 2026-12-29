@@ -194,3 +194,15 @@ describe('isAbstainVisible', () => {
     expect(isAbstainVisible(unknown, 1)).toBe(true)
   })
 })
+
+describe('questionSelectionRange blank group', () => {
+  it('dense fallback caps at the real choices, not the blank copies', () => {
+    const choices = [
+      { title: { default: 'C0' }, value: 0 },
+      { title: { default: 'C1' }, value: 1 },
+      { title: { default: 'Blank' }, value: 2, blank: true },
+      { title: { default: 'Blank' }, value: 3, blank: true },
+    ]
+    expect(questionSelectionRange({ type: 'multichoice', choices })).toEqual({ min: 1, max: 2 })
+  })
+})

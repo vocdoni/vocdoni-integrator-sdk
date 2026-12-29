@@ -1,6 +1,6 @@
 import { VocdoniApiError } from '@vocdoni/api-client'
 import { describe, expect, it } from 'vitest'
-import { translateCspAuthError, type CspAuthErrorStep, type CspAuthTranslate } from './errors'
+import { CspAuthError, CspCooldownError, translateCspAuthError, type CspAuthErrorStep, type CspAuthTranslate } from './errors'
 
 // Echoes the key and its count, so each assertion names the message branch it reached.
 const t: CspAuthTranslate = (key, substitutions) =>
@@ -9,6 +9,7 @@ const t: CspAuthTranslate = (key, substitutions) =>
 const apiError = (code: number, body: unknown = { code }) => new VocdoniApiError(400, body, 'api failed', code)
 
 const retryBody = (retryAfter: number) => ({ code: 40017, data: { retryAfter } })
+const coolDownBody = (coolDownTime: number) => ({ code: 40103, data: { coolDownTime } })
 
 const options = (hasPassword = false, step: CspAuthErrorStep = 'identify') => ({ step, hasPassword })
 
@@ -21,8 +22,27 @@ describe('translateCspAuthError', () => {
     expect(translateCspAuthError(apiError(code), t, options(true)).message).toBe('csp.errors.credentials_or_password_incorrect')
   })
 
-  it('maps 40103 to the cooldown message', () => {
-    expect(translateCspAuthError(apiError(40103), t, options()).message).toBe('csp.errors.requests_on_cooldown')
+  it('maps 40103 to a CspCooldownError with the cooldown message', () => {
+    const result = translateCspAuthError(apiError(40103), t, options())
+    expect(result).toBeInstanceOf(CspCooldownError)
+    expect(result.message).toBe('csp.errors.requests_on_cooldown')
+  })
+
+  it('reads coolDownTime (ms) from the 40103 body into the CspCooldownError and words it in seconds', () => {
+    const result = translateCspAuthError(apiError(40103, coolDownBody(44200)), t, options())
+    expect(result).toBeInstanceOf(CspCooldownError)
+    expect((result as CspCooldownError).coolDownMs).toBe(44200)
+    expect(result.message).toBe('csp.errors.requests_on_cooldown_seconds:45')
+  })
+
+  it('defaults coolDownMs to 0 when the 40103 body has no coolDownTime', () => {
+    const result = translateCspAuthError(apiError(40103), t, options())
+    expect((result as CspCooldownError).coolDownMs).toBe(0)
+  })
+
+  it('defaults coolDownMs to 0 when coolDownTime is not positive', () => {
+    const result = translateCspAuthError(apiError(40103, { code: 40103, data: { coolDownTime: 0 } }), t, options())
+    expect((result as CspCooldownError).coolDownMs).toBe(0)
   })
 
   it('maps 40801 to the zero voting weight message', () => {
@@ -69,6 +89,23 @@ describe('translateCspAuthError', () => {
     )
   })
 
+  it.each([
+    [40104, 'code', 'csp.errors.code_wrong'],
+    [40105, 'code', 'csp.errors.code_locked'],
+    [40106, 'code', 'csp.errors.resend_expired'],
+    [40106, 'resend', 'csp.errors.resend_expired'],
+    [40107, 'code', 'csp.errors.code_superseded'],
+  ] as const)('maps %i on the %s step to its own message', (code, step, message) => {
+    const result = translateCspAuthError(apiError(code), t, options(false, step))
+    expect(result).toBeInstanceOf(CspAuthError)
+    expect(result.message).toBe(message)
+  })
+
+  it.each([40104, 40105, 40107])('keeps %i unmapped outside the code step', (code) => {
+    const error = apiError(code)
+    expect(translateCspAuthError(error, t, options(false, 'resend'))).toBe(error)
+  })
+
   it('maps 40001 on the code step to the code-rejected message', () => {
     expect(translateCspAuthError(apiError(40001), t, options(false, 'code')).message).toBe('csp.errors.code_rejected')
   })
@@ -77,7 +114,8 @@ describe('translateCspAuthError', () => {
     expect(translateCspAuthError(apiError(40001), t, options(false, 'resend')).message).toBe('csp.errors.resend_expired')
   })
 
-  it('keeps 40001 unmapped on the identify step', () => {
+  it('keeps the server message for 40001 on the identify step', () => {
+    // Step 0 answers an unpublished or canceled process with 40001: its reason must reach the voter.
     const error = apiError(40001)
     expect(translateCspAuthError(error, t, options(false, 'identify'))).toBe(error)
   })

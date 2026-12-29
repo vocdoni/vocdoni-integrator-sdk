@@ -1,5 +1,6 @@
 import type {
   AuthChallengeRequest,
+  BallotProtocol,
   AuthRequest,
   AuthResendRequest,
   AuthResponse,
@@ -8,6 +9,7 @@ import type {
   BlindSignRequest,
   BlindSignResponse,
   CheckMembershipRequest,
+  Choice,
   ConsumedAddressRequest,
   CreateVotingProcessRequest,
   CreateVotingProcessResponse,
@@ -32,6 +34,7 @@ import type {
   SetQuestionsStatusRequest,
   SignBatchRequest,
   SignBatchResponse,
+  SignedCertificatePurchaseResponse,
   SignRequest,
   UpdateProcessCensusResponse,
   UserWeightRequest,
@@ -45,7 +48,13 @@ import type {
   VotingProcessResultsResponse,
   VotingProcessValidateResponse,
 } from '@vocdoni/api-types'
-import { uncastableChoicesReason, unsatisfiableQuestionReason } from '@vocdoni/ballot'
+import {
+  blankChoiceReason,
+  uncastableChoicesReason,
+  unsatisfiableQuestionReason,
+  blankChoiceGroup,
+  withBlankGroup,
+} from '@vocdoni/ballot'
 import type { UpFetch } from 'up-fetch'
 import { normalizeQuestionChoiceMeta } from './choice-meta'
 import { normalizeQuestionStatus, normalizeVotingProcess } from './election-status'
@@ -66,6 +75,142 @@ function isEnqueued(res: PublishProcessResponse | EnqueuedResponse): res is Enqu
 function toMultiLang(value: LocalizedInput | undefined): MultiLangString | undefined {
   if (value == null) return undefined
   return typeof value === 'string' ? { default: value } : value
+}
+
+/** True for a multichoice question whose ballots are encrypted until the end. */
+function isSecretMultichoice(question: VotingProcessQuestionRequest): boolean {
+  return question.type === 'multichoice' && question.secretUntilTheEnd === true
+}
+
+/**
+ * How many blank choices a question's group stores: K = max(minChoices, 1) on a secret
+ * multichoice, one otherwise. Shared by the rebuild and its checks so the formula can't drift.
+ */
+function blankGroupSize(question: VotingProcessQuestionRequest): number {
+  return isSecretMultichoice(question) ? Math.max(question.typeSetup?.minChoices ?? 0, 1) : 1
+}
+
+/** The choice's title as a language map, so `'Blank'` and `{ default: 'Blank' }` compare equal. */
+function titleKey(choice: Choice): string {
+  return JSON.stringify(toMultiLang(choice.title))
+}
+
+/**
+ * True when the trailing blank run is one blank echoed back, not a second option: its extras repeat
+ * the first blank's title, or they are the copies {@link withBlankGroup} makes after the first blank
+ * was renamed. A lone extra only counts by title, since its value alone proves nothing.
+ */
+function isEchoedBlankGroup(choices: Choice[]): boolean {
+  const { start, ok } = blankChoiceGroup(choices)
+  if (!ok) return false
+  const extras = choices.slice(start + 1)
+  if (extras.every((choice) => titleKey(choice) === titleKey(choices[start]))) return true
+  if (extras.length < 2 || extras.some((choice) => titleKey(choice) !== titleKey(extras[0]))) return false
+  // The copies count on from the highest value among the real choices and the first blank.
+  const top = Math.max(choices[start].value ?? 0, ...choices.slice(0, start).map((choice) => choice.value ?? 0))
+  return extras.every((choice, i) => (choice.value ?? 0) === top + i + 1)
+}
+
+/**
+ * True when a secret multichoice's protocol is the one its type and typeSetup derive, so dropping it
+ * loses nothing. maxCount is not compared, as the group's K changes it.
+ */
+function isTypeDerivedProtocol(protocol: BallotProtocol, typeSetup: VotingProcessQuestionRequest['typeSetup']): boolean {
+  const totalCostMatches =
+    !protocol.maxTotalCost || !typeSetup?.maxChoices || protocol.maxTotalCost === typeSetup.maxChoices
+  return (
+    protocol.maxValue === 1 &&
+    protocol.costExponent === 1 &&
+    !protocol.costFromWeight &&
+    !protocol.uniqueValues &&
+    protocol.maxVoteOverwrites === 0 &&
+    totalCostMatches
+  )
+}
+
+/**
+ * Lay a question's blank group out to the count the backend stores, see {@link blankGroupSize}.
+ * Never mutates the input. A secret multichoice drops `ballotProtocol` only when type and typeSetup
+ * derive it, and throws on one they can't express.
+ */
+function applyBlankGroup(question: VotingProcessQuestionRequest, index: number): VotingProcessQuestionRequest {
+  const sent = question.choices ?? []
+  if (!sent.some((choice) => choice.blank === true)) return question
+  // A second blank that isn't a copy of the first is left as sent, for validation to refuse. A lone
+  // misplaced blank on a secret multichoice still reaches withBlankGroup, which names the misplacement.
+  if (!isEchoedBlankGroup(sent) && (!isSecretMultichoice(question) || blankChoiceGroup(sent).size > 1)) {
+    return question
+  }
+
+  let choices
+  try {
+    choices = withBlankGroup(sent, blankGroupSize(question))
+  } catch (error) {
+    throw new Error(`Question ${index}: ${(error as Error).message}`)
+  }
+
+  if (!isSecretMultichoice(question)) {
+    // A collapse leaves an echoed protocol counting the old copies, which the backend refuses.
+    const collapsed = choices.length !== sent.length
+    if (!collapsed || !question.type) return { ...question, choices }
+    const { ballotProtocol: _ballotProtocol, ...rest } = question
+    return { ...rest, choices }
+  }
+
+  const { ballotProtocol, ...rest } = question
+  if (ballotProtocol && !isTypeDerivedProtocol(ballotProtocol, question.typeSetup)) {
+    throw new Error(
+      `Question ${index}: a secretUntilTheEnd multichoice question with a blank choice takes its ballot from type and typeSetup; remove ballotProtocol`,
+    )
+  }
+  return { ...rest, choices }
+}
+
+/**
+ * The backend accepts a blank choice only on the singlechoice and multichoice types. A type
+ * is required here; a protocol sent alongside it (as a draft read returns) is judged by layout.
+ */
+function validateBlankChoice(question: VotingProcessQuestionRequest, index: number): void {
+  const choices = question.choices ?? []
+  const blanks = choices.filter((choice) => choice.blank === true)
+  if (blanks.length === 0) return
+
+  const namedType = question.type === 'singlechoice' || question.type === 'multichoice'
+  if (!namedType) {
+    throw new Error(`Question ${index}: a blank choice requires type 'singlechoice' or 'multichoice'`)
+  }
+  // Only a secret multichoice stores several blanks, and only as its echoed group; any other is a second option.
+  if (blanks.length > 1 && (!isSecretMultichoice(question) || !isEchoedBlankGroup(choices))) {
+    // A renamed copy of a two-blank group can't be told from a second option, so point at the way out.
+    const hint = blankChoiceGroup(choices).ok ? '; to rename a blank group, send only its first blank' : ''
+    throw new Error(`Question ${index}: a question may have at most one blank choice${hint}`)
+  }
+  // Shared with the ballot encoder. Legacy pick-slot metadata is refused even where the backend
+  // derives a dense layout, since the encoder may read the published question as pick-slot.
+  const shared = blankChoiceReason({ ...question, choices })
+  if (shared) throw new Error(`Question ${index}: ${shared}`)
+  const nonBlank = choices.length - blanks.length
+  if (nonBlank === 0) {
+    throw new Error(`Question ${index}: a blank choice needs at least one other choice`)
+  }
+  const blankValue = blanks[0].value ?? 0
+  if (choices.some((choice) => choice.blank !== true && (choice.value ?? 0) === blankValue)) {
+    throw new Error(`Question ${index}: the blank choice's value must not repeat another choice's value`)
+  }
+  // An unbounded multichoice would let a ballot mark blank together with every other choice.
+  if (question.type === 'multichoice' && !question.typeSetup?.maxChoices) {
+    throw new Error(`Question ${index}: a multichoice with a blank choice needs typeSetup.maxChoices`)
+  }
+  if (question.type === 'multichoice' && question.typeSetup && question.typeSetup.maxChoices > nonBlank) {
+    throw new Error(
+      `Question ${index}: typeSetup.maxChoices (${question.typeSetup.maxChoices}) exceeds the ${nonBlank} non-blank choices`,
+    )
+  }
+  // A group of K blanks is K fields a single ballot must fill, so it can't outgrow maxChoices.
+  const size = blankGroupSize(question)
+  if (question.type === 'multichoice' && question.typeSetup && size > question.typeSetup.maxChoices) {
+    throw new Error(`Question ${index}: the blank group of ${size} exceeds typeSetup.maxChoices (${question.typeSetup.maxChoices})`)
+  }
 }
 
 /**
@@ -97,6 +242,8 @@ function toMultiLang(value: LocalizedInput | undefined): MultiLangString | undef
  *   (`multichoice`, whose dense layout is position-addressed).
  */
 function validateQuestionBallotConfig(question: VotingProcessQuestionRequest, index: number): void {
+  validateBlankChoice(question, index)
+
   if (question.ballotProtocol) {
     // The *question*-level rule: same pigeonhole check, plus the declared-ranked
     // maxValue: 0 case the protocol-level rule deliberately waves through.
@@ -140,17 +287,18 @@ function validateQuestionBallotConfig(question: VotingProcessQuestionRequest, in
 }
 
 /**
- * Normalize a voting process draft for the API: every human-facing string becomes a
- * language map. Question ballot configs are validated, never rewritten — see
- * {@link validateQuestionBallotConfig} for why silently correcting them is wrong.
+ * Normalize a voting process draft for the API: every human-facing string becomes a language map.
+ * The blank group is the one question rewrite ({@link applyBlankGroup}), as the backend stores a
+ * count the caller can't set; other ballot configs are only validated, never corrected.
  */
 function normalizeVotingProcessRequest(req: CreateVotingProcessRequest): CreateVotingProcessRequest {
-  req.questions?.forEach(validateQuestionBallotConfig)
+  const questions = req.questions?.map(applyBlankGroup)
+  questions?.forEach(validateQuestionBallotConfig)
   return {
     ...req,
     title: toMultiLang(req.title)!,
     description: toMultiLang(req.description),
-    questions: req.questions?.map((q) => ({
+    questions: questions?.map((q) => ({
       ...q,
       title: toMultiLang(q.title)!,
       description: toMultiLang(q.description),
@@ -277,6 +425,8 @@ export class ElectionsClient {
    * so skip `jobs.waitFor` then. Per-question outcomes land in the job's
    * `result.questions`. Fails with 409 for drafts (edit those through
    * {@link update} instead).
+   * The resize job may stay pending ~15 min when the chain drops the tx (up to ~30 min while the
+   * organization recovers a dropped publish tx), so pass `jobs.waitFor` a `timeoutMs` of at least 35 min.
    */
   async addCensusMembers(id: string, memberIds: string[]): Promise<UpdateProcessCensusResponse> {
     return this.fetch<UpdateProcessCensusResponse>(path`/processes/${id}/census`, {
@@ -330,7 +480,7 @@ export class ElectionsClient {
   // ─── Payment ────────────────────────────────────────────────────────────────
   // Pay-per-process billing. Quoting never charges; only the verified webhook moves money.
 
-  /** Server-side quote of a draft via `GET /processes/{id}/price`. Quoting never charges or claims anything. */
+  /** Server-side quote of a process via `GET /processes/{id}/price`. Quoting never charges or claims anything. */
   async getPrice(id: string): Promise<ProcessPriceResponse> {
     return this.fetch<ProcessPriceResponse>(path`/processes/${id}/price`).catch(handleError)
   }
@@ -366,7 +516,7 @@ export class ElectionsClient {
   /**
    * Buy census headroom for a paid process via `POST /processes/{id}/census/checkout`. When the wallet
    * covers it, the difference is debited at once: `sessionId` and `clientSecret` come back empty.
-   * The only payment route an API key may call, and only when no checkout would open.
+   * An API key may call it only when no checkout would open.
    */
   async censusCheckout(id: string, body: ProcessCensusCheckoutRequest): Promise<ProcessCheckoutResponse> {
     return this.fetch<ProcessCheckoutResponse>(path`/processes/${id}/census/checkout`, {
@@ -376,8 +526,23 @@ export class ElectionsClient {
   }
 
   /**
+   * Buy the signed results certificate of a published process via `POST /processes/{id}/signed-certificate`.
+   * Debits the wallet and never opens a checkout; safe to repeat, since a paid one debits 0. A short wallet is
+   * 402 40178 with `shortfallCents`, or 40175/40183 for a managed org; a draft is 409 40910.
+   */
+  async buySignedCertificate(id: string): Promise<SignedCertificatePurchaseResponse> {
+    return this.fetch<SignedCertificatePurchaseResponse>(path`/processes/${id}/signed-certificate`, {
+      method: 'POST',
+    }).catch(handleError)
+  }
+
+  /**
    * Change the status of a single question in a process.
    * `PUT /processes/{processId}/questions/{questionId}/status`.
+   * The job may stay pending ~15 min when the chain drops the tx (up to ~30 min while the organization
+   * recovers a dropped publish tx), so pass `jobs.waitFor` a `timeoutMs` of at least 35 min. It may answer
+   * 409 · 40905 (a change of this question is still being confirmed; retry in a few seconds) and
+   * 503 · 50303 while the organization's txs are busy (retry after Retry-After).
    */
   async setQuestionStatus(processId: string, questionId: string, status: string): Promise<EnqueuedResponse> {
     return this.fetch<EnqueuedResponse>(path`/processes/${processId}/questions/${questionId}/status`, {
@@ -389,6 +554,10 @@ export class ElectionsClient {
   /**
    * Bulk-change the status of multiple questions in a process.
    * `PUT /processes/{processId}/questions/status`.
+   * The job may stay pending ~15 min when the chain drops the tx (up to ~30 min while the organization
+   * recovers a dropped publish tx), so pass `jobs.waitFor` a `timeoutMs` of at least 35 min. It may answer
+   * 409 · 40905 (a change of this question is still being confirmed; retry in a few seconds) and
+   * 503 · 50303 while the organization's txs are busy (retry after Retry-After).
    */
   async bulkSetQuestionStatus(processId: string, req: SetQuestionsStatusRequest): Promise<EnqueuedResponse> {
     return this.fetch<EnqueuedResponse>(path`/processes/${processId}/questions/status`, {

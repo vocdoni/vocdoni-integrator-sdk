@@ -1,5 +1,57 @@
 # @vocdoni/ballot
 
+## 1.7.1
+
+### Patch Changes
+
+- Updated dependencies [22f841f]
+- Updated dependencies [4fc1d00]
+- Updated dependencies [cba8636]
+  - @vocdoni/api-types@2.11.0
+
+## 1.7.0
+
+### Minor Changes
+
+- a0ce355: Carry the ballot protocol minimums `minValue` and `minTotalCost` (optional, absent means no minimum) on `BallotProtocol` and `VoteType`, and refuse a ballot below them before it is encoded: `encodeBallot`, `encodeQuestionBallot` and `validateSelections` throw a `BallotMinimumError`, and `questionSelectionRange` raises a dense multichoice's minimum picks to `minTotalCost`. The chain drops an encrypted ballot below a minimum at tally without telling the voter, so this check is what protects secret elections.
+
+### Patch Changes
+
+- Updated dependencies [a0ce355]
+- Updated dependencies [bb5f9d5]
+  - @vocdoni/api-types@2.10.0
+
+## 1.6.0
+
+### Minor Changes
+
+- c4e1b66: Support a blank-vote group: a trailing run of several blank choices on a dense (approval) question, as used by secret-until-the-end multichoice with a minimum. Adds `blankChoiceGroup`, `withBlankGroup` and `expandBlankSelection`; a blank vote sets every field of its group, and decoded results report only the first blank's row, with percentages counting the blank once. `blankChoiceReason` now refuses a blank with `openValue` on any of the blanks, not just the first. `isBlankSelection` now returns true for any non-empty selection made only of blank values, duplicates included; before, it had to be exactly the single blank.
+
+### Patch Changes
+
+- Updated dependencies [7c5a2e9]
+- Updated dependencies [c4e1b66]
+- Updated dependencies [0ac2d75]
+  - @vocdoni/api-types@2.9.0
+
+## 1.5.0
+
+### Minor Changes
+
+- 75d12ea: Add the explicit blank-vote choice: `blankChoice`, `blankChoiceReason` and `isBlankSelection`. Encoding and validation accept a blank choice only alone on a single-choice or dense (approval/multichoice) question, and decoded results flag its row with `blank: true`.
+
+### Patch Changes
+
+- Updated dependencies [75d12ea]
+  - @vocdoni/api-types@2.8.0
+
+## 1.4.2
+
+### Patch Changes
+
+- Updated dependencies [8b29aef]
+  - @vocdoni/api-types@2.7.0
+
 ## 1.4.1
 
 ### Patch Changes

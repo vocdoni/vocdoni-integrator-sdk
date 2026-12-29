@@ -13,6 +13,7 @@ function run(args: string[], extraEnv: Record<string, string> = {}) {
   delete env.GITHUB_ACTIONS
   delete env.VOCDONI_SEQUENCER_DEPLOY_KEY
   delete env.SAAS_BACKEND_DEPLOY_KEY
+  delete env.VOCDONI_SEQUENCER_TOKEN
   Object.assign(env, extraEnv)
   const res = spawnSync('bash', [scriptPath, ...args], { env, encoding: 'utf8' })
   return { status: res.status, stdout: res.stdout, stderr: res.stderr }
@@ -60,6 +61,20 @@ describe('integration-build-image.sh', () => {
       expect(res.status).toBe(1)
       expect(res.stdout).toBe('')
       expect(res.stderr).toMatch(/^ERROR: SAAS_BACKEND_DEPLOY_KEY is empty: saas-backend is private/)
+      expect(res.stderr.trim().split('\n')).toHaveLength(1)
+    }
+  })
+
+  it('exits before any git call when saas-backend has no vocdoni-sequencer token in GitHub Actions', () => {
+    for (const extraEnv of [
+      { GITHUB_ACTIONS: 'true', SAAS_BACKEND_DEPLOY_KEY: 'x' },
+      { GITHUB_ACTIONS: 'true', SAAS_BACKEND_DEPLOY_KEY: 'x', VOCDONI_SEQUENCER_TOKEN: '' },
+      { GITHUB_ACTIONS: 'true', SAAS_BACKEND_DEPLOY_KEY: 'x', VOCDONI_SEQUENCER_DEPLOY_KEY: 'x' },
+    ]) {
+      const res = run(['saas-backend', 'main'], extraEnv)
+      expect(res.status).toBe(1)
+      expect(res.stdout).toBe('')
+      expect(res.stderr).toMatch(/^ERROR: VOCDONI_SEQUENCER_TOKEN is empty: the saas-backend image reads/)
       expect(res.stderr.trim().split('\n')).toHaveLength(1)
     }
   })

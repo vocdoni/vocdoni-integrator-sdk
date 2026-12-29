@@ -7,9 +7,9 @@ import {
 } from '@vocdoni/api-client'
 import { apiKey, integratorOrgAddress, makeAdminClient, makeClient } from './helpers'
 
-// Pay-per-process billing (saas-backend#819) via the integrator key. No Stripe,
-// and the one publish is refused by the spend cap before any debit. Skips on
-// backends that predate #819 (wallet route 404).
+// Pay-per-process billing (saas-backend#819) via the integrator key. No Stripe;
+// the only debit is the signed certificate (€39) bought on a free process. Skips
+// on backends that predate #819 (wallet route 404).
 const suite = apiKey ? describe : describe.skip
 
 const MEMBER_NUMBERS = ['1', '2', '3']
@@ -22,6 +22,7 @@ suite('pay-per-process billing (saas-backend#819, live)', () => {
   let managed = ''
   let integrator = ''
   let draftId = ''
+  let publishedId = ''
   let groupId = ''
 
   // Body of the draft, with or without the paid add-on. PUT replaces the draft,
@@ -103,8 +104,18 @@ suite('pay-per-process billing (saas-backend#819, live)', () => {
   afterAll(async () => {
     if (!managed) return
     // Best effort: the org is disposable, so a failed cleanup must not fail the run.
-    await admin.organizations.deleteManaged(managed).catch(() => undefined)
-  })
+    // An org with a live process cannot be deleted, so end the published one first.
+    try {
+      if (publishedId) {
+        const { questions } = await admin.elections.get(publishedId)
+        const { jobId } = await admin.elections.setQuestionStatus(publishedId, questions[0].id, 'ENDED')
+        await admin.jobs.waitFor(jobId, { timeoutMs: 120000, intervalMs: 2000 })
+      }
+      await admin.organizations.deleteManaged(managed)
+    } catch (err) {
+      console.warn('payg cleanup failed:', err)
+    }
+  }, 180000)
 
   it('reads the integrator wallet: integer balanceCents and a history array', async ({ skip }) => {
     if (!paygBackend) skip()
@@ -186,6 +197,34 @@ suite('pay-per-process billing (saas-backend#819, live)', () => {
     const lifted = await admin.organizations.updateManaged(managed, { spendCapCents: null })
     expect(lifted.spendCapCents).toBeNull()
   })
+
+  it('buys the signed certificate of a published process once', async ({ skip }) => {
+    if (!paygBackend) skip()
+    // Without add-ons these three voters are free, so the certificate is the only debit.
+    const processId = await admin.elections.create(draftBody(false))
+    const draftError = await admin.elections.buySignedCertificate(processId).catch((err: unknown) => err)
+    expect(isApiError(draftError, ApiErrorCode.ProcessIsDraft), 'a draft was not refused with 40910').toBe(true)
+
+    publishedId = processId
+    await admin.elections.publishAndWait(processId, { timeoutMs: 180000 })
+    const unpaid = await admin.elections.getPrice(processId)
+    expect(unpaid.signedCertificatePaid).toBe(false)
+    expect(unpaid.signedCertificateDueCents).toBe(SIGNED_CERT_CENTS)
+
+    expect(await admin.elections.buySignedCertificate(processId)).toEqual({
+      amountCents: SIGNED_CERT_CENTS,
+      currency: 'eur',
+    })
+    const paid = await admin.elections.getPrice(processId)
+    expect(paid.signedCertificatePaid).toBe(true)
+    expect(paid.signedCertificateDueCents).toBeUndefined()
+
+    // A repeat debits nothing.
+    expect((await admin.elections.buySignedCertificate(processId)).amountCents).toBe(0)
+    const { history } = await admin.organizations.getWallet(integrator)
+    const debits = history.filter((entry) => entry.processId === processId)
+    expect(debits.map((entry) => entry.amountCents)).toEqual([-SIGNED_CERT_CENTS])
+  }, 240000)
 
   it('prices a census through the public calculator', async ({ skip }) => {
     if (!paygBackend) skip()

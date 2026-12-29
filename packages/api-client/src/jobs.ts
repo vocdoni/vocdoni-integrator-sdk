@@ -1,6 +1,7 @@
 import type { JobsResponse, JobStatusResponse } from '@vocdoni/api-types'
 import type { UpFetch } from 'up-fetch'
-import { handleError, VocdoniApiError } from './errors'
+import { handleError, MAINTENANCE_HEADER, parseMaintenanceWindow, VocdoniApiError } from './errors'
+import type { MaintenanceWindow } from './errors'
 import { path } from './path'
 
 /**
@@ -22,6 +23,8 @@ const DEFAULT_MAX_FAILING_MS = 60_000
 const INTERVAL_BACKOFF = 1.5
 /** Each wait is randomized down by up to this fraction, so voters who sent together do not poll together. */
 const INTERVAL_JITTER = 0.2
+/** Server clock offsets below this are `Date` header rounding and latency, not skew. */
+const MIN_CLOCK_SKEW_MS = 5_000
 /**
  * Messages fetch implementations give the TypeError of a request that never got a response
  * (Chromium, Firefox, Safari, undici, cross-fetch). Other TypeErrors, such as an invalid URL or
@@ -45,7 +48,9 @@ export interface WaitForJobOptions {
   maxIntervalMs?: number
   /**
    * Max time to wait before giving up, in ms. Default 300000 (5 min). Transient poll failures
-   * (network errors, 429, 502, 503, 504) are retried until then, or until `maxFailingMs`.
+   * (network errors, 429, 502, 503, 504) are retried until then, or until `maxFailingMs`. When a
+   * poll announces a maintenance window that starts before the deadline, the deadline moves to
+   * `timeoutMs` after the window ends, since the backend holds the job pending until then.
    */
   timeoutMs?: number
   /**
@@ -111,7 +116,22 @@ export class JobsClient {
   constructor(private readonly fetch: UpFetch) {}
 
   async get(jobId: string, signal?: AbortSignal): Promise<JobStatusResponse> {
-    return this.fetch<JobStatusResponse>(path`/jobs/${jobId}`, { signal }).catch(handleError)
+    return (await this.poll(jobId, signal)).job
+  }
+
+  /** Gets a job along with the maintenance window its response announced, if any. */
+  private async poll(
+    jobId: string,
+    signal?: AbortSignal,
+  ): Promise<{ job: JobStatusResponse; maintenance?: MaintenanceWindow; serverNow?: number }> {
+    return this.fetch(path`/jobs/${jobId}`, {
+      signal,
+      parseResponse: async (res) => ({
+        job: (await res.json()) as JobStatusResponse,
+        maintenance: parseMaintenanceWindow(res.headers.get(MAINTENANCE_HEADER)),
+        serverNow: Date.parse(res.headers.get('date') ?? '') || undefined,
+      }),
+    }).catch(handleError)
   }
 
   /**
@@ -132,7 +152,7 @@ export class JobsClient {
   /**
    * Poll a job until it reaches a terminal state, backing off from `intervalMs` to
    * `maxIntervalMs` and retrying transient poll failures for up to `maxFailingMs` in a row,
-   * waiting at least their `Retry-After`.
+   * waiting at least their `Retry-After`, and extending the deadline over a maintenance window.
    * @returns The completed job (status `completed`).
    * @throws {JobFailedError} when the job ends as `failed`.
    */
@@ -146,7 +166,15 @@ export class JobsClient {
       onPoll,
     } = opts
     const maxIntervalMs = Math.max(opts.maxIntervalMs ?? DEFAULT_MAX_INTERVAL_MS, intervalMs)
-    const deadline = Date.now() + timeoutMs
+    let deadline = Date.now() + timeoutMs
+    // The window is in server time; browsers can only read `Date` when the API exposes it via CORS.
+    let skewMs = 0
+    // A window that starts before the deadline holds the job until it ends: wait timeoutMs from there.
+    const extendOver = (m?: MaintenanceWindow) => {
+      if (m && m.from.getTime() - skewMs < deadline) {
+        deadline = Math.max(deadline, m.until.getTime() - skewMs + timeoutMs)
+      }
+    }
     let answeredAt = Date.now()
     let interval = intervalMs
 
@@ -155,10 +183,15 @@ export class JobsClient {
       let job: JobStatusResponse | undefined
       let retryAfterMs = 0
       try {
-        job = await this.get(jobId, signal)
+        const res = await this.poll(jobId, signal)
+        job = res.job
+        const offset = res.serverNow === undefined ? 0 : res.serverNow - Date.now()
+        skewMs = Math.abs(offset) > MIN_CLOCK_SKEW_MS ? offset : 0
+        extendOver(res.maintenance)
         answeredAt = Date.now()
       } catch (err) {
         signal?.throwIfAborted()
+        if (err instanceof VocdoniApiError) extendOver(err.maintenance)
         const now = Date.now()
         if (!isTransientPollError(err) || now >= deadline || now - answeredAt >= maxFailingMs) throw err
         retryAfterMs = (err instanceof VocdoniApiError && err.retryAfterMs) || 0

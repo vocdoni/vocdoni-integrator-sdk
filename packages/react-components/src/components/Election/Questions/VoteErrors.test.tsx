@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { VocdoniApiError } from '@vocdoni/api-client'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeProcess, renderWithComponents } from '../../../test-utils'
@@ -11,6 +12,7 @@ const state = vi.hoisted(() => ({
   pendingVotes: {} as Record<string, true>,
   voteStatus: {} as Record<string, string>,
   voterQuestions: [] as Array<{ questionId: string; hasVoted: boolean }>,
+  droppedQuestions: [] as Array<{ questionId: string; reason?: string }>,
   status: 'ONGOING',
 }))
 vi.mock('@vocdoni/react-providers', () => ({
@@ -24,6 +26,7 @@ vi.mock('@vocdoni/react-providers', () => ({
     pendingVotes: state.pendingVotes,
     voteStatus: state.voteStatus,
     voterQuestions: state.voterQuestions,
+    droppedQuestions: state.droppedQuestions,
   }),
 }))
 vi.mock('../../../confirm/useConfirm', () => ({
@@ -36,6 +39,7 @@ vi.mock('../../../confirm/useConfirm', () => ({
 }))
 
 import { ElectionQuestions } from './Questions'
+import { useQuestionsForm, type QuestionsFormContextState } from './Form'
 
 const oneQuestion = [{ title: 'Q1', choices: [{ title: 'A', value: 0 }, { title: 'B', value: 1 }] }]
 const twoQuestions = [
@@ -64,6 +68,7 @@ beforeEach(() => {
   state.pendingVotes = {}
   state.voteStatus = {}
   state.voterQuestions = []
+  state.droppedQuestions = []
   state.status = 'ONGOING'
 })
 
@@ -102,6 +107,18 @@ describe('a failed vote is reported to the voter', () => {
     expect(message).toHaveTextContent('Your vote could not be cast')
     // The chain's reason survives: it is the only account of why it failed.
     expect(message).toHaveTextContent(NOT_STARTED)
+  })
+
+  it("says the ballot broke its question's rules instead of showing the relay detail", async () => {
+    // The relay's 40187 names the rule in its detail; the voter gets the fix to make, not the detail.
+    state.vote = vi
+      .fn()
+      .mockRejectedValue(new VocdoniApiError(400, null, 'ballot does not follow the question\'s rules', 40187))
+    const { container } = render()
+    submit(container)
+
+    expect(await screen.findByText(/doesn't follow the question's rules/)).toBeInTheDocument()
+    expect(screen.queryByText(/could not be cast/)).toBeNull()
   })
 
   it('marks the message as a form-level error, not a field one', async () => {
@@ -319,6 +336,32 @@ describe('a question-by-question vote (#111)', () => {
       ],
       'These questions are not open for voting right now. Try again once they open.',
     ],
+    [
+      'a paused question with its reason',
+      [{ questionId: 'q-0', status: 'PAUSED', reason: 'paused' }],
+      'This question is not open for voting right now. Try again once it opens.',
+    ],
+    [
+      'one running question the check reads not votable (zero_weight)',
+      [{ questionId: 'q-0', status: 'ONGOING', reason: 'zero_weight' }],
+      'This question cannot be voted right now.',
+    ],
+    [
+      'running questions with no reason',
+      [
+        { questionId: 'q-0', status: 'ONGOING' },
+        { questionId: 'q-1', status: 'ONGOING' },
+      ],
+      'These questions cannot be voted right now.',
+    ],
+    [
+      'a paused and a running question not votable (unavailable)',
+      [
+        { questionId: 'q-0', status: 'PAUSED', reason: 'paused' },
+        { questionId: 'q-1', status: 'ONGOING', reason: 'unavailable' },
+      ],
+      'These questions cannot be voted right now.',
+    ],
   ])('words a NoOpenQuestionError for %s', async (_case, questions, text) => {
     const error = new Error('No question open for voting') as Error & { questions: unknown }
     error.name = 'NoOpenQuestionError'
@@ -443,6 +486,24 @@ describe('a question the voter is not eligible for (ineligible)', () => {
     expect(await screen.findByText(text)).toBeInTheDocument()
   })
 
+  it.each([
+    ['one question', [{ questionId: 'q-1' }], 'You have already voted on this question.'],
+    [
+      'several questions',
+      [{ questionId: 'q-0' }, { questionId: 'q-1' }],
+      'You have already voted on these questions.',
+    ],
+  ])('words a QuestionsAlreadyVotedError for %s', async (_case, questions, text) => {
+    // The message differs from the translation: the mapping must be by name.
+    const error = new Error('Every question named in `only` has already been voted') as Error & { questions: unknown }
+    error.name = 'QuestionsAlreadyVotedError'
+    error.questions = questions
+    state.vote = vi.fn().mockRejectedValue(error)
+    const { container } = render(twoQuestions)
+    submit(container, ['A', 'C'])
+    expect(await screen.findByText(text)).toBeInTheDocument()
+  })
+
   it('words an EligibilityChangedError', async () => {
     // The message differs from the translation: the mapping must be by name.
     const error = new Error('boom')
@@ -453,5 +514,178 @@ describe('a question the voter is not eligible for (ineligible)', () => {
     expect(
       await screen.findByText('Your eligibility changed since the ballot was shown. Review your answers and vote again.'),
     ).toBeInTheDocument()
+  })
+})
+
+describe('an answer the last vote did not count (not votable now)', () => {
+  it('tells the voter which question was not counted, by its number', () => {
+    state.election = makeProcess({ questions: twoQuestions })
+    state.droppedQuestions = [{ questionId: state.election.questions[1].id, reason: 'closed' }]
+    renderWithComponents(<ElectionQuestions />)
+
+    const notice = screen.getByText('Your answer to question 2 was not counted: it can no longer be voted.')
+    expect(notice).toHaveAttribute('data-variant', 'form')
+    expect(notice).toHaveAttribute('data-question-id', state.election.questions[1].id)
+    expect(screen.queryByText(/question 1 was not counted/)).toBeNull()
+  })
+
+  it('lists every dropped question in question order', () => {
+    state.election = makeProcess({ questions: twoQuestions })
+    state.droppedQuestions = [
+      { questionId: state.election.questions[1].id, reason: 'paused' },
+      { questionId: state.election.questions[0].id, reason: 'closed' },
+    ]
+    renderWithComponents(<ElectionQuestions />)
+
+    const notices = screen.getAllByText(/was not counted/)
+    expect(notices.map((n) => n.textContent)).toEqual([
+      'Your answer to question 1 was not counted: it can no longer be voted.',
+      'Your answer to question 2 was not counted: it cannot be voted right now.',
+    ])
+  })
+
+  it.each([
+    ['closed', 'Your answer to question 2 was not counted: it can no longer be voted.'],
+    ['canceled', 'Your answer to question 2 was not counted: it can no longer be voted.'],
+    ['paused', 'Your answer to question 2 was not counted: it cannot be voted right now.'],
+    ['zero_weight', 'Your answer to question 2 was not counted: it cannot be voted right now.'],
+    [undefined, 'Your answer to question 2 was not counted: it cannot be voted right now.'],
+  ])('words a dropped question with reason %s', (reason, text) => {
+    state.election = makeProcess({ questions: twoQuestions })
+    state.droppedQuestions = [{ questionId: state.election.questions[1].id, reason }]
+    renderWithComponents(<ElectionQuestions />)
+
+    expect(screen.getByText(text)).toHaveAttribute('data-question-id', state.election.questions[1].id)
+  })
+
+  it('shows no dropped notice while the vote error is shown', async () => {
+    state.election = makeProcess({ questions: twoQuestions })
+    state.droppedQuestions = [{ questionId: state.election.questions[1].id, reason: 'closed' }]
+    state.vote = vi.fn().mockRejectedValue(new Error(NOT_STARTED))
+    const { container } = renderWithComponents(<ElectionQuestions />)
+    expect(screen.getByText(/was not counted/)).toBeInTheDocument()
+
+    submit(container, ['A', 'C'])
+
+    expect(await screen.findByText(/could not be cast/)).toBeInTheDocument()
+    expect(screen.queryByText(/was not counted/)).toBeNull()
+  })
+
+  it('renders no notice when nothing was dropped', () => {
+    state.election = makeProcess({ questions: twoQuestions })
+    renderWithComponents(<ElectionQuestions />)
+    expect(screen.queryByText(/was not counted/)).toBeNull()
+  })
+
+  it('renders the fields when useElection omits droppedQuestions', () => {
+    state.election = makeProcess({ questions: twoQuestions })
+    state.droppedQuestions = undefined as unknown as []
+    renderWithComponents(<ElectionQuestions />)
+    expect(screen.getByLabelText('A')).toBeInTheDocument()
+    expect(screen.queryByText(/was not counted/)).toBeNull()
+  })
+})
+
+describe('a sign request the CSP refused with its reasons', () => {
+  const refused = (data: unknown, status = 401, code = 40001) =>
+    new VocdoniApiError(status, { error: 'refused', code, data }, 'member not eligible for this question', code, data)
+  const ballot = (index: number, reason: string) => ({ index, upstreamId: 'aa'.repeat(32), reason })
+
+  it.each([
+    ['not_in_census', 'You are not eligible to vote in this process'],
+    ['zero_weight', "You don't have enough voting power to access the election."],
+    ['unavailable', 'Anonymous voting is temporarily unavailable. Try again later.'],
+  ])('words a whole-request %s', async (reason, text) => {
+    state.vote = vi.fn().mockRejectedValue(refused({ reason }))
+    const { container } = render(twoQuestions)
+    submit(container, ['A', 'C'])
+    expect(await screen.findByText(text)).toHaveAttribute('data-variant', 'form')
+  })
+
+  it.each([
+    ['closed', [ballot(0, 'closed')], 'Voting is closed for this question.'],
+    ['closed and canceled', [ballot(0, 'closed'), ballot(1, 'canceled')], 'Voting is closed for these questions.'],
+    ['paused', [ballot(0, 'paused')], 'This question is not open for voting right now. Try again once it opens.'],
+    ['not_started', [ballot(0, 'not_started'), ballot(1, 'not_published')], 'These questions are not open for voting right now. Try again once they open.'],
+    ['not_eligible', [ballot(0, 'not_eligible')], 'You are not eligible to vote on this question.'],
+    ['unknown_election', [ballot(0, 'unknown_election')], 'Your ballot names a question that is not part of this vote. Reload the page and try again.'],
+    ['mixed reasons', [ballot(0, 'closed'), ballot(1, 'not_eligible')], 'These questions cannot be voted right now.'],
+    ['an unknown reason', [ballot(0, 'some_new_reason')], 'This question cannot be voted right now.'],
+  ])('words refused ballots: %s', async (_case, ballots, text) => {
+    state.vote = vi.fn().mockRejectedValue(refused({ ballots }))
+    const { container } = render(twoQuestions)
+    submit(container, ['A', 'C'])
+    expect(await screen.findByText(text)).toHaveAttribute('data-variant', 'form')
+  })
+
+  it.each([
+    ['no data', undefined],
+    ['an unknown whole-request reason', { reason: 'some_new_reason' }],
+    ['only malformed ballots', { ballots: [{ index: 'x' }] }],
+  ])('keeps the generic message for a refusal with %s', async (_case, data) => {
+    state.vote = vi.fn().mockRejectedValue(refused(data))
+    const { container } = render(twoQuestions)
+    submit(container, ['A', 'C'])
+    expect(await screen.findByText('Your vote could not be cast: member not eligible for this question')).toBeInTheDocument()
+  })
+})
+
+describe('casting from the form', () => {
+  /** Renders the real form and exposes useQuestionsForm() through the ElectionQuestions slot. */
+  function renderCaptured(questions = oneQuestion) {
+    state.election = makeProcess({ questions })
+    let api: QuestionsFormContextState | undefined
+    const Capture = () => {
+      api = useQuestionsForm()
+      return null
+    }
+    const view = renderWithComponents(<ElectionQuestions />, {
+      components: {
+        ElectionQuestions: ({ form }) => (
+          <div>
+            <Capture />
+            {form}
+          </div>
+        ),
+      },
+    })
+    return { ...view, api: () => api! }
+  }
+
+  it('AC11: submitting the default form calls vote() with one argument when there is no memo', async () => {
+    state.vote = vi.fn().mockResolvedValue('vote-id')
+    const { container } = render()
+    submit(container)
+
+    await waitFor(() => expect(state.vote).toHaveBeenCalled())
+    expect(state.vote.mock.calls[0]).toStrictEqual([[[0]]])
+  })
+
+  it('AC11: submitting the default form calls vote() with two arguments when there is a memo', async () => {
+    state.vote = vi.fn().mockResolvedValue('vote-id')
+    const { container, api } = renderCaptured()
+    act(() => api().fmethods.setValue('memo.0', 'Other: neither'))
+    submit(container)
+
+    await waitFor(() => expect(state.vote).toHaveBeenCalled())
+    expect(state.vote.mock.calls[0]).toStrictEqual([[[0]], ['Other: neither']])
+  })
+
+  it('AC12: trigger() then vote(getValues(), { only }) casts with a question left unanswered, and clears the last error', async () => {
+    state.vote = vi.fn().mockRejectedValueOnce(new Error(NOT_STARTED)).mockResolvedValue('vote-id')
+    const { api } = renderCaptured(twoQuestions)
+    // Q1 answered; Q2 is a required single choice left unanswered.
+    fireEvent.click(screen.getByLabelText('A'))
+    const cast = () =>
+      act(async () => {
+        if (await api().fmethods.trigger(['0'])) await api().vote(api().fmethods.getValues(), { only: ['q-0'] })
+      })
+
+    await cast()
+    expect(await screen.findByText(/could not be cast/)).toBeInTheDocument()
+    await cast()
+    expect(state.vote).toHaveBeenCalledTimes(2)
+    expect(state.vote).toHaveBeenLastCalledWith([[0], []], undefined, { only: ['q-0'] })
+    expect(screen.queryByText(/could not be cast/)).toBeNull()
   })
 })

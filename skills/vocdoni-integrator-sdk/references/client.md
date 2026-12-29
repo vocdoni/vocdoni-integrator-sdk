@@ -85,7 +85,7 @@ somewhere the client can read on demand.
 
 ### Network helpers and ids
 
-Pure helpers, no request. `VocdoniNetwork` is `'dev' | 'stg' | 'prod'`, and
+Pure helpers, no request. `VocdoniNetwork` is `'dev' | 'stg' | 'try' | 'prod'`, and
 `VOCDONI_NETWORKS` maps each to its `gateway` and `explorer` URLs:
 
 ```ts
@@ -93,10 +93,10 @@ import {
   isVocdoniNetwork, networkFromChainId, resolveNetwork, explorerVoteUrl, explorerElectionUrl, explorerOrganizationUrl,
 } from '@vocdoni/api-client'
 
-networkFromChainId('vocdoni/LTS/1.3') // 'prod' (LTS → prod, STAGE/STG → stg, DEV → dev)
+networkFromChainId('vocdoni/LTS/1.3') // 'prod' (LTS → prod, STAGE/STG → stg, TRY → try, DEV → dev)
 networkFromChainId('vocdoni/TEST/1')  // undefined: unknown chains never fall back to dev
 resolveNetwork('stg')                 // 'stg': a network name wins over a chain id
-isVocdoniNetwork(env.NETWORK)         // type guard for 'dev' | 'stg' | 'prod' (case-sensitive)
+isVocdoniNetwork(env.NETWORK)         // type guard for 'dev' | 'stg' | 'try' | 'prod' (case-sensitive)
 
 // Link builders take a network name or a chain id; undefined when it does not resolve or the id is empty
 explorerVoteUrl(process.chainId, voteId)        // {explorer}/verify/{voteId}
@@ -139,6 +139,12 @@ Ids to keep straight: `processId` is the process's **Mongo id** (what
 `client.setLang(...)`) before step 0 to override the language; otherwise, the
 voter receives the notification in the organization's default language.
 
+To test SMS 2FA on dev or staging without a phone, give members a test number:
+a backend with `VOCDONI_SMSTESTPREFIXES` set (never production) sends no SMS to
+numbers starting with one of its prefixes, and the OTP is the number's last 6
+digits (`+442079460123` → `460123`), like Stripe's 4242 card. Cooldowns, attempt
+limits and code expiry apply as for real numbers.
+
 Note the full process read (`client.elections.get`) is **public** for
 published processes (saas-backend#599; drafts 404 to non-managers, and
 `eligibleMemberIds` is stripped) — the voter app reads `chainId` and the
@@ -178,11 +184,15 @@ await client.elections.resend(processId, { authToken, email: 'voter@example.com'
 // Voter status — census membership, weight and PER-QUESTION eligibility in one
 // call. Ineligibility is belongsToProcess=false with HTTP 200, not an error.
 const { belongsToProcess, questions, weight } = await client.elections.check(processId, { authToken })
-// questions[i] — { questionId, upstreamId, canVote, hasVoted, hasSigned? }
+// questions[i] — { questionId, upstreamId, canVote, hasVoted, hasSigned?, votableNow?, reason? }
 // hasVoted = the vote is on chain; hasSigned = the CSP authorized it (may not be
 // on chain). An anonymous census always reports hasVoted=false: verify its
 // nullifier with verifyVotes(). A backend that predates hasSigned omits it and
 // reports "signed" as hasVoted.
+// votableNow = a sign request made now would pass every CSP check. Absent on a
+// backend that predates it (unknown, not false). reason is set only when it is
+// false: not_in_census | not_eligible | zero_weight | not_published | canceled |
+// closed | signature_limit_reached | not_started | paused | unavailable.
 
 // Get CSP signature over an ephemeral voter address, per question.
 // A question's signing slot is consumed on success — it cannot be signed twice.
@@ -202,6 +212,15 @@ const { signatures } = await client.elections.signBatch(processId, {
 // signatures[i] — { upstreamId, signature?, weight?, code?, error? }
 // ⚠️ Match by `upstreamId`, do not zip: a dropped entry would silently shift
 //    every signature onto the wrong question.
+// A refused request (sign, sign-batch, blind-point, blind-sign) signs nothing and says why
+// in err.data, read with signRefusal(err) → { reason? } | { ballots? } | undefined:
+//   ballots — 401 40001, EVERY refused ballot { index, upstreamId, reason } in request order;
+//             reason: a check reason (closed, paused, not_eligible…) or unknown_election
+//   reason  — the whole request: not_in_census (401 40001 / 404 40018), zero_weight (401 40801),
+//             unavailable (400 40037, anonymous voting switched off)
+//   undefined — no data (an older backend) or no well-formed ballot: nothing says which was refused
+// Malformed ballot entries are skipped; a missing upstreamId reads ''. It also reads a
+// VocdoniApiError thrown by another copy of @vocdoni/api-client (matched by err.name).
 
 // Voter's census weight
 const { weight } = await client.elections.weight(processId, { authToken })
@@ -229,11 +248,21 @@ try {
   } else if (isApiError(err, ApiErrorCode.AttemptCooldown)) {
     // 40103 (401): wait before retrying. err.data.coolDownTime is in milliseconds.
   } else if (isApiError(err, ApiErrorCode.ZeroWeightVoter)) {
-    // 40801 (401): the voter's census weight is zero.
+    // 40801 (401): the voter's census weight is zero. On a sign route err.data is { reason: 'zero_weight' }.
+  } else if (isApiError(err, ApiErrorCode.NotSupported)) {
+    // 40025 (400): the challenge can't be delivered: no SMS/email provider on this backend,
+    // or this number isn't reachable (a non-test number on a test-prefix-only backend). See err.message.
   }
   throw err
 }
 ```
+
+The vote relay (`POST /vote` and the all-or-nothing batch `POST /votes`) answers 400 · 40187
+(`ApiErrorCode.InvalidBallot`) when a plaintext ballot breaks its question's rules: a multichoice
+pick count or value out of range, blank combined with another pick, or a singlechoice without exactly
+one known value. The error's detail names the rule. Encrypted (`secretUntilTheEnd`) questions are
+not checked, so the client's own checks still apply (and a blank vote there marks a whole blank
+group to meet `minChoices`, see `references/voting.md`).
 
 ### Anonymous census: blind signing
 
@@ -320,8 +349,12 @@ const election = await client.elections.get(mongoId)
 //                                only; a secret question's matrix stays empty until
 //                                the keys are revealed; `memos?: string[]` holds the
 //                                `openValue` choice's voter memos (manager reads
-//                                only, best effort, absent when none)
+//                                only, best effort, absent when none);
+//                                `blankVotes?`, `totalCensus?`, `identifiedUsers?`,
+//                                see QuestionResults below
 // election.chainId         — vochain chain id votes are signed against (omitempty).
+// election.results         — process-wide VotingProcessResults (published, single read only):
+//                            { voteCount, totalCensus?, identifiedUsers? }
 
 // List processes
 const { processes, pagination } = await client.elections.list({ orgAddress, page, limit, status })
@@ -333,9 +366,12 @@ const { processes, pagination } = await client.elections.list({ orgAddress, page
 // question status yet, so that combination returns nothing.
 
 // Get per-question results — public, LIVE tallies (finalResults marks live vs final)
-const { questions } = await client.elections.getResults(mongoId)
+const { voteCount, totalCensus, identifiedUsers, questions } = await client.elections.getResults(mongoId)
+// Root: VotingProcessResults flattened (all absent on legacy processes). voteCount is the highest
+// question voteCount (a lower bound); totalCensus/identifiedUsers are Manager/Admin-only.
 // questions[i] — { questionId, upstreamId, voteCount, maxVoters, finalResults,
 //                 results?: string[][] (raw histogram; see ballot protocol),
+//                 blankVotes?: string, totalCensus?: number, identifiedUsers?: number,
 //                 memos?: string[] (open-value voter memos; manager reads only,
 //                                   see question.results above) }
 
@@ -361,11 +397,20 @@ const draftId = await client.elections.create({
       // every ballot (rejected at submission; dropped at tally if encrypted). create/update reject it, as the API does, and
       // throw on a raw ballotProtocol whose uniqueValues cannot be satisfied.
       // A ranked ballot uses a ballotProtocol instead. See references/voting.md.
+      // A choice with blank: true is the explicit blank vote (needs saas-backend#963; older
+      // backends drop the flag). One per question (copies of its first blank aside), named types only, never with openValue,
+      // never the only choice, and a multichoice needs maxChoices <= the non-blank choices. Its value
+      // must be unique. On a secretUntilTheEnd multichoice it becomes a group, see below.
       type: 'singlechoice',
       choices: [{ title: 'No', value: 0 }, { title: 'Yes', value: 1 }],
     },
   ],
 })
+
+// Blank on a secretUntilTheEnd multichoice: create/update expand the one blank you send into a
+// trailing group of max(minChoices, 1) blanks and drop that question's ballotProtocol when type and
+// typeSetup derive it (one they can't express throws). Reads
+// return the whole group, and sending it back is fine. See "Blank group" in references/voting.md.
 
 // Admin: publish the draft on-chain. Async — returns { jobId } to poll (or
 // { address, status } if already published). publishAndWait does the polling.
@@ -382,8 +427,13 @@ const { jobId: sjob } = await client.elections.bulkSetQuestionStatus(mongoId, {
   status: 'paused', // 'ready' | 'paused' | 'ended' | 'canceled'
   questions: process.questions.map((q) => ({ id: q.id })), // omit → all published questions
 })
-await client.jobs.waitFor(sjob)
+// The job may stay pending ~15 min when the chain drops the tx (up to ~30 min while the organization
+// recovers a dropped publish tx), so pass jobs.waitFor a timeoutMs of at least 35 min.
+await client.jobs.waitFor(sjob, { timeoutMs: 35 * 60_000 })
 // Single question: setQuestionStatus(processId, questionId, status).
+// Either may answer 409 · 40905 (ApiErrorCode.QuestionChangePending: a change of this question is
+// still being confirmed; retry in a few seconds) and 503 · 50303 while the organization's txs are
+// busy (retry after Retry-After). The end-date route answers them too.
 
 // Admin: look up census members by credential, with per-question voted status.
 // field is limited to 'email' | 'phone' | 'memberNumber' | 'nationalId'.
@@ -398,8 +448,10 @@ const { participants } = await client.elections.participants(mongoId, {
 // drafts 409 — edit those via update()). jobId tracks the async on-chain
 // maxCensusSize bump when one is needed; absent when no election can grow
 // (only READY/PAUSED questions are resized), so skip waitFor then.
+// The resize job may stay pending ~15 min when the chain drops the tx (up to ~30 min while the
+// organization recovers a dropped publish tx), so pass jobs.waitFor a timeoutMs of at least 35 min.
 const { added, jobId } = await client.elections.addCensusMembers(mongoId, ['m-1', 'm-2'])
-if (jobId) await client.jobs.waitFor(jobId)
+if (jobId) await client.jobs.waitFor(jobId, { timeoutMs: 35 * 60_000 })
 
 // Admin: publish-readiness dry-run (GET /processes/{id}/validation).
 const { valid, errors } = await client.elections.validate(mongoId)
@@ -407,7 +459,8 @@ const { valid, errors } = await client.elections.validate(mongoId)
 // Admin: validate a census spec before wiring it to a process
 // (POST /processes/census/validation; resolves an OK string, 400s with detail).
 await client.elections.validateCensus({ orgAddress, census: { authFields: ['memberNumber'] } })
-// A 400 with 40037 (ApiErrorCode.InvalidData) carries CensusValidationErrorData in err.data:
+// A 400 with 40037 (ApiErrorCode.InvalidData) carries CensusValidationErrorData in err.data
+// (typed as a union with SignRefusalData: narrow with 'duplicates' in err.data):
 // memberIds (members that pass), duplicates, missingData, notFound, each string[] | null.
 
 // Drafts: update(id, draft) PUTs the same shape as create and resolves void
@@ -500,7 +553,8 @@ that is deleted, or a publish that fails for good, credits its payment back (`cr
 50 000 voters a process is quote-only and cannot be paid self-service.
 
 ```ts
-// Quote a draft: { lines, totalCents, quoteRecommended, quoteRequired, currency, paymentStatus? }
+// Quote a process: { lines, totalCents, quoteRecommended, quoteRequired, currency, paymentStatus?,
+// signedCertificatePaid, signedCertificateDueCents? }
 const price = await client.elections.getPrice(draftId)
 
 // Public calculator: no auth, no draft. Branding and customUrl are priced as requested.
@@ -553,6 +607,15 @@ try {
   `update`. The 2FA add-ons come from `census.twoFaFields`, not from here. Adding
   `branding` or `customUrl` to a draft already paid without it is 409 · 40177, unless the
   organization has already paid for that add-on.
+- **Signed certificate after publishing.** `buySignedCertificate(id)` debits the signed results
+  certificate of a published process, open or ended, from the wallet and returns
+  `{ amountCents, currency }` (0 when already paid, so a retry is safe). Admin, or a
+  `voting:write` key. It never opens a checkout: on 402 · 40178 top the wallet up by
+  `data.shortfallCents` (`topUpWallet`, €1 minimum) and call again. A managed org gets
+  402 · 40175 or 40183, and a draft 409 · 40910 (`ApiErrorCode.ProcessIsDraft`; select it with
+  `addOns`). 503 · 50302 is busy: call again. 409 · 40901 is final: the organization is being deleted.
+  Gate on `getPrice(id).signedCertificatePaid`, not on the quote's
+  `signedCertificate` line; `signedCertificateDueCents` is the price while unpaid.
 
 **Wallet** (`client.organizations`):
 
@@ -604,7 +667,8 @@ const job = await client.jobs.get(jobId)
 const job = await client.jobs.waitFor(jobId, {
   intervalMs: 1000,        // default 1000: first wait, grows x1.5 per pending poll (up to 20% shorter, jitter)
   maxIntervalMs: 5000,     // default 5000 (or intervalMs when larger): cap of the wait
-  timeoutMs: 300000,       // default 300000 (5 min)
+  timeoutMs: 300000,       // default 300000 (5 min); org-tx jobs (status change, census resize) can
+                           //   stay pending ~15 min, ~30 while a dropped publish tx is recovered: pass >= 35 min
   maxFailingMs: 60000,     // default 60000: give up after polls fail this long in a row
   signal,                  // optional AbortSignal
   expectType: 'relay_vote', // optional: throw if the completed job.type differs
@@ -685,6 +749,7 @@ interface PublishedVotingProcessResponse extends VotingProcessBase {
   published: true
   startDate: string
   endDate: string
+  results?: VotingProcessResults      // process-wide counters; single read only (never on list items)
 }
 
 interface VotingProcessQuestion {
@@ -713,12 +778,30 @@ interface QuestionResults {
   finalResults?: boolean
   results?: string[][]                // raw histogram; absent until a tally exists (secret
                                       // questions stay empty until key reveal)
+  blankVotes?: string                 // blank choice's tally, same unit as results (weight on a
+                                      // weighted census); absent with no blank or no tally yet
+  totalCensus?: number                // min(maxVoters, census size, eligibility subset), in voters;
+                                      // abstentions = max(totalCensus - voteCount, 0). Manager/Admin-only
+  identifiedUsers?: number            // voters who logged in while eligible, frozen at close; can be
+                                      // below voteCount. Manager/Admin-only, absent on legacy processes
+  memos?: string[]                    // open-value voter memos; manager reads only, best effort
+}
+
+// Process-wide counters: `results` on a published single read, flattened (all optional) at the
+// root of getResults(); absent on legacy processes
+interface VotingProcessResults {
+  voteCount: number                   // highest question voteCount: a lower bound on distinct voters;
+                                      // questions may have different electorates, don't subtract it
+  totalCensus?: number                // current census size; clamp differences at 0. Manager/Admin-only
+  identifiedUsers?: number            // distinct voters who logged in while eligible for any question.
+                                      // Manager/Admin-only
 }
 
 // Voter status for a process (client.elections.check)
 interface ProcessCheckResponse {
   belongsToProcess: boolean
-  questions: ProcessQuestionStatus[]  // { questionId, upstreamId?, canVote, hasVoted, hasSigned? }
+  questions: ProcessQuestionStatus[]  // { questionId, upstreamId?, canVote, hasVoted, hasSigned?, votableNow?, reason? }
+                                      // reason: QuestionNotVotableReason | string, set only when votableNow is false
   weight?: string                     // hex census weight
 }
 

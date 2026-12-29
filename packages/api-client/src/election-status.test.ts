@@ -354,6 +354,10 @@ describe('processVoteCount', () => {
     expect(processVoteCount(results(10, 8, 10))).toBe(10)
   })
 
+  it('prefers the process-wide voteCount when the backend sends it', () => {
+    expect(processVoteCount({ ...results(10, 8), voteCount: 12 })).toBe(12)
+  })
+
   it('returns 0 for missing results or an empty question list', () => {
     expect(processVoteCount(undefined)).toBe(0)
     expect(processVoteCount(null)).toBe(0)

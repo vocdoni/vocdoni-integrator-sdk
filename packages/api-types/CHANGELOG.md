@@ -1,5 +1,67 @@
 # @vocdoni/api-types
 
+## 2.11.0
+
+### Minor Changes
+
+- 22f841f: `ApiErrorCode.NotSupported` (40025): CSP auth step 0 and resend answer it when the challenge can't be delivered, instead of accepting a code that is never sent: the backend has no SMS or email provider, or it can't reach this number (a non-test number on a backend that only sends to SMS test prefixes). `err.message` says which. It is the same code a backend without certificate gateway keys returns for certificate auth.
+- 4fc1d00: CspAuth: server-driven resend countdown, the code step's own refusals, and es/ca translations
+
+  - `auth0` and `resend` return the server's `coolDownTime` (ms); the code step counts down from it and
+    disables the resend button (`resendDisabled` slot prop), also after a 40103 (`CspCooldownError`).
+  - Words saas-backend's code refusals: 40104 wrong code, 40105 locked, 40106 expired (also on a resend),
+    40107 a code from an earlier, expired message. 40001 stays for older backends.
+  - A recognised refusal is thrown as `CspAuthError` and shown as worded, without the "Failed to resend
+    code" prefix. A 40103 with a wait says the seconds left.
+  - Adds Spanish (es) and Catalan (ca) translations for the CSP section.
+
+- cba8636: Support the scheduled maintenance window (vocdoni/saas-backend#872).
+
+  - `@vocdoni/api-types`: `InfoResponse` gains `maintenance?: { from: string; until: string }` (present until the window ends); `ApiErrorCode.Maintenance` (50304) is exported.
+  - `@vocdoni/api-client`: `VocdoniApiError.maintenance` carries the `X-Maintenance-Window` a refused write announced (`parseMaintenanceWindow` is exported too), next to the existing `retryAfterMs`. `jobs.waitFor` reads the window from every poll and, when it starts before the deadline, waits `timeoutMs` past its end, so jobs the backend holds through the window (votes relayed by `ElectionProvider` included) no longer time out. No option to pass. The window is compared against the server clock when the poll's `Date` header is readable (browsers need the API to expose it through CORS), so a skewed device clock does not cancel the extension.
+
+## 2.10.0
+
+### Minor Changes
+
+- a0ce355: Carry the ballot protocol minimums `minValue` and `minTotalCost` (optional, absent means no minimum) on `BallotProtocol` and `VoteType`, and refuse a ballot below them before it is encoded: `encodeBallot`, `encodeQuestionBallot` and `validateSelections` throw a `BallotMinimumError`, and `questionSelectionRange` raises a dense multichoice's minimum picks to `minTotalCost`. The chain drops an encrypted ballot below a minimum at tally without telling the voter, so this check is what protects secret elections.
+- bb5f9d5: Add `totalCensus` and `identifiedUsers` to `QuestionResults`, and a process-wide `VotingProcessResults` (`voteCount`, `totalCensus`, `identifiedUsers`), flattened at the root of `VotingProcessResultsResponse` and as `results` on a published process read. `QuestionResults.abstentions` is removed, as the backend no longer sends it. Its replacement means something different: `max(totalCensus - voteCount, 0)` counts every eligible voter who didn't vote and changes live (a revocation lowers `totalCensus`), while the old field counted only voters who logged in without voting, frozen at close. For that meaning, start from `identifiedUsers`, which can be below `voteCount`.
+
+## 2.9.0
+
+### Minor Changes
+
+- 7c5a2e9: `QuestionResults` (and so `VotingProcessQuestionResults`) declares `blankVotes?: string`, the tally of the question's blank choice in the same unit as `results`, and `abstentions?: number`, the voters who logged in while eligible for the question and haven't voted it, frozen when it ends. Both are absent when the backend can't give them: no blank choice or no tally yet, and for abstentions a transient count failure or a legacy process. Needs saas-backend#973.
+- 0ac2d75: A refused `sign`, `sign-batch`, `blind-point` or `blind-sign` now says why (saas-backend#906). `@vocdoni/api-types` adds `SignRefusalData` (`{ reason?, ballots? }`, never both), `SignRefusal` (`{ index, upstreamId, reason }`) and `SignRefusalReason` (the check's reasons plus `unknown_election`), types the `data` of 40001, 40018 and 40801 as `SignRefusalData | undefined`, and adds `SignRefusalData` to the `data` of 40037. `@vocdoni/api-client` adds `signRefusal(err)`, which reads it from any `VocdoniApiError` (including the 400 40037 `unavailable` of a blind round, and one thrown by another copy of the package), skips malformed ballot entries, reads a missing `upstreamId` as `''`, and returns `undefined` when the error carries no reason and no well-formed ballot.
+
+  `vote()` reads the refusal instead of re-checking. A sign batch refused with `data.ballots` drops exactly the refused questions, lists the ones given a ballot in `droppedQuestions` with the CSP's reason, and signs the rest once; it relays the stored txs alone when nothing else is left. With none stored, it throws `NoOpenQuestionError` (each refused question with its reason) when every reason says the question is not open (`closed`, `canceled`, `paused`, `not_started`, `not_published`), and rethrows the refusal otherwise. A ballot with no `upstreamId` maps by its index only outside an anonymous census, where a blind-sign index does not match the request. A whole-request `data.reason` (`not_in_census`, `zero_weight`, `unavailable`, even sent with `ballots`), a refused ballot outside the batch, or a second refusal is thrown with its `data`. A 401 with no `data` (an older backend), or with no well-formed ballot, keeps the re-check of the previous release.
+
+  `<ElectionQuestions />` words a refusal by its reasons: closed, not open yet and ineligible ballots reuse those texts, `not_in_census` and `zero_weight` reuse the form and auth texts, and `unavailable` and `unknown_election` get `errors.vote_refused_unavailable` and `errors.vote_refused_unknown_election`.
+
+  Org-key tx jobs can stay pending ~15 min when the chain drops a tx, up to ~30 min while the organization recovers a dropped publish tx (saas-backend#925). `ActionsProvider` now waits up to 35 min for its status job, and stops waiting when it unmounts or the election changes; `jobs.waitFor` keeps its 5 min default, so pass `timeoutMs` of at least 35 min to wait for `setQuestionStatus`, `bulkSetQuestionStatus` or `addCensusMembers` jobs. A status change may answer 409 40905, now `ApiErrorCode.QuestionChangePending` (a change of this question is still being confirmed; retry in a few seconds), and 503 50303 while the organization's txs are busy (retry after Retry-After).
+
+### Patch Changes
+
+- c4e1b66: Send a secret-until-the-end multichoice blank as the K = max(minChoices, 1) trailing blank choices the backend stores. `elections.create` and `elections.update` build the group from the one blank sent, and drop that question's `ballotProtocol` when type and typeSetup derive it; a `ballotProtocol` they can't express throws. The blank-choice checks now refuse a group larger than `maxChoices`. On singlechoice and plaintext multichoice, a trailing run of copies of the first blank collapses to that one blank, and a typed question's `ballotProtocol` is dropped with it. A different second blank is refused on every question type. `Choice.blank` documents the group.
+
+## 2.8.0
+
+### Minor Changes
+
+- 75d12ea: Add `Choice.blank` for the explicit blank-vote choice, and have `elections.create` and `elections.update` reject misplaced blank choices before sending them. The vote relay's refusal of a plaintext ballot that breaks its question's rules is now `ApiErrorCode.InvalidBallot` (40187).
+
+## 2.7.0
+
+### Minor Changes
+
+- 8b29aef: `ProcessQuestionStatus`, the per-question entry of the check response, gains `votableNow?: boolean` and `reason?: QuestionNotVotableReason`: `votableNow: false` means a sign request made now would fail the CSP checks, and `reason` says why (`closed`, `paused`, `not_in_census`…; the union keeps newer reasons typed as strings). An absent `votableNow` is unknown, not `false`, so a backend that predates the field behaves as before.
+
+  `vote()` no longer loses every vote when a question closes while the voter casts (vocdoni/vocdoni-app#2093). A question the fresh check reads `votableNow: false` is skipped, the rest are cast, and `droppedQuestions` lists the skipped ones with their reason. `NoOpenQuestionError` entries carry that `reason`, with a status that matches it: `closed` reads `ENDED`, `paused` reads `PAUSED`. A question with another reason, or none, keeps its wire status once the process runs, and reads `UPCOMING` before the start date. When the CSP refuses a whole sign batch with a 401, `vote()` re-checks once and signs the questions still votable, but only when the re-check leaves every question's state unchanged; otherwise the 401 is rethrown. A refused batch spends no signature.
+
+  `<ElectionQuestions />` shows a notice for each dropped answer, hidden while a vote error is shown. A `closed` or `canceled` reason reads "Your answer to question 2 was not counted: it can no longer be voted." (`errors.vote_dropped_question`); any other reason, or none, reads "Your answer to question 2 was not counted: it cannot be voted right now." (`errors.vote_dropped_question_not_votable`). A `NoOpenQuestionError` that lists a question of a running process the check reads as not votable (a reason other than closed, canceled or not-open-yet, or none) reads "This question cannot be voted right now." (`errors.vote_not_votable_question`, plural `errors.vote_not_votable_questions`).
+
+  Unchanged: `canVote: false` is still `ineligible` while the process runs, stored txs are re-sent whatever `votableNow` says, connect-time state does not read `votableNow`, and an older backend behaves as before.
+
 ## 2.6.1
 
 ### Patch Changes

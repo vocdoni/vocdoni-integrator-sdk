@@ -58,6 +58,12 @@ export interface DecodedChoiceResult {
   votes: number
   /** The percentage of total votes (0-100), or null if not computable */
   percentage: number | null
+  /**
+   * `true` only on the explicit blank choice's row, the first of a blank group. Encrypted ballots
+   * aren't relay-checked, so a ballot setting only some of the group's fields differs by row.
+   * A crafted ballot marking blank plus other fields is counted in every row it marks.
+   */
+  blank?: true
 }
 
 /**

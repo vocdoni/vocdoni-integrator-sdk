@@ -69,7 +69,8 @@ if (!check.belongsToProcess) throw new Error('Voter is not in this census')
 
 // hasSigned: already authorized — a second blind signature is refused. (An
 // anonymous census never reports hasVoted; verify with elections.verifyVotes.)
-const votable = check.questions.filter((q) => q.canVote && !q.hasVoted && !q.hasSigned && q.upstreamId)
+// votableNow false: closed or paused now (q.reason says which) — skip it.
+const votable = check.questions.filter((q) => q.canVote && !q.hasVoted && !q.hasSigned && q.votableNow !== false && q.upstreamId)
 if (votable.length === 0) throw new Error('Nothing left to vote on')
 
 // ─── 3. Blind CSP signing — ALL questions in one call ────────────────────────

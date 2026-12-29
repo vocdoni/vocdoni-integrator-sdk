@@ -18,6 +18,7 @@ real API.
 - [Pinning upstream commits](#pinning-upstream-commits)
 - [What it covers](#what-it-covers)
 - [Pay-per-process billing (`payg.itest.ts`)](#pay-per-process-billing-paygitestts)
+- [Votable-now contract (`votable-now.itest.ts`)](#votable-now-contract-votable-nowitestts)
 - [Configuration](#configuration)
 
 ## Why one suite
@@ -28,7 +29,7 @@ so there are no dev-DB fixtures to rot. It runs in CI
 (`.github/workflows/integration.yml`) against a disposable saas-api + vochain
 container on every pull request, on pushes to `main`, and on a nightly
 schedule. The whole job takes ~7 minutes (~5.7 min of it the suite itself:
-11 on-chain elections and 44 votes, each a CSP sign + relay + job poll).
+13 on-chain elections and 52 votes, each a CSP sign + relay + job poll).
 
 To run the same stack locally:
 
@@ -63,8 +64,8 @@ directly. If port `8080` (or `8025`) is already taken locally, set
 `INTEGRATION_HOST_PORT` (and/or `INTEGRATION_MAILHOG_PORT`) to an alternate port
 before calling `up`.
 `up` funds the integrator wallet with `INTEGRATION_WALLET_CENTS` (default
-€100,000). Each run spends €330 of it and nothing refunds it, so a reused stack
-lasts about 300 runs.
+€100,000). Each run spends €435 of it and nothing refunds it, so a reused stack
+lasts about 229 runs.
 
 The backend account is funded at genesis (`VOCONED_CHAIN_FUNDEDACCOUNTS`), which
 voconed applies only when it creates the chain. The chain lives in Postgres, in the
@@ -135,11 +136,15 @@ The `up` step prints the two images it is using, so a run shows what it tested.
 Use `SAAS_BACKEND_IMAGE` and `saas-backend` the same way.
 
 Both upstreams are private, so building them locally needs your own SSH access to
-the respective repository. If the ghcr.io packages are private, run
+the respective repository. A saas-backend image also reads the vocdoni-sequencer Go
+module, with a token that can read it in `VOCDONI_SEQUENCER_TOKEN` (e.g.
+`VOCDONI_SEQUENCER_TOKEN=$(gh auth token)`). If the ghcr.io packages are private, run
 `docker login ghcr.io` before pulling them.
 
 CI needs the `VOCDONI_SEQUENCER_DEPLOY_KEY` and `SAAS_BACKEND_DEPLOY_KEY` repo
-secrets (read-only deploy keys) and read access to those packages for this repo.
+secrets (read-only deploy keys), the vocdoni-infra-bot `VOCDONI_INFRA_BOT_CLIENT_ID`
+variable and `VOCDONI_INFRA_BOT_PRIVATE_KEY` secret (a saas-backend build mints a
+vocdoni-sequencer token with them), and read access to those packages for this repo.
 Fork PR pushes get no secrets, so they cannot build a pinned source image; a
 maintainer's `/integration` comment can.
 
@@ -151,10 +156,12 @@ maintainer's `/integration` comment can.
 3. Read the auto-created "All members" group.
 4. No standalone census step: each process embeds its CSP census from that
    group (below).
-5. Create and publish 5 processes (each embedding its census via
+5. Create and publish 6 processes (each embedding its census via
    `census: { groupId, authFields }` — publish rejects censusless processes) —
    single-choice, multi-choice, a `secretUntilTheEnd` single-choice whose
-   per-question encryption keys are polled after publish, an **anonymous**
+   per-question encryption keys are polled after publish, a `secretUntilTheEnd`
+   multichoice with a blank (its blank expanded to `max(minChoices, 1)` trailing fields on
+   create; one voter picks two real choices, the rest cast the blank), an **anonymous**
    single-choice (`census.anonymous`, voted through the two-round blind CSP
    flow), and a **ballot protocol matrix** (6 questions: approval, capped approval, pick-slot
    multichoice, ranked, budget, quadratic). For each, prove the
@@ -174,14 +181,21 @@ maintainer's `/integration` comment can.
    → `blindSign` → unblind — and casts an `ECDSA_BLIND_PIDSALTED` proof, which
    is the only end-to-end check that the SDK, the backend and the chain salt
    the census key identically.
-7. Assert one distinct vote nullifier per (member, question) — 40 in total —
+7. Assert one distinct vote nullifier per (member, question) — 52 in total —
    and that `sign-info` reports neither address nor nullifier for the anonymous
    process while reporting both for every other one.
 8. Read the live public tallies (`getResults` + single reads): every question
    reaches `voteCount = 4` with `finalResults = false`, `maxVoters` = census
    size, and — for cleartext questions — the **decoded per-choice tally**
    matches the expected result exactly (a secret question's matrix stays hidden
-   until key reveal).
+   until key reveal). The multi-choice process also has a blank-only question:
+   its `blank` choice reads back flagged, and the decoded row carries `blank: true`.
+9. Reveal the secret multichoice-with-blank process: `setQuestionStatus(…, 'ENDED')`
+   on each question, waiting for the job. The keykeepers then reveal the keys and
+   the chain commits the tally as `RESULTS`; poll `getResults` (public) until every
+   question reads `finalResults: true` with a matrix, then assert the decoded tally
+   (voter 1 picked A and C, the other three cast the blank: A = 1, B = 0, C = 1,
+   blank = 3) and exactly one blank row, the blank group's copies not shown.
 
 ### Why decoded tallies, not just `voteCount`
 
@@ -198,15 +212,26 @@ asserted here rather than only the two named question types.
 Covers the saas-backend#819 billing surface through the integrator key, with no
 Stripe: the integrator wallet read (`getWallet`), draft add-ons and their echo,
 the per-draft price quote, the managed org's spend cap (set, listed, and a
-publish refused with `40183` before any debit), and the public `/pricing`
-calculator. It publishes nothing that spends money and cleans up its managed org
-at the end.
+publish refused with `40183` before any debit), the signed certificate bought on
+a published process, and the public `/pricing` calculator. The certificate is its
+only debit: each run spends €39 of the integrator wallet. It cleans up its
+managed org at the end.
 
 The suite creates a managed org first and finds the integrator org from
 `INTEGRATION_ORG_ADDRESS`, or else from the new org's `managedBy`. If neither
 gives an address it fails. Against a backend that predates #819 the wallet route
 answers 404, and the suite skips every test with a console note instead of
 failing.
+
+## Votable-now contract (`votable-now.itest.ts`)
+
+Pins the backend behaviour behind the react provider's `vote()` pre-check on a
+plain census with three open questions. `check` reports `votableNow` with a
+`reason` per question once one is ended (`closed`) and one is paused
+(`paused`), with `canVote` still true for the eligible voter. A `sign-batch`
+naming the open question with either closed one is refused whole with 401, and
+the open question then signs and votes alone, which shows the refused batches
+consumed nothing.
 
 ## Configuration
 
@@ -217,13 +242,14 @@ failing.
 | `INTEGRATION_ORG_ADDRESS` | — (else `managedBy`)                 | The key's integrator org (`0x…`) |
 
 The key's organization must be an **integrator** with scopes `managed:write` +
-`members:write` + `voting:write`, and quota for ≥5 processes / ≥11 on-chain
-elections / ≥300 census size, and its prepaid wallet must hold ≥€330 per run:
-each of the 5 processes has a 100-voter census, above the free tier, so
+`members:write` + `voting:write`, and quota for ≥7 processes / ≥14 on-chain
+elections / ≥300 census size, and its prepaid wallet must hold ≥€435 per run:
+each of 6 processes has a 100-voter census, above the free tier, so
 publishing it debits the €66 base price (100 × €0.66) from the integrator's
-wallet. The census is auth-only, so no email 2FA is charged; an integrator with
-email 2FA pays €0.01 more per voter (€1 for 100). An empty wallet answers `402
+wallet; a seventh, free to publish, buys the €39 signed certificate. The census is
+auth-only, so no email 2FA is charged; an integrator with email 2FA pays
+€0.01 more per voter (€1 for 100). An empty wallet answers `402
 insufficient integrator wallet balance`. The suite creates real on-chain
-elections and casts 40 real votes, so expect it to take ~6 minutes. (The
+elections and casts 52 real votes, so expect it to take ~6 minutes. (The
 disposable stack above provisions all of that for you — this only applies when
 pointing `INTEGRATION_API_URL` at a shared environment.)

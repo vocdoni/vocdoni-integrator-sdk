@@ -62,7 +62,7 @@ jobs:
       # Default ref: on issue_comment that is main, so the parser runs trusted code.
       # On pull_request it is the PR's merge ref, so the parser comes from that merge commit.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -205,7 +205,7 @@ jobs:
       saas_backend_sha: ${{ steps.pins.outputs.saas_backend_sha }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Empty except for /integration comment runs (the PR's merge commit)
           # and dispatches with integrator_sdk_ref; empty means the default event ref.
@@ -216,11 +216,24 @@ jobs:
       # from a fork's PR merge commit. On pull_request it is the merge commit, but
       # fork runs get no secrets there.
       - name: Checkout trusted scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           path: .trusted
           persist-credentials: false
+
+      # A vocdoni-infra-bot token reading only vocdoni-sequencer, revoked when the job ends: the
+      # saas-backend image build reads that private Go module with it.
+      - name: vocdoni-sequencer token
+        id: sequencer-token
+        if: needs.resolve.outputs.saas_backend_ref != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.VOCDONI_INFRA_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.VOCDONI_INFRA_BOT_PRIVATE_KEY }}
+          owner: vocdoni
+          repositories: vocdoni-sequencer
+          permission-contents: read
 
       # Keep this step and the image pull below ahead of any step that runs PR code
       # (pnpm install runs install scripts): they handle the deploy key and the ghcr.io token.
@@ -230,6 +243,7 @@ jobs:
         env:
           VOCDONI_SEQUENCER_DEPLOY_KEY: ${{ secrets.VOCDONI_SEQUENCER_DEPLOY_KEY }}
           SAAS_BACKEND_DEPLOY_KEY: ${{ secrets.SAAS_BACKEND_DEPLOY_KEY }}
+          VOCDONI_SEQUENCER_TOKEN: ${{ steps.sequencer-token.outputs.token }}
           SEQ_REF: ${{ needs.resolve.outputs.vocdoni_sequencer_ref }}
           SAAS_REF: ${{ needs.resolve.outputs.saas_backend_ref }}
         run: |
@@ -297,10 +311,10 @@ jobs:
           fi
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -353,7 +367,7 @@ jobs:
 
       - name: Upload container logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: integration-logs
           path: /tmp/integration-logs

@@ -66,6 +66,8 @@ export type ElectionResultChoice = {
   percent: string
   description?: string
   image?: string
+  /** Marks the question's blank-vote choice, so a results slot can set it apart from the options. */
+  blank?: boolean
 }
 
 export type ElectionResultQuestion = {
@@ -161,6 +163,8 @@ export type CspAuthCodeFormSlotProps = BaseProps<HTMLFormElement> & {
   resendLabel: string
   onResend: () => void
   resending: boolean
+  /** Disables only the resend button during a cooldown period (independent of `actionsDisabled`). */
+  resendDisabled?: boolean
   startOverLabel: string
   onStartOver: () => void
   /** Disables resend and start over while any auth request is in flight. */
@@ -261,6 +265,8 @@ export type QuestionChoiceSlotProps = BaseProps<HTMLLabelElement> & {
   hasImage: boolean
   canOpenImageModal: boolean
   dataAttrs?: { [key: string]: string | undefined }
+  /** Assistive-only text the control reads as its description, e.g. what ticking it does to the rest. */
+  hint?: string
   presentation: QuestionChoicePresentation
   selectionMode: QuestionSelectionMode
   selected: boolean
