@@ -4,12 +4,14 @@ import { CAbundle, ProofCA_Type, SignedTx, Tx } from '@vocdoni/proto/vochain'
 import { blindMessageFromBundle, fromHex, strip0x, voteNullifier } from '@vocdoni/api-voting'
 import type { VotingProcessResponse } from '@vocdoni/api-types'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { isStaleMetadataError } from '@vocdoni/api-client'
 // The chain's side of the blind check — test-only, same helper the api-voting
 // crypto tests are anchored on.
 import {
   deserializeBlindSignature,
   verify as verifyBlindSignature,
 } from '../../../api-voting/src/blind-secp256k1.testkit'
+import { voteEnvelopeField } from '../../../api-voting/src/vote-envelope.testkit'
 import {
   MOCK_CSP_SIGNATURE,
   MOCK_WEIGHT_HEX,
@@ -333,6 +335,137 @@ describe('ElectionProvider', () => {
     const tx = Tx.decode(signedTx.tx)
     if (tx.payload?.$case !== 'vote') throw new Error('expected a vote payload')
     expect(new TextDecoder().decode(tx.payload.vote.memo!)).toBe('Other: neither')
+  })
+
+  it('attests each question\'s metadataHash and the process (parent) one on its vote envelope', async () => {
+    const HASH = 'ef'.repeat(32)
+    const PARENT_HASH = 'cc'.repeat(32)
+    const QUESTION_UPSTREAM = 'aa'.repeat(32)
+    server.use(
+      http.get(`http://localhost/processes/:id`, ({ params }) =>
+        HttpResponse.json({
+          ...mockProcess,
+          id: params.id as string,
+          // The process-level parent election is not votable: its id never
+          // reaches an envelope, while its hash is attested as the parent's.
+          upstreamId: 'bb'.repeat(32),
+          metadataHash: PARENT_HASH,
+          questions: [{ ...mockProcess.questions[0], upstreamId: QUESTION_UPSTREAM, metadataHash: HASH }],
+        }),
+      ),
+    )
+    const txPayloads = captureBatchVotes()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await waitFor(() => expect(result.current.election.election).not.toBeNull())
+    await connect(result)
+    await waitFor(() => expect(result.current.election.isAbleToVote).toBe(true))
+
+    await act(async () => {
+      await result.current.election.vote([[0]])
+    })
+    expect(txPayloads).toHaveLength(1)
+    expect(voteEnvelopeField(txPayloads[0], 9)).toBe(PARENT_HASH)
+    const tx = Tx.decode(SignedTx.decode(fromHex(txPayloads[0])).tx)
+    if (tx.payload?.$case !== 'vote') throw new Error('expected a vote payload')
+    // Decoded bytes may be a foreign-realm Buffer under jsdom, so hex them by hand.
+    const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+    expect(hex(tx.payload.vote.metadataHash!)).toBe(HASH)
+    expect(hex(tx.payload.vote.processId)).toBe(QUESTION_UPSTREAM)
+  })
+
+  it('refetches the process when the relay refuses the vote for stale metadata', async () => {
+    let reads = 0
+    server.use(
+      http.get(`http://localhost/processes/:id`, ({ params }) => {
+        reads++
+        return HttpResponse.json({ ...mockProcess, id: params.id as string })
+      }),
+      http.post(`http://localhost/votes`, () =>
+        HttpResponse.json({ error: 'vote metadata changed', code: 40908 }, { status: 409 }),
+      ),
+    )
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await waitFor(() => expect(result.current.election.election).not.toBeNull())
+    await connect(result)
+    await waitFor(() => expect(result.current.election.isAbleToVote).toBe(true))
+    const readsBefore = reads
+
+    let caught: unknown
+    await act(async () => {
+      await result.current.election.vote([[0]]).catch((err: unknown) => {
+        caught = err
+      })
+    })
+    expect(isStaleMetadataError(caught)).toBe(true)
+    // One read before signing, then the refetch.
+    await waitFor(() => expect(reads).toBeGreaterThanOrEqual(readsBefore + 2))
+  })
+
+  it('refuses a vote before signing when the metadata hash changed since the ballot was read', async () => {
+    let hash = 'ab'.repeat(32)
+    server.use(
+      http.get(`http://localhost/processes/:id`, ({ params }) =>
+        HttpResponse.json({
+          ...mockProcess,
+          id: params.id as string,
+          questions: [{ ...mockProcess.questions[0], metadataHash: hash }],
+        }),
+      ),
+    )
+    const signs = countSignConsumption()
+    const txPayloads = captureBatchVotes()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await waitFor(() => expect(result.current.election.election).not.toBeNull())
+    await connect(result)
+    await waitFor(() => expect(result.current.election.isAbleToVote).toBe(true))
+    hash = 'cd'.repeat(32)
+
+    let caught: unknown
+    await act(async () => {
+      await result.current.election.vote([[0]]).catch((err: unknown) => {
+        caught = err
+      })
+    })
+    expect(isStaleMetadataError(caught)).toBe(true)
+    expect(signs.count).toBe(0)
+    expect(txPayloads).toHaveLength(0)
+    // The refetch renders the new ballot, and the next vote attests its hash.
+    await waitFor(() => expect(result.current.election.election?.questions[0].metadataHash).toBe(hash))
+    await act(async () => {
+      await result.current.election.vote([[0]])
+    })
+    expect(signs.count).toBe(1)
+    expect(txPayloads).toHaveLength(1)
+  })
+
+  it('refuses a malformed metadata hash before signing', async () => {
+    server.use(
+      http.get(`http://localhost/processes/:id`, ({ params }) =>
+        HttpResponse.json({
+          ...mockProcess,
+          id: params.id as string,
+          questions: [{ ...mockProcess.questions[0], metadataHash: 'abcd' }],
+        }),
+      ),
+    )
+    const signs = countSignConsumption()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await waitFor(() => expect(result.current.election.election).not.toBeNull())
+    await connect(result)
+    await waitFor(() => expect(result.current.election.isAbleToVote).toBe(true))
+
+    let caught: unknown
+    await act(async () => {
+      await result.current.election.vote([[0]]).catch((err: unknown) => {
+        caught = err
+      })
+    })
+    expect((caught as Error).message).toMatch(/metadata hash is not a 32-byte hex string/)
+    expect(signs.count).toBe(0)
   })
 
   it('votes an anonymous census through the blind CSP flow', async () => {

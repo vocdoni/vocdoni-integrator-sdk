@@ -19,6 +19,8 @@ export { ApiErrorCode } from '@vocdoni/api-types'
 export { VocdoniApiClient } from './client'
 export { ElectionsClient, ProcessesCspClient } from './elections'
 export {
+  StaleMetadataError,
+  VOTE_METADATA_CHANGED_CODE,
   VocdoniApiError,
   isApiError,
   isCensusGrowthQuote,
@@ -32,6 +34,7 @@ export {
   isVochainElectionId,
   normalizeOrganizationAddress,
 } from './ids'
+export { isStaleMetadataError, isStaleMetadataMessage } from './stale-metadata'
 export { JobsClient, JobFailedError, type WaitForJobOptions } from './jobs'
 export { hashMemberPassword } from './member-password'
 export {
