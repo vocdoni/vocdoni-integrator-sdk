@@ -27,7 +27,11 @@ A single `VocdoniApiClient` groups the API surface into focused sub-clients:
 - **`elections`** — read, create, publish and manage voting processes (each embeds its own
   census), plus the voter-facing CSP / two-factor auth flow and vote relay.
 - **`organizations`** — manage organizations, their members and groups.
-- **`auth`** — account authentication against the SaaS API.
+- **`auth`** — account authentication against the SaaS API, including the second-factor
+  challenge (`login` may return an `MfaChallenge`; narrow with `isMfaChallenge`), step-up and
+  passkey calls. The SDK passes WebAuthn options and credentials through as JSON; the browser
+  runs the ceremony. API keys are not affected by MFA.
+- **`mfa`** — manage the signed-in user's TOTP, passkeys and recovery codes.
 - **`jobs`** — poll the status of asynchronous operations (publishing, vote relaying…).
 
 Authentication is optional and lazy: pass `authToken` as a string or as a (possibly async)

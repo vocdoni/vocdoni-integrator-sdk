@@ -26,6 +26,14 @@ export const mockBlindCensusKey = (electionId: string) =>
  */
 export const mockBatchJobs = new Map<string, number>()
 
+/** What `POST /auth/login` answers for an account with a second factor. */
+export const mockMfaChallenge = {
+  mfaRequired: true,
+  mfaToken: 'mfa-challenge-token',
+  methods: ['otp', 'passkey', 'recovery'],
+  expiresAt: '2099-01-01T00:00:00Z',
+}
+
 export const mockProcess = {
   id: 'abc123',
   // Raw wire value: process reads send orgAddress as unprefixed lowercase hex.
@@ -158,6 +166,8 @@ export const handlers = [
 
   http.post(`${BASE}/auth/login`, () => HttpResponse.json(mockAuthToken)),
   http.post(`${BASE}/auth/refresh`, () => HttpResponse.json(mockAuthToken)),
+  http.post(`${BASE}/auth/mfa/verify`, () => HttpResponse.json(mockAuthToken)),
+  http.post(`${BASE}/auth/stepup`, () => HttpResponse.json(mockAuthToken)),
 
   // ─── Process-scoped CSP voter routes (bundle-less flow) ──────────────────────
   http.post(`${BASE}/processes/:processId/auth/0`, () =>

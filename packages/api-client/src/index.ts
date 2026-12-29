@@ -15,7 +15,7 @@ export {
   type ComputeProcessStatusOptions,
   type EndDates,
 } from './election-status'
-export { ApiErrorCode } from '@vocdoni/api-types'
+export { ApiErrorCode, isMfaChallenge } from '@vocdoni/api-types'
 export { VocdoniApiClient } from './client'
 export { ElectionsClient, ProcessesCspClient } from './elections'
 export {
@@ -33,6 +33,7 @@ export {
   normalizeOrganizationAddress,
 } from './ids'
 export { JobsClient, JobFailedError, type WaitForJobOptions } from './jobs'
+export { MfaClient } from './mfa'
 export { hashMemberPassword } from './member-password'
 export {
   VOCDONI_NETWORKS,

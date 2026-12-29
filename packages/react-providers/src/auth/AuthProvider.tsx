@@ -1,4 +1,4 @@
-import type { AuthToken } from '@vocdoni/api-types'
+import { isMfaChallenge, type AuthToken, type MfaChallenge, type MfaVerifyRequest } from '@vocdoni/api-types'
 import { createContext, useCallback, useContext, useState, type ReactNode } from 'react'
 import { useClient } from '../client/ClientProvider'
 
@@ -11,8 +11,14 @@ export interface AuthContextValue {
    */
   expiry: string | null
   isAuthenticated: boolean
-  /** Log in with email + password. Persists token + expiry and returns the `AuthToken`. */
-  login(email: string, password: string): Promise<AuthToken>
+  /**
+   * Log in with email + password. Persists token + expiry and returns the `AuthToken`. An account
+   * with a second factor yields an `MfaChallenge` instead and no session is stored: narrow with
+   * `isMfaChallenge` and finish with `completeMfa` (or the passkey calls, then `setSession`).
+   */
+  login(email: string, password: string): Promise<AuthToken | MfaChallenge>
+  /** Redeem a login challenge with an authenticator or recovery code, then persist the session. */
+  completeMfa(request: MfaVerifyRequest): Promise<AuthToken>
   logout(): void
   /** Re-issue the JWT using the current token. Persists token + expiry and returns the `AuthToken`. */
   refresh(): Promise<AuthToken>
@@ -76,9 +82,18 @@ export function AuthProvider({ children, storageKey }: AuthProviderProps) {
 
   const login = useCallback(
     async (email: string, password: string) => {
-      const authToken = await client.auth.login(email, password)
-      persistSession(authToken)
-      return authToken
+      const res = await client.auth.login(email, password)
+      if (!isMfaChallenge(res)) persistSession(res)
+      return res
+    },
+    [client.auth, persistSession],
+  )
+
+  const completeMfa = useCallback(
+    async (request: MfaVerifyRequest) => {
+      const session = await client.auth.verifyMfa(request)
+      persistSession(session)
+      return session
     },
     [client.auth, persistSession],
   )
@@ -97,6 +112,7 @@ export function AuthProvider({ children, storageKey }: AuthProviderProps) {
     expiry,
     isAuthenticated: !!token,
     login,
+    completeMfa,
     logout,
     refresh,
     setSession,

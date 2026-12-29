@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mockAuthToken } from '../../../../mocks/handlers'
+import { mockAuthToken, mockMfaChallenge } from '../../../../mocks/handlers'
 import { server } from '../../../../mocks/server'
 import { TestProvider } from '../test-utils'
 import { AuthProvider, useAuth } from './AuthProvider'
@@ -34,6 +34,23 @@ describe('AuthProvider', () => {
 
     expect(result.current.token).toBe(mockAuthToken.token)
     expect(result.current.isAuthenticated).toBe(true)
+  })
+
+  it('login with an MFA challenge stores no session; completeMfa does', async () => {
+    server.use(http.post(`${BASE}/auth/login`, () => HttpResponse.json(mockMfaChallenge)))
+    const { result } = renderHook(useAuth, { wrapper: wrapper() })
+
+    let res: Awaited<ReturnType<typeof result.current.login>> | undefined
+    await act(async () => {
+      res = await result.current.login('user@example.com', 'secret')
+    })
+    expect(res).toEqual(mockMfaChallenge)
+    expect(result.current.isAuthenticated).toBe(false)
+
+    await act(async () => {
+      await result.current.completeMfa({ mfaToken: mockMfaChallenge.mfaToken, method: 'otp', code: '123456' })
+    })
+    expect(result.current.token).toBe(mockAuthToken.token)
   })
 
   it('login exposes and persists the expiry, and returns the AuthToken', async () => {

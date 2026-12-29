@@ -95,9 +95,12 @@ import { AuthProvider, useAuth } from '@vocdoni/react-providers'
 
 <AuthProvider storageKey="vocdoni-auth">...</AuthProvider>
 
-const { token, isAuthenticated, login, logout, refresh } = useAuth()
+const { token, isAuthenticated, login, completeMfa, logout, refresh } = useAuth()
 
-await login('user@example.com', 'secret')  // email + password → JWT
+const res = await login('user@example.com', 'secret')  // email + password → JWT
+// An account with a second factor gets an MfaChallenge instead and NO session is stored:
+// if (isMfaChallenge(res)) await completeMfa({ mfaToken: res.mfaToken, method: 'otp', code })
+// (passkeys: run the WebAuthn ceremony yourself with client.auth.*Passkey, then setSession)
 logout()
 await refresh()                            // re-issues the JWT using the current token
 ```

@@ -5,6 +5,7 @@ import {
   mockOrganization,
   mockProcess,
 } from '../../../mocks/handlers'
+import { isMfaChallenge } from '@vocdoni/api-types'
 import { ElectionsClient, ProcessesCspClient } from './elections'
 import { VocdoniApiClient } from './client'
 import { VocdoniApiError } from './errors'
@@ -498,6 +499,7 @@ describe('VocdoniApiClient', () => {
   describe('auth.login', () => {
     it('returns an AuthToken on successful email/password login', async () => {
       const token = await client.auth.login('user@example.com', 'secret')
+      if (isMfaChallenge(token)) throw new Error('unexpected MFA challenge')
       expect(token.token).toBe(mockAuthToken.token)
       expect(token.expirity).toBe(mockAuthToken.expirity)
     })
