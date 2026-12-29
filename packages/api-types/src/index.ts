@@ -1515,6 +1515,16 @@ export type ProcessPaymentStatus = 'pending' | 'failed' | 'paid' | 'refunded'
 export interface ProcessPriceResponse extends ProcessQuote {
   currency: string
   paymentStatus?: ProcessPaymentStatus
+  /** Whether a published process paid for the signed results certificate; false for a draft. Gate on this, not on the quote's line. */
+  signedCertificatePaid: boolean
+  /** What `buySignedCertificate(processId)` would debit; only on a published process whose certificate is unpaid. */
+  signedCertificateDueCents?: number
+}
+
+/** `amountCents`: what was debited, 0 when the certificate was already paid. */
+export interface SignedCertificatePurchaseResponse {
+  amountCents: number
+  currency: string
 }
 
 /** Query of the public `GET /pricing` calculator. `voters` >= 1. */
@@ -1594,7 +1604,7 @@ export const ApiErrorCode = {
   InsufficientWalletBalance: 40175, // 402, integrator wallet short for a managed org's debit
   QuoteRequired: 40176, // 422, census > 50 000
   PaymentSessionConflict: 40177, // 409, checkout open/completing, draft already paid, payment being refunded, add-on after payment
-  PaymentRequired: 40178, // 402, standard org wallet short at publish, or census growth past the paid price
+  PaymentRequired: 40178, // 402, standard org wallet short at publish or for the signed certificate, or census growth past the paid price
   ManagedOrgHasNoWallet: 40181, // 403
   MaxWritersReached: 40182, // 400, 5 admins/managers incl. pending invites
   SpendCapReached: 40183, // 402
@@ -1605,6 +1615,7 @@ export const ApiErrorCode = {
   AttemptCooldown: 40103, // 401, cooldown between attempts, carries AttemptCooldownData
   ZeroWeightVoter: 40801, // 401, the voter's census weight is zero
   QuestionChangePending: 40905, // 409, a status or end-date change of the question is being confirmed; retry in a few seconds
+  ProcessIsDraft: 40910, // 409, the signed certificate is bought on a published process; a draft selects it with addOns
   InvalidBallot: 40187, // 400, the relay refuses a plaintext ballot that breaks its question's rules
   Maintenance: 50304, // 503, writes refused during scheduled maintenance window
   NotSupported: 40025, // 400, not supported for this request (no provider or keys on the backend, or this number/account); err.message says which
@@ -1612,7 +1623,7 @@ export const ApiErrorCode = {
 
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode]
 
-/** 40178 data at publish: the quote flattened plus the wallet balance and what it lacks. */
+/** 40178 data at publish and when buying the signed certificate: the quote flattened plus the wallet balance and what it lacks. */
 export interface PaymentRequiredData extends ProcessQuote {
   balanceCents: number
   shortfallCents: number

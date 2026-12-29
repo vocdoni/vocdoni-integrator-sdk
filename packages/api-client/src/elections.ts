@@ -34,6 +34,7 @@ import type {
   SetQuestionsStatusRequest,
   SignBatchRequest,
   SignBatchResponse,
+  SignedCertificatePurchaseResponse,
   SignRequest,
   UpdateProcessCensusResponse,
   UserWeightRequest,
@@ -479,7 +480,7 @@ export class ElectionsClient {
   // ─── Payment ────────────────────────────────────────────────────────────────
   // Pay-per-process billing. Quoting never charges; only the verified webhook moves money.
 
-  /** Server-side quote of a draft via `GET /processes/{id}/price`. Quoting never charges or claims anything. */
+  /** Server-side quote of a process via `GET /processes/{id}/price`. Quoting never charges or claims anything. */
   async getPrice(id: string): Promise<ProcessPriceResponse> {
     return this.fetch<ProcessPriceResponse>(path`/processes/${id}/price`).catch(handleError)
   }
@@ -521,6 +522,17 @@ export class ElectionsClient {
     return this.fetch<ProcessCheckoutResponse>(path`/processes/${id}/census/checkout`, {
       method: 'POST',
       body,
+    }).catch(handleError)
+  }
+
+  /**
+   * Buy the signed results certificate of a published process via `POST /processes/{id}/signed-certificate`.
+   * Debits the wallet and never opens a checkout; safe to repeat, since a paid one debits 0. A short wallet is
+   * 402 40178 with `shortfallCents`, or 40175/40183 for a managed org; a draft is 409 40910.
+   */
+  async buySignedCertificate(id: string): Promise<SignedCertificatePurchaseResponse> {
+    return this.fetch<SignedCertificatePurchaseResponse>(path`/processes/${id}/signed-certificate`, {
+      method: 'POST',
     }).catch(handleError)
   }
 

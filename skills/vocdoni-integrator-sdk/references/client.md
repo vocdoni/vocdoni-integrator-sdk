@@ -553,7 +553,8 @@ that is deleted, or a publish that fails for good, credits its payment back (`cr
 50 000 voters a process is quote-only and cannot be paid self-service.
 
 ```ts
-// Quote a draft: { lines, totalCents, quoteRecommended, quoteRequired, currency, paymentStatus? }
+// Quote a process: { lines, totalCents, quoteRecommended, quoteRequired, currency, paymentStatus?,
+// signedCertificatePaid, signedCertificateDueCents? }
 const price = await client.elections.getPrice(draftId)
 
 // Public calculator: no auth, no draft. Branding and customUrl are priced as requested.
@@ -606,6 +607,14 @@ try {
   `update`. The 2FA add-ons come from `census.twoFaFields`, not from here. Adding
   `branding` or `customUrl` to a draft already paid without it is 409 · 40177, unless the
   organization has already paid for that add-on.
+- **Signed certificate after publishing.** `buySignedCertificate(id)` debits the signed results
+  certificate of a published process, open or ended, from the wallet and returns
+  `{ amountCents, currency }` (0 when already paid, so a retry is safe). Admin, or a
+  `voting:write` key. It never opens a checkout: on 402 · 40178 top the wallet up by
+  `data.shortfallCents` (`topUpWallet`, €1 minimum) and call again. A managed org gets
+  402 · 40175 or 40183, and a draft 409 · 40910 (`ApiErrorCode.ProcessIsDraft`; select it with
+  `addOns`). Gate on `getPrice(id).signedCertificatePaid`, not on the quote's
+  `signedCertificate` line; `signedCertificateDueCents` is the price while unpaid.
 
 **Wallet** (`client.organizations`):
 
