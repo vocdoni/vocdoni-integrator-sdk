@@ -329,6 +329,14 @@ describe('QuestionsFormProvider vote payload', () => {
 })
 
 describe('lockedQuestionNotice', () => {
+  it('announces a re-send of a stored vote unless the process has ended', () => {
+    const pending = { 'q-0': true } as const
+    const notice = (processStatus: string) =>
+      lockedQuestionNotice('q-0', pending, undefined, { questionStatus: 'READY', processStatus })
+    expect(notice('ONGOING')).toBe('vote.pending_resend')
+    expect(notice('ENDED')).toBeUndefined()
+  })
+
   it('locks an open process question whose status is not open', () => {
     expect(lockedQuestionNotice('q-1', undefined, undefined, { questionStatus: 'PAUSED', processStatus: 'ONGOING' })).toBe(
       'vote.disabled.question_not_open',
