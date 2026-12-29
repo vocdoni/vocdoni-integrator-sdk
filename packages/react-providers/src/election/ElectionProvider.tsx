@@ -754,6 +754,8 @@ export function ElectionProvider({
   // questions with a FRESH ephemeral signer and race the in-flight batch; a
   // StrictMode double effect would relay the stored txs twice.
   const castInFlightRef = useRef(false)
+  // Stored votes the current cast has marked `submitting` but not relayed yet.
+  const unsentRef = useRef<string[]>([])
   // Questions this session's relay confirmed, for the session they were cast in.
   // A voter-state snapshot fetched before the relay landed must not downgrade them.
   const relayConfirmedRef = useRef<{ scope: string; ids: Set<string> }>({ scope: '', ids: new Set() })
@@ -1348,6 +1350,7 @@ export function ElectionProvider({
             ...kept.flatMap((id): Array<[string, QuestionVoteStatus]> => (id in prev ? [[id, prev[id]]] : [])),
           ]),
         )
+        unsentRef.current = initial.filter(([, st]) => st === 'submitting').map(([id]) => id)
       }
 
       // Consume the open questions' one-shot CSP signatures — all in ONE
@@ -1508,6 +1511,7 @@ export function ElectionProvider({
         setVoteStatus((st) => ({ ...st, ...Object.fromEntries(outside.map(({ question }) => [question.id, 'submitting'])) }))
       }
 
+      unsentRef.current = []
       const { succeeded, failed: relayFailed } = await relay(items, staleCast)
       // Questions the CSP refused start out failed: they were never relayed.
       const failed = [...signFailures, ...relayFailed]
@@ -1551,7 +1555,16 @@ export function ElectionProvider({
       setVoting(true)
       try {
         return await castVotes(encodedBallots, memos, options)
+      } catch (err) {
+        // The cast stopped before the relay (a signing failure, say): its stored votes are not on their way.
+        const unsent = unsentRef.current
+        setVoteStatus((prev) => ({
+          ...prev,
+          ...Object.fromEntries(unsent.filter((id) => prev[id] === 'submitting').map((id) => [id, 'failed' as const])),
+        }))
+        throw err
       } finally {
+        unsentRef.current = []
         castInFlightRef.current = false
         if (resyncRef.current) {
           resyncRef.current = false

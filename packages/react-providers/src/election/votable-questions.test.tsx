@@ -376,6 +376,43 @@ describe('useVotableQuestionIds', () => {
     expect(result.current.resendable).toEqual([])
   })
 
+  it('a stored vote stays re-sendable when a later cast fails to sign another question', async () => {
+    useOpenProcess()
+    const { signed } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'completed')))
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: signed.length > 0 }), q('q-1', UPSTREAM_B)])
+    server.use(
+      http.post('http://localhost/processes/:processId/sign-info', () =>
+        HttpResponse.json({
+          consumed: signed.map((b) => ({
+            questionId: 'q-0',
+            nullifier: strip0x(voteNullifier(b.address, b.upstreamId)),
+            upstreamId: '',
+            at: '2026-01-01T00:00:00Z',
+          })),
+        }),
+      ),
+      http.post('http://localhost/votes', () => HttpResponse.json({ error: 'queue full' }, { status: 503 }), { once: true }),
+    )
+    const { result } = renderHook(useElectionAndIds, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.ids).toEqual(['q-0', 'q-1']))
+    await act(async () => {
+      await result.current.vote([[0], []], undefined, { only: ['q-0'] }).catch(() => {})
+    })
+    expect(result.current.resendable).toEqual(['q-0'])
+
+    server.use(
+      http.post('http://localhost/processes/:processId/sign-batch', () =>
+        HttpResponse.json({ error: 'csp down' }, { status: 500 }),
+      ),
+    )
+    await act(async () => {
+      await expect(result.current.vote([[], [0]])).rejects.toThrow()
+    })
+    expect(result.current.resendable).toEqual(['q-0'])
+    expect(result.current.ids).toEqual(['q-1'])
+  })
+
   it('returns the same array while the ids do not change', async () => {
     useOpenProcess()
     mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)])
