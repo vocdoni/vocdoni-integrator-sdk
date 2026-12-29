@@ -1,0 +1,251 @@
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import type { VotingProcessQuestion, VotingProcessResponse } from '@vocdoni/api-types'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { MOCK_CSP_SIGNATURE, MOCK_WEIGHT_HEX, mockProcess } from '../../../../mocks/handlers'
+import { server } from '../../../../mocks/server'
+import { TestProvider } from '../test-utils'
+import { ElectionProvider, useElection, type ElectionContextValue } from './ElectionProvider'
+import { votableQuestionIds, useVotableQuestionIds, type VotableQuestionsInput } from './votable-questions'
+
+const NOW = new Date('2026-06-01T12:00:00Z')
+const PAST = '2024-01-01T00:00:00Z'
+const FUTURE = '2999-01-01T00:00:00Z'
+
+const UPSTREAM_A = 'aa'.repeat(32)
+const UPSTREAM_B = 'bb'.repeat(32)
+
+/** A voter who is loaded and in the census, with `questions` of a process that is ONGOING now. */
+function voter(
+  questions: Array<Partial<VotingProcessQuestion> & { id: string }>,
+  over: Partial<VotableQuestionsInput> & { endDate?: string } = {},
+): VotableQuestionsInput {
+  const { endDate = FUTURE, ...rest } = over
+  const election = {
+    ...mockProcess,
+    startDate: PAST,
+    endDate,
+    questions: questions.map((q) => ({ ...mockProcess.questions[0], status: 'ONGOING', ...q })),
+  } as unknown as VotingProcessResponse
+  return {
+    election,
+    status: 'ONGOING',
+    voterLoaded: true,
+    isInCensus: true,
+    zeroWeight: false,
+    voterQuestions: [],
+    voteStatus: {},
+    pendingVotes: {},
+    ...rest,
+  }
+}
+
+describe('votableQuestionIds', () => {
+  it('returns the open, eligible, unvoted questions in process order', () => {
+    const input = voter([{ id: 'q-2' }, { id: 'q-0' }, { id: 'q-1' }])
+    expect(votableQuestionIds(input, NOW)).toEqual(['q-2', 'q-0', 'q-1'])
+  })
+
+  it.each<[string, Partial<VotableQuestionsInput>, Partial<VotingProcessQuestion> & { id: string }]>([
+    ['a paused question beside an open one', {}, { id: 'q-1', status: 'PAUSED' }],
+    ['a canceled question', {}, { id: 'q-1', status: 'CANCELED' }],
+    ['a question ended by the stored status', {}, { id: 'q-1', status: 'ENDED' }],
+    ['a question with an end time already past', {}, { id: 'q-1', endedAt: '2026-01-01T00:00:00Z' }],
+    ['a question the voter is not eligible for', { voteStatus: { 'q-1': 'ineligible' } }, { id: 'q-1' }],
+    ['a question with a vote on chain', { voterQuestions: [{ questionId: 'q-1', canVote: true, hasVoted: true }] }, { id: 'q-1' }],
+    ['a question confirmed in this session', { voteStatus: { 'q-1': 'confirmed' } }, { id: 'q-1' }],
+    ['a question signed for but not verifiable from this tab', { voteStatus: { 'q-1': 'signed' } }, { id: 'q-1' }],
+    ['a question left unconfirmed', { voteStatus: { 'q-1': 'unconfirmed' } }, { id: 'q-1' }],
+    ['a question being submitted', { voteStatus: { 'q-1': 'submitting' } }, { id: 'q-1' }],
+    ['a question being confirmed', { voteStatus: { 'q-1': 'confirming' } }, { id: 'q-1' }],
+    ['a question with a stored tx to re-send', { pendingVotes: { 'q-1': true }, voteStatus: { 'q-1': 'failed' } }, { id: 'q-1' }],
+  ])('leaves out %s', (_, over, question) => {
+    const input = voter([{ id: 'q-0' }, question], over)
+    expect(votableQuestionIds(input, NOW)).toEqual(['q-0'])
+  })
+
+  it('keeps a question whose last vote failed and has no stored tx', () => {
+    const input = voter([{ id: 'q-0' }], { voteStatus: { 'q-0': 'failed' } })
+    expect(votableQuestionIds(input, NOW)).toEqual(['q-0'])
+  })
+
+  it('keeps a question whose sign batch was refused', () => {
+    const input = voter([{ id: 'q-0' }], { voteStatus: { 'q-0': 'signing' } })
+    expect(votableQuestionIds(input, NOW)).toEqual(['q-0'])
+  })
+
+  it('leaves out every question once the process is closed by the schedule, even if its stored status is ONGOING', () => {
+    const input = voter([{ id: 'q-0' }, { id: 'q-1' }], { endDate: PAST })
+    expect(votableQuestionIds(input, NOW)).toEqual([])
+  })
+
+  it.each<[string, Partial<VotableQuestionsInput>]>([
+    ['the process is UPCOMING', { status: 'UPCOMING' }],
+    ['the process reads ENDED', { status: 'ENDED' }],
+    ['the voter check has not run', { voterLoaded: false }],
+    ['the voter is not in the census', { isInCensus: false }],
+    ['the census weight is zero', { zeroWeight: true }],
+    ['there is no election', { election: null }],
+  ])('returns nothing when %s', (_, over) => {
+    expect(votableQuestionIds(voter([{ id: 'q-0' }], over), NOW)).toEqual([])
+  })
+})
+
+// Hook tests run through the real provider, against the mocked API.
+
+const q = (questionId: string, upstreamId: string, over: Record<string, unknown> = {}) => ({
+  questionId,
+  upstreamId,
+  canVote: true,
+  hasVoted: false,
+  hasSigned: false,
+  ...over,
+})
+
+function mockCheck(questions: () => object[]) {
+  server.use(
+    http.post('http://localhost/processes/:processId/check', () =>
+      HttpResponse.json({ belongsToProcess: true, weight: MOCK_WEIGHT_HEX, questions: questions() }),
+    ),
+  )
+}
+
+/** Records the batch-signed ballots and the relayed batches; the relay job answers `job(batch)`. */
+function mockSignAndRelay(
+  job: (txs: string[]) => object,
+  refuse: (ballotUpstreamId: string) => boolean = () => false,
+) {
+  const signed: Array<{ upstreamId: string; address: string }> = []
+  const batches: string[][] = []
+  server.use(
+    http.post('http://localhost/processes/:processId/sign-batch', async ({ request }) => {
+      const body = (await request.json()) as { ballots: Array<{ upstreamId: string; address: string }> }
+      signed.push(...body.ballots)
+      return HttpResponse.json({
+        signatures: body.ballots.map((b) =>
+          refuse(b.upstreamId)
+            ? { upstreamId: b.upstreamId, error: 'refused' }
+            : { upstreamId: b.upstreamId, signature: MOCK_CSP_SIGNATURE, weight: MOCK_WEIGHT_HEX },
+        ),
+      })
+    }),
+    http.post('http://localhost/votes', async ({ request }) => {
+      const body = (await request.json()) as { votes: Array<{ txPayload: string }> }
+      batches.push(body.votes.map((v) => v.txPayload))
+      return HttpResponse.json({ jobId: `job-${batches.length - 1}` }, { status: 202 })
+    }),
+    http.get('http://localhost/jobs/:jobId', ({ params }) => {
+      const batch = batches[Number(String(params.jobId).slice(4))]
+      return HttpResponse.json({ jobId: params.jobId, type: 'relay_votes', ...job(batch) })
+    }),
+  )
+  return { signed, batches }
+}
+
+const jobOf = (statuses: Array<'completed' | 'failed'>) => ({
+  status: statuses.every((s) => s === 'completed') ? 'completed' : 'failed',
+  result: {
+    votes: statuses.map((status, i) =>
+      status === 'completed'
+        ? { processId: 'p', nullifier: `n-${i}`, status, voteID: `vote-${i}` }
+        : { processId: 'p', nullifier: `n-${i}`, status, error: 'could not submit signed tx: API error: 502 ()' },
+    ),
+  },
+})
+
+function useElectionAndIds() {
+  return { ...useElection(), ids: useVotableQuestionIds() }
+}
+
+function wrapper({ children }: { children: React.ReactNode }) {
+  return (
+    <TestProvider>
+      <ElectionProvider id={mockProcess.id} voteOptions={{ jobTimeoutMs: 300, reconcile: { attempts: 3, intervalMs: 20 } }}>
+        {children}
+      </ElectionProvider>
+    </TestProvider>
+  )
+}
+
+/** A two-question process with a future end date, so the schedule does not close it. */
+function useOpenProcess() {
+  server.use(
+    http.get('http://localhost/processes/:id', ({ params }) =>
+      HttpResponse.json({
+        ...mockProcess,
+        id: params.id as string,
+        endDate: FUTURE,
+        questions: [
+          { ...mockProcess.questions[0], id: 'q-0', upstreamId: UPSTREAM_A, status: 'READY' },
+          { ...mockProcess.questions[0], id: 'q-1', upstreamId: UPSTREAM_B, status: 'READY' },
+        ],
+      }),
+    ),
+  )
+}
+
+async function connect(result: { current: ElectionContextValue }) {
+  await waitFor(() => expect(result.current.election).not.toBeNull())
+  await act(async () => {
+    await result.current.auth0({ memberNumber: '5' })
+  })
+  await act(async () => {
+    await result.current.auth1(['123456'])
+  })
+  await waitFor(() => expect(result.current.isInCensus).toBe(true))
+}
+
+beforeEach(() => sessionStorage.clear())
+
+describe('useVotableQuestionIds', () => {
+  it('is empty before connect, then lists the open, eligible, unvoted questions', async () => {
+    useOpenProcess()
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)])
+    const { result } = renderHook(useElectionAndIds, { wrapper })
+    expect(result.current.ids).toEqual([])
+    await connect(result)
+    await waitFor(() => expect(result.current.ids).toEqual(['q-0', 'q-1']))
+  })
+
+  it('passed as `only`, signs exactly those questions, and drops them once cast', async () => {
+    useOpenProcess()
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B, { hasVoted: true })])
+    const { signed } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'completed')))
+    const { result } = renderHook(useElectionAndIds, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.ids).toEqual(['q-0']))
+
+    await act(async () => {
+      await result.current.vote([[0], [0]], undefined, { only: result.current.ids })
+    })
+    expect(signed.map((b) => b.upstreamId)).toEqual([UPSTREAM_A])
+    expect(result.current.voteStatus['q-0']).toBe('confirmed')
+    expect(result.current.ids).toEqual([])
+  })
+
+  it('keeps a question the CSP did not sign in the result, as failed', async () => {
+    useOpenProcess()
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)])
+    mockSignAndRelay((txs) => jobOf(txs.map(() => 'completed')), (upstreamId) => upstreamId === UPSTREAM_A)
+    const { result } = renderHook(useElectionAndIds, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.ids).toEqual(['q-0', 'q-1']))
+
+    await act(async () => {
+      await result.current.vote([[0], [0]]).catch(() => {})
+    })
+    expect(result.current.voteStatus['q-0']).toBe('failed')
+    expect(result.current.ids).toEqual(['q-0'])
+  })
+
+  it('returns the same array while the ids do not change', async () => {
+    useOpenProcess()
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)])
+    const { result, rerender } = renderHook(useElectionAndIds, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.ids).toEqual(['q-0', 'q-1']))
+    const before = result.current.ids
+    rerender()
+    expect(result.current.ids).toBe(before)
+  })
+})
