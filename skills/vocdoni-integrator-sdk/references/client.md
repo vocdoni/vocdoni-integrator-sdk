@@ -461,8 +461,10 @@ const refresh = async () => {
     const { voters, pagination } = await client.elections.voters(mongoId, { page: 1, limit: 50 })
     render(voters, pagination.totalItems) // your UI
   } catch (err) {
-    // an anonymous census is never listed; 40915 and transient errors clear on a later poll
+    // an anonymous census is never listed; 40915 clears after the end, so polling goes on. Anything
+    // else (a 401, a missing scope, a bug in render) is reported, and polling goes on for transient errors
     if (isApiError(err, ApiErrorCode.VotersListAnonymous)) clearInterval(timer)
+    else if (!isApiError(err, ApiErrorCode.VotersListNotYetAvailable)) console.error(err)
   }
 }
 const timer = setInterval(refresh, 10_000) // clearInterval(timer) once the process ended
