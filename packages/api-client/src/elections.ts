@@ -516,7 +516,7 @@ export class ElectionsClient {
   /**
    * Buy census headroom for a paid process via `POST /processes/{id}/census/checkout`. When the wallet
    * covers it, the difference is debited at once: `sessionId` and `clientSecret` come back empty.
-   * The only payment route an API key may call, and only when no checkout would open.
+   * An API key may call it only when no checkout would open.
    */
   async censusCheckout(id: string, body: ProcessCensusCheckoutRequest): Promise<ProcessCheckoutResponse> {
     return this.fetch<ProcessCheckoutResponse>(path`/processes/${id}/census/checkout`, {
