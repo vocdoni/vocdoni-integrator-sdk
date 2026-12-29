@@ -140,12 +140,13 @@ export async function startCertAuth({
     startedAt: Date.now(),
     loadId: currentPageLoadId(),
   }
-  const codeChallenge = await codeChallengeOf(flow.codeVerifier)
+  // Stored before the digest, so overlapping starts leave the flow of the last call, as their order says.
   try {
     storage.setItem(certAuthStorageKey(processId), JSON.stringify(flow))
   } catch (cause) {
     throw new Error('startCertAuth could not store the flow', { cause })
   }
+  const codeChallenge = await codeChallengeOf(flow.codeVerifier)
   const url = new URL('/v1/auth', gatewayUrl)
   url.hostname = `${randomHostLabel()}.${url.hostname}`
   url.searchParams.set('processId', processId)

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   PROCESS_CERT_ERRORS,
   RETRYABLE_CERT_ERRORS,
@@ -21,6 +21,7 @@ const fakeWindow = (hash: string) => {
 
 describe('cert-auth', () => {
   beforeEach(() => sessionStorage.clear())
+  afterEach(() => vi.restoreAllMocks())
 
   it('classifies every gateway and backend code as the spec does', () => {
     expect([...STICKY_CERT_ERRORS].sort()).toEqual([
@@ -99,6 +100,22 @@ describe('cert-auth', () => {
       codeChallenge: await codeChallengeOf(stored.codeVerifier),
       lang: 'es',
     })
+  })
+
+  it('stores the flow of each start in call order, even when the digests settle out of order', async () => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle)
+    const settle: (() => void)[] = []
+    vi.spyOn(crypto.subtle, 'digest').mockImplementation(
+      (algorithm, data) => new Promise((resolve) => settle.push(() => resolve(digest(algorithm, data))))
+    )
+    const start = () => startCertAuth({ gatewayUrl: 'https://g.test', processId: PID, returnUrl: 'https://a.test' })
+    const first = start()
+    const second = start()
+    settle[1]()
+    const target = new URL(await second)
+    settle[0]()
+    await first
+    expect(JSON.parse(sessionStorage.getItem(certAuthStorageKey(PID))!).state).toBe(target.searchParams.get('state'))
   })
 
   it('sends every attempt to a fresh random subdomain of the gateway, same port and path', async () => {
