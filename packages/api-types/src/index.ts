@@ -222,6 +222,9 @@ export type QuestionStatus =
   | 'PAUSED'
   | 'RESULTS'
 
+/** Status a process's questions are published with; `READY` is the default. */
+export type InitialStatus = 'READY' | 'PAUSED'
+
 /**
  * Language-keyed election text, e.g. `{ default: 'Hello', es: 'Hola' }`. The SaaS
  * API stores every human-facing string (titles, descriptions, choice labels) this
@@ -684,6 +687,11 @@ export interface VotingProcessBase {
   endedAt?: string
   /** Paid per-process add-ons; absent when none selected. */
   addOns?: ProcessAddOns
+  /**
+   * `'PAUSED'` when every question was published paused, to be opened one by one. Absent for the default (READY).
+   * Set at publish time only: it does not follow later status changes.
+   */
+  initialStatus?: 'PAUSED'
 }
 
 /**
@@ -856,6 +864,11 @@ export interface CreateVotingProcessRequest {
    * unless the org already paid that add-on.
    */
   addOns?: ProcessAddOns
+  /**
+   * `'PAUSED'` publishes every question paused until set to `ready`. Default READY. PUT replaces it, so an update
+   * that omits it resets the draft to READY.
+   */
+  initialStatus?: InitialStatus
   questions: VotingProcessQuestionRequest[]
 }
 
