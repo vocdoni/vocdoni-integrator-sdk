@@ -40,6 +40,7 @@ vi.mock('../../../confirm/useConfirm', () => ({
 
 import { ElectionQuestions } from './Questions'
 import { useQuestionsForm, type QuestionsFormContextState } from './Form'
+import { voteFormError } from './vote-error'
 
 const oneQuestion = [{ title: 'Q1', choices: [{ title: 'A', value: 0 }, { title: 'B', value: 1 }] }]
 const twoQuestions = [
@@ -687,5 +688,88 @@ describe('casting from the form', () => {
     expect(state.vote).toHaveBeenCalledTimes(2)
     expect(state.vote).toHaveBeenLastCalledWith([[0], []], undefined, { only: ['q-0'] })
     expect(screen.queryByText(/could not be cast/)).toBeNull()
+  })
+
+  it('exposes the code and the thrown error next to the message', async () => {
+    const thrown = new Error(NOT_STARTED)
+    state.vote = vi.fn().mockRejectedValue(thrown)
+    const { container, api } = renderCaptured()
+    submit(container)
+
+    const message = await screen.findByText(/could not be cast/)
+    const formError = voteFormError(api().fmethods.formState.errors)
+    expect(formError?.code).toBe('unknown')
+    expect(formError?.error).toBe(thrown)
+    expect(message).toHaveTextContent(formError!.message)
+  })
+
+  it('exposes the code of each failed question of a partial vote, one of them outcome_unknown', async () => {
+    const unconfirmed = new Error('could not confirm the vote on chain yet')
+    const other = new Error(NOT_STARTED)
+    state.vote = vi
+      .fn()
+      .mockRejectedValue(
+        partialVoteError([{ questionId: 'q-0' }], [
+          { questionId: 'q-1', error: unconfirmed },
+          { questionId: 'q-2', error: other },
+        ]),
+      )
+    const { container, api } = renderCaptured(twoQuestions)
+    submit(container, ['A', 'C'])
+
+    await screen.findByText(/Only part of your vote was cast/)
+    const formError = voteFormError(api().fmethods.formState.errors)
+    expect(formError?.code).toBe('partial')
+    expect(formError?.failed.map((f) => [f.questionId, f.code])).toEqual([
+      ['q-1', 'outcome_unknown'],
+      ['q-2', 'unknown'],
+    ])
+    expect(formError?.failed[0].error).toBe(unconfirmed)
+  })
+
+  it('exposes the code through vote(values, { only }) too', async () => {
+    const thrown = Object.assign(new Error('already voted'), {
+      name: 'QuestionsAlreadyVotedError',
+      questions: [{ questionId: 'q-0' }],
+    })
+    state.vote = vi.fn().mockRejectedValue(thrown)
+    const { api } = renderCaptured(twoQuestions)
+    fireEvent.click(screen.getByLabelText('A'))
+    await act(async () => {
+      await api().vote(api().fmethods.getValues(), { only: ['q-0'] })
+    })
+
+    const formError = voteFormError(api().fmethods.formState.errors)
+    expect(formError?.code).toBe('already_voted')
+    expect(formError?.error).toBe(thrown)
+  })
+
+  it('carries no failed questions from an earlier cast into a later error', async () => {
+    state.vote = vi
+      .fn()
+      .mockRejectedValueOnce(partialVoteError([], [{ questionId: 'q-0', error: new Error('could not confirm the vote on chain yet') }]))
+      .mockRejectedValueOnce(new Error(NOT_STARTED))
+    const { container, api } = renderCaptured()
+    submit(container)
+    await screen.findByText(/could not be confirmed yet/)
+    expect(voteFormError(api().fmethods.formState.errors)?.failed).toHaveLength(1)
+
+    fireEvent.submit(container.querySelector('form')!)
+    await waitFor(() => expect(voteFormError(api().fmethods.formState.errors)?.code).toBe('unknown'))
+    expect(voteFormError(api().fmethods.formState.errors)?.failed).toEqual([])
+  })
+
+  it('clears the form error when a retry succeeds', async () => {
+    state.vote = vi.fn().mockRejectedValueOnce(new Error(NOT_STARTED)).mockResolvedValueOnce('vote-id')
+    const { container, api } = renderCaptured()
+    submit(container)
+    await screen.findByText(/could not be cast/)
+
+    fireEvent.submit(container.querySelector('form')!)
+    // handleSubmit clears `root` before the cast settles, so wait for the whole submit.
+    await waitFor(() => expect(api().fmethods.formState.submitCount).toBe(2))
+    await waitFor(() => expect(api().fmethods.formState.isSubmitting).toBe(false))
+    expect(state.vote).toHaveBeenCalledTimes(2)
+    expect(voteFormError(api().fmethods.formState.errors)).toBeUndefined()
   })
 })

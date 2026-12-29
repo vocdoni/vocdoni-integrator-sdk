@@ -7,7 +7,7 @@ import { useConfirm } from '../../../confirm/useConfirm'
 import { useReactComponentsLocalize } from '../../../i18n/localize'
 import { useElection, type VoteCallOptions } from '@vocdoni/react-providers'
 import { QuestionsConfirmation } from './Confirmation'
-import { describeVoteError } from './vote-error'
+import { describeVoteError, voteErrorCode, voteErrorFailures, type VoteFormError } from './vote-error'
 
 /**
  * The i18n key of the notice that replaces a question's fields, or undefined
@@ -209,7 +209,16 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
       if (only !== undefined) return await baseVote(encodedBallots, anyMemo ? memos : undefined, { only })
       return anyMemo ? await baseVote(encodedBallots, memos) : await baseVote(encodedBallots)
     } catch (error) {
-      fmethods.setError('root.vote', { type: 'vote', message: describeVoteError(error, t) })
+      // Built apart so the excess-property check does not apply; every key is written, so none
+      // of an earlier cast's `failed` or `code` outlives it.
+      const formError: VoteFormError = {
+        type: 'vote',
+        message: describeVoteError(error, t),
+        code: voteErrorCode(error),
+        error,
+        failed: voteErrorFailures(error),
+      }
+      fmethods.setError('root.vote', formError)
       return false
     }
   }

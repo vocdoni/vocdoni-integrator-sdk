@@ -180,7 +180,9 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * confirmed only on on-chain evidence (the relay job, the check's `hasVoted`, or
    * `POST /votes/verify` for an anonymous census). If some votes land and others
    * fail, throws {@link PartialVoteError} naming both sets; if nothing is left to
-   * sign or re-send, throws {@link UnconfirmedVoteError}. With {@link VoteCallOptions.only}, only the
+   * sign or re-send, throws {@link UnconfirmedVoteError}. If a relay's outcome is unknown and its check
+   * failed, throws {@link VoteOutcomeUnknownError} (or names it in `failed`): the stored tx is kept (when the
+   * session has an owner), and calling `vote()` again checks or re-sends it. With {@link VoteCallOptions.only}, only the
    * named questions are sent (their entries in `encodedBallots` and `memos` alone are read), the
    * result is a named question's vote id, and it throws, re-sending nothing, when no named one can be sent
    * ({@link QuestionsAlreadyVotedError} when every named one is already on chain).
@@ -197,8 +199,8 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * question id: `signing` → `submitting` → `confirming` → `confirmed` or
    * `failed`. Questions the call skipped because they were already voted
    * appear as `confirmed`; `unconfirmed`/`signed`/`ineligible` questions appear
-   * as such from connect on. A `failed` question whose error is `could not confirm
-   * the vote on chain yet` is unknown, not rejected. Cleared by
+   * as such from connect on. A `failed` question whose error is a {@link VoteOutcomeUnknownError}
+   * is unknown, not rejected. Cleared by
    * {@link clearVoter} and on disconnect.
    */
   voteStatus: Record<string, QuestionVoteStatus>
@@ -324,6 +326,9 @@ export class PartialVoteError extends Error {
   }
 }
 
+/** Error message of a question whose outcome is unknown (the verification failed). */
+const COULD_NOT_CONFIRM = 'could not confirm the vote on chain yet'
+
 /**
  * Thrown by `vote()` when no question is left to sign or re-send: the rest are
  * signed by the CSP but cannot be confirmed from this tab — `unconfirmed` (not
@@ -337,6 +342,18 @@ export class UnconfirmedVoteError extends Error {
         'were signed but cannot be confirmed on chain from this tab',
     )
     this.name = 'UnconfirmedVoteError'
+  }
+}
+
+/**
+ * Thrown by `vote()` when a relay's outcome is unknown and the check that would
+ * confirm it failed. The vote may have landed. Unlike {@link UnconfirmedVoteError}, a retry
+ * can help: it checks again, or re-sends the tx stored when the session has an owner.
+ */
+export class VoteOutcomeUnknownError extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super(COULD_NOT_CONFIRM, options)
+    this.name = 'VoteOutcomeUnknownError'
   }
 }
 
@@ -403,8 +420,6 @@ export class EligibilityChangedError extends Error {
 const END_DATE_SKEW_MS = 5 * 60_000
 
 const COULD_NOT_VERIFY = 'Could not verify your voting status; try again'
-/** Error message of a question whose outcome is unknown (the verification failed). */
-const COULD_NOT_CONFIRM = 'could not confirm the vote on chain yet'
 
 /** Folds a `succeeded` list into the `questionId → voteId` map shape. */
 // Entries with no id are dropped: a vote can land without a recoverable vote id
@@ -778,7 +793,8 @@ export function ElectionProvider({
    * `check().hasVoted` / `POST /votes/verify` (anonymous census) says so. A
    * confirmed question's entry is settled; anything else keeps its stored tx
    * for the next `vote()` or connect. Throws a plain error when the batch was
-   * rejected as a unit, or when nothing landed after an unknown outcome.
+   * rejected as a unit. When nothing landed after an unknown outcome, rethrows the
+   * relay error, or {@link VoteOutcomeUnknownError} if the check failed too.
    */
   const relay = useCallback(
     async (
@@ -918,14 +934,16 @@ export function ElectionProvider({
         if (landed.size === 0) {
           setStatus(allIds, 'failed')
           keepPending()
-          throw verifyFailed ? new Error(COULD_NOT_CONFIRM) : unknown.error
+          throw verifyFailed ? new VoteOutcomeUnknownError({ cause: unknown.error }) : unknown.error
         }
         for (const it of items) {
           if (landed.has(it.question.id)) confirm(it, strip0x(it.nullifier))
           else
             failed.push({
               questionId: it.question.id,
-              error: new Error(verifyFailed ? COULD_NOT_CONFIRM : messageOf(unknown.error)),
+              error: verifyFailed
+                ? new VoteOutcomeUnknownError({ cause: unknown.error })
+                : new Error(messageOf(unknown.error)),
             })
         }
       } else {
@@ -952,9 +970,9 @@ export function ElectionProvider({
             else
               failed.push({
                 questionId: it.question.id,
-                error: new Error(
-                  verifyFailed ? COULD_NOT_CONFIRM : (error ?? `Vote for question ${it.question.id} did not complete`),
-                ),
+                error: verifyFailed
+                  ? new VoteOutcomeUnknownError()
+                  : new Error(error ?? `Vote for question ${it.question.id} did not complete`),
               })
           }
         }

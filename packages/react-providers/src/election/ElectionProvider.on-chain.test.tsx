@@ -15,6 +15,7 @@ import {
   QuestionsAlreadyVotedError,
   UnconfirmedVoteError,
   useElection,
+  VoteOutcomeUnknownError,
 } from './ElectionProvider'
 import { listPendingVotes, savePendingVote } from './pending-votes'
 
@@ -317,7 +318,10 @@ describe('ElectionProvider — verified vote status', () => {
       thrown = await result.current.vote([[0]]).catch((e) => e)
     })
     expect(thrown).toBeInstanceOf(PartialVoteError)
-    expect(((thrown as PartialVoteError).failed[0].error as Error).message).toBe('could not confirm the vote on chain yet')
+    const unknownOutcome = (thrown as PartialVoteError).failed[0].error
+    expect(unknownOutcome).toBeInstanceOf(VoteOutcomeUnknownError)
+    expect((unknownOutcome as Error).name).toBe('VoteOutcomeUnknownError')
+    expect((unknownOutcome as Error).message).toBe('could not confirm the vote on chain yet')
     expect(result.current.voteStatus).toEqual({ 'q-0': 'failed' })
     expect(result.current.hasVoted).toBe(false)
     expect(listPendingVotes(mockProcess.questions[0].upstreamId)).toHaveLength(1)
