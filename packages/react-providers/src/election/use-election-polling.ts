@@ -56,6 +56,11 @@ export interface UseElectionPollingOptions {
 export interface ElectionPolling {
   queryOptions: Required<Pick<ElectionQueryOptions, PollingKeys>>
   resultsQueryOptions: Required<Pick<ElectionResultsQueryOptions, PollingKeys>>
+  /**
+   * True once the end the process read holds has passed, on the device clock as `serverNow` corrects it. It flips at
+   * that instant without a read. It follows a clock, so it never decides settlement or polling.
+   */
+  endPassed: boolean
 }
 
 /** The offset from the device clock to the server's, or 0 while the device clock is within tolerance. */
@@ -129,6 +134,23 @@ export function useElectionPolling({
     () => false,
   )
 
+  // Derived from the clock, not stored: the re-render at the end instant (below) is what flips it. The server snapshot
+  // is false, so hydrating past the end cannot mismatch the server's markup.
+  const endPassed = useSyncExternalStore(
+    subscribe,
+    () => end !== undefined && now() >= end,
+    () => false,
+  )
+  // Its own timer, not `tick`: re-arming the refetch timer would also clear a spread refetch already pending.
+  const [passTick, setPassTick] = useState(0)
+  useEffect(() => {
+    if (end === undefined || endPassed) return
+    // Clamped at 0 so an end that passed between render and commit still flips; capped at the ceiling so a far-off
+    // one re-arms on the re-render.
+    const timer = setTimeout(() => setPassTick((t) => t + 1), Math.max(0, Math.min(end - now(), MAX_TIMEOUT_MS)))
+    return () => clearTimeout(timer)
+  }, [end, endPassed, now, passTick])
+
   const [tick, setTick] = useState(0)
   useEffect(() => {
     if (!electionId || end === undefined || settled) return
@@ -164,7 +186,7 @@ export function useElectionPolling({
     }
   }, [electionId, settled, queryClient])
 
-  return useMemo<ElectionPolling>(() => {
+  const options = useMemo<Omit<ElectionPolling, 'endPassed'>>(() => {
     const intervalFor = (process: VotingProcessResponse | undefined): number | false => {
       if (isDone(process)) return false
       const at = now()
@@ -197,4 +219,6 @@ export function useElectionPolling({
       },
     }
   }, [cachedProcess, endPollMs, endWindowMs, factor, now, pollMs, pollResults, questionByQuestionPollMs])
+
+  return { ...options, endPassed }
 }

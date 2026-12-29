@@ -137,7 +137,7 @@ import { ElectionProvider, useElection } from '@vocdoni/react-providers'
 <ElectionProvider id="<processMongoId>" explorerUrl="https://explorer.example">...</ElectionProvider>
 
 // Or let useElectionPolling decide when to poll and when to stop (see "useElectionPolling" below).
-const polling = useElectionPolling({ id: '<processMongoId>' })
+const { endPassed, ...polling } = useElectionPolling({ id: '<processMongoId>' })
 <ElectionProvider id="<processMongoId>" {...polling}>...</ElectionProvider>
 
 const {
@@ -248,12 +248,13 @@ the vote can still change and stop once nothing is left to read: the vote is set
 terminal (`ENDED`, `RESULTS` or `CANCELED`). One read can carry a question's `endedAt` and
 final results while its status still lags, so settlement alone does not stop it. Call it
 above the provider, under the same `QueryClientProvider`, with the `id` and `election` the
-provider gets.
+provider gets. It also returns `endPassed`, which is not a provider prop: take it out
+before spreading the rest.
 
 ```tsx
 import { ElectionProvider, useElectionPolling } from '@vocdoni/react-providers'
 
-const polling = useElectionPolling({ id, election })
+const { endPassed, ...polling } = useElectionPolling({ id, election })
 
 <ElectionProvider id={id} election={election} {...polling}>...</ElectionProvider>
 
@@ -300,9 +301,16 @@ with or without `pollResults`, so the final tally replaces the live one. A resul
 that fails from then on is retried every `pollMs`, and on window focus and on reconnect,
 until it succeeds.
 
+`endPassed` is true once the scheduled end held by the process read has passed, on the
+clock corrected by `serverNow`. It turns true at that instant without waiting for a read,
+is already true when the hook mounts after the end, and goes back to false if the end is
+moved later. It is false on the server and while hydrating. Use it to close the ballot on
+time, before a read says the vote ended.
+
 Settlement comes from the process read alone: its statuses, `endedAt` times and
-`results.finalResults`. A wrong device clock, or a wrong `serverNow`, shifts only the
-cadence and the read at the scheduled end, and cannot stop the polling early. A question
+`results.finalResults`. A wrong device clock, or a wrong `serverNow`, shifts the cadence
+and the read at the scheduled end, and can make `endPassed` wrong, but cannot stop the
+polling early: `endPassed` never decides settlement. A question
 that is not `CANCELED` and has no `results` is not final, so the vote keeps polling until
 the read carries them.
 

@@ -1,5 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook } from '@testing-library/react'
+import { hydrateRoot } from 'react-dom/client'
+import { renderToString } from 'react-dom/server'
 import type { VotingProcessResponse } from '@vocdoni/api-types'
 import { StrictMode, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -512,6 +514,141 @@ describe('useElectionPolling', () => {
         )
       })
       expect(spy).not.toHaveBeenCalledWith({ queryKey: electionQueryKeys.results(ID) })
+    })
+  })
+
+  describe('endPassed', () => {
+    const withEnd = (endDate: string | undefined, election?: VotingProcessResponse) => {
+      const data = election ?? proc([{ status: 'ONGOING' }], { endDate })
+      return setup({ election: data })
+    }
+
+    it('is false before the end and flips at the end instant, with no read', () => {
+      const { result, client } = withEnd(new Date(NOW + MINUTE).toISOString())
+      const spy = vi.spyOn(client, 'invalidateQueries')
+      expect(result.current.endPassed).toBe(false)
+      act(() => vi.advanceTimersByTime(MINUTE - 1))
+      expect(result.current.endPassed).toBe(false)
+      act(() => vi.advanceTimersByTime(1))
+      expect(result.current.endPassed).toBe(true)
+      expect(spy).not.toHaveBeenCalled()
+    })
+
+    it('is true when the hook mounts after the end', () => {
+      vi.setSystemTime(NOW + 10_000)
+      const { result } = withEnd(new Date(NOW).toISOString())
+      expect(result.current.endPassed).toBe(true)
+    })
+
+    it('goes false when the end is moved later, then flips at the new end', () => {
+      const { result, client } = withEnd(new Date(NOW + MINUTE).toISOString())
+      act(() => vi.advanceTimersByTime(MINUTE))
+      expect(result.current.endPassed).toBe(true)
+      act(() => {
+        client.setQueryData(
+          electionQueryKeys.election(ID),
+          proc([{ status: 'ONGOING' }], { endDate: new Date(NOW + 3 * MINUTE).toISOString() }),
+        )
+      })
+      expect(result.current.endPassed).toBe(false)
+      act(() => vi.advanceTimersByTime(2 * MINUTE - 1))
+      expect(result.current.endPassed).toBe(false)
+      act(() => vi.advanceTimersByTime(1))
+      expect(result.current.endPassed).toBe(true)
+    })
+
+    it('stays true when a refetch brings the same end', () => {
+      const endDate = new Date(NOW + MINUTE).toISOString()
+      const { result, client } = withEnd(endDate)
+      act(() => vi.advanceTimersByTime(MINUTE))
+      act(() => {
+        client.setQueryData(electionQueryKeys.election(ID), proc([{ status: 'ONGOING' }], { endDate }))
+      })
+      expect(result.current.endPassed).toBe(true)
+    })
+
+    it('is false without an end date, however long the clock runs', () => {
+      const { result } = withEnd(undefined)
+      act(() => vi.advanceTimersByTime(40 * DAY))
+      expect(result.current.endPassed).toBe(false)
+    })
+
+    it('flips at the end on the server timeline when the device is two hours behind', () => {
+      vi.setSystemTime(NOW - 2 * 60 * MINUTE)
+      const endDate = new Date(NOW + 30_000).toISOString()
+      const { result } = setup({ serverNow: NOW, election: proc([{ status: 'ONGOING' }], { endDate }) })
+      act(() => vi.advanceTimersByTime(29_999))
+      expect(result.current.endPassed).toBe(false)
+      act(() => vi.advanceTimersByTime(1))
+      expect(result.current.endPassed).toBe(true)
+    })
+
+    it('may flip on a wrong device clock without serverNow, but polling continues', () => {
+      vi.setSystemTime(NOW + 5 * 60 * MINUTE)
+      const { result } = setup({
+        election: qbq([{ status: 'PAUSED' }], { endDate: new Date(NOW + 60 * MINUTE).toISOString() }),
+      })
+      expect(result.current.endPassed).toBe(true)
+      expect(intervalOf(result.current, qbq([{ status: 'PAUSED' }]))).not.toBe(false)
+    })
+
+    it('leaves exactly one spread refetch after the flip', () => {
+      const { client } = withEnd(new Date(NOW + MINUTE).toISOString())
+      const spy = vi.spyOn(client, 'invalidateQueries')
+      act(() => vi.advanceTimersByTime(MINUTE))
+      act(() => vi.advanceTimersByTime(5_000))
+      act(() => vi.advanceTimersByTime(MINUTE))
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(spy).toHaveBeenCalledWith({ queryKey: electionQueryKeys.election(ID) })
+    })
+
+    it('flips after the end when every question is canceled before it, and does not refetch', () => {
+      const endDate = new Date(NOW + MINUTE).toISOString()
+      const { result, client } = withEnd(endDate, proc([{ status: 'ONGOING' }], { endDate }))
+      const spy = vi.spyOn(client, 'invalidateQueries')
+      act(() => vi.advanceTimersByTime(30_000))
+      act(() => {
+        client.setQueryData(electionQueryKeys.election(ID), proc([{ status: 'CANCELED' }], { endDate }))
+      })
+      act(() => vi.advanceTimersByTime(30_000))
+      expect(result.current.endPassed).toBe(true)
+      act(() => vi.advanceTimersByTime(MINUTE))
+      expect(spy).not.toHaveBeenCalledWith({ queryKey: electionQueryKeys.election(ID) })
+    })
+
+    it('keeps the options identity across the flip', () => {
+      const { result } = withEnd(new Date(NOW + MINUTE).toISOString())
+      const { queryOptions, resultsQueryOptions } = result.current
+      act(() => vi.advanceTimersByTime(MINUTE))
+      expect(result.current.endPassed).toBe(true)
+      expect(result.current.queryOptions).toBe(queryOptions)
+      expect(result.current.resultsQueryOptions).toBe(resultsQueryOptions)
+    })
+
+    it('renders false on the server, and hydrating past the end gives no mismatch', async () => {
+      vi.setSystemTime(NOW + 10 * MINUTE)
+      const endDate = new Date(NOW + MINUTE).toISOString()
+      const client = new QueryClient()
+      client.setQueryData(electionQueryKeys.election(ID), proc([{ status: 'ONGOING' }], { endDate }))
+      const Flag = () => <span>{String(useElectionPolling({ id: ID }).endPassed)}</span>
+      const tree = (
+        <QueryClientProvider client={client}>
+          <Flag />
+        </QueryClientProvider>
+      )
+      const html = renderToString(tree)
+      expect(html).toContain('>false<')
+
+      const container = document.createElement('div')
+      container.innerHTML = html
+      document.body.appendChild(container)
+      const recoverable: unknown[] = []
+      await act(async () => {
+        hydrateRoot(container, tree, { onRecoverableError: (error) => recoverable.push(error) })
+      })
+      expect(recoverable).toEqual([])
+      expect(container.textContent).toBe('true')
+      container.remove()
     })
   })
 })
