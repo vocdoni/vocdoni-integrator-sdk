@@ -173,8 +173,8 @@ export const processVoteCount = (results: VotingProcessResultsResponse | null | 
 export type VoteState = 'draft' | 'ready' | 'live' | 'paused' | 'closed' | 'canceled'
 
 /**
- * The state of one question, as {@link deriveQuestionState} derives it. `notOpened` is a question the vote
- * ended before it ever opened.
+ * The state of one question of a question-by-question vote. `notOpened`: the vote seems to have ended before it
+ * opened. The API keeps no opened-at time, so one that was open but got no votes can read the same.
  */
 export type QuestionState = 'toOpen' | 'open' | 'paused' | 'closed' | 'canceled' | 'notOpened'
 
@@ -249,14 +249,15 @@ export const deriveVoteState = (
   return anyOngoing ? 'live' : 'paused'
 }
 
-// Ending a vote submits one status change per question, each waiting for its block (about 10 s), so the questions of
-// one end batch carry endedAt times about a block apart. Two blocks is the most a gap may be inside a batch.
+// The questions one "end the vote" closes carry endedAt times about a block (10 s) apart, so a gap of up to two blocks
+// stays inside the batch. A heuristic: a transaction resent after a stall lands later and splits it.
 const CHAIN_GAP_MS = 25_000
 const endTime = (question: VotingProcessQuestion) => (question.endedAt ? new Date(question.endedAt).getTime() : NaN)
 
 /**
- * Whether a question-by-question vote ended before this question ever opened: no votes, and either still paused at the
- * scheduled end or closed in the vote's last batch (ends chained back from the latest, each under one gap).
+ * Whether the vote seems to have ended before this question opened: no votes, and either still stored as paused past
+ * the scheduled end or closed in the last batch (ends chained back from the latest, each under one gap). A question closed
+ * by hand, or canceled, within one gap joins the batch: the API has no signal to tell it apart.
  */
 const endedUnopened = (question: VotingProcessQuestion, process: VotingProcessResponse, now: Date): boolean => {
   if (!isQuestionByQuestion(process) || (question.results?.voteCount ?? 0) > 0) return false
@@ -275,7 +276,10 @@ const endedUnopened = (question: VotingProcessQuestion, process: VotingProcessRe
   return own >= batchStart && ends.filter((time) => time >= batchStart).length > 1
 }
 
-/** Per-question state, from the single process read (it carries `results.voteCount`; list items do not). */
+/**
+ * State of one question of a question-by-question vote. Needs the single process read: missing `results` (list items,
+ * or a failed tally read) count as no votes.
+ */
 export const deriveQuestionState = (
   question: VotingProcessQuestion,
   process: VotingProcessResponse,

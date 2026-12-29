@@ -492,7 +492,7 @@ await client.elections.validateCensus({ orgAddress, census: { authFields: ['memb
 
 // Drafts: update(id, draft) PUTs the same shape as create and resolves void
 // (re-get() for the stored shape; 409 once published). delete(id) removes it.
-// The PUT replaces the whole draft, `addOns` included: resend them on every update.
+// The PUT replaces the whole draft, `addOns` and `initialStatus` included: resend them on every update.
 // signInfo(id, { authToken }) → { consumed: [{ questionId, nullifier, … }] },
 // one entry per question the voter already cast.
 
@@ -773,7 +773,7 @@ deriveVoteState(process, now?: Date, remembered?: ReadonlySet<string>): VoteStat
 deriveQuestionState(question, process, now?: Date): QuestionState
 // First match wins:
 // 'canceled'  — status CANCELED
-// 'notOpened' — question-by-question vote that ended before this question opened (below)
+// 'notOpened' — the vote seems to have ended before this question opened (see below)
 // 'closed'    — terminal status or an endedAt, or the process's scheduled end has passed
 // 'open'      — ONGOING (startDate is not checked)
 // 'paused'    — PAUSED with votes
@@ -786,15 +786,29 @@ isTerminalQuestion(question): boolean    // status is ENDED, RESULTS or CANCELED
 `now` defaults to `new Date()`; pass server time to stay off the local clock.
 
 `notOpened` needs a question-by-question vote and a question with no votes
-(`results.voteCount`). The question is then `notOpened` when it is still `PAUSED` at
-the scheduled end, or when the vote is over and it closed in the vote's last batch
+(`results.voteCount`). The question is then `notOpened` when its stored status is still
+`PAUSED` past the scheduled end, or when the vote is over and it closed in the vote's last batch
 with at least one other question: ending a vote closes its questions about a block
 apart, so the batch is the latest `endedAt` plus every earlier one less than 25 s
 from the next. A question that closed alone is `closed`.
 
+Treat `notOpened` as a best guess, since the API keeps no opened-at time:
+
+- A question that was open but got no votes reads `notOpened` if it closed in the last
+  batch. So does one closed by hand within 25 s of another end (a canceled question
+  counts too), and it can turn from `closed` to `notOpened` once the vote is over.
+- A question never opened reads `closed` once the chain ends it on schedule and its
+  stored status syncs to `ENDED` or `RESULTS` (no `endedAt` is recorded then), or when a
+  resent transaction ends it more than 25 s from the rest of its batch.
+
+Use `deriveQuestionState` for question-by-question votes only. In an all-at-once vote a
+paused question with no votes reads `toOpen`, though it was open from the start.
+
 Vote counts come with `results`, which only the single read carries, so a list item
 looks as if nobody voted. Call `deriveQuestionState` on the single read: on a list
-item it never gives `paused`, and gives `notOpened` for questions that had votes.
+item it never gives `paused`, and gives `notOpened` for questions that had votes. The
+single read also omits a question's `results` when its tally could not be read: then
+its votes are unknown, not zero, so read again before trusting the state.
 `deriveVoteState` works on list items, except that it reads a paused
 question-by-question vote as `ready` or `live` unless `remembered` holds the ids of
 the questions the caller paused.
