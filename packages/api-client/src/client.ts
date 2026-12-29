@@ -1,7 +1,9 @@
 import type { ApiClientConfig, InfoResponse, PricingParams, ProcessPriceResponse } from '@vocdoni/api-types'
-import { up } from 'up-fetch'
+import { isJsonifiable, up } from 'up-fetch'
 import type { UpFetch } from 'up-fetch'
+import { version } from '../package.json'
 import { AuthClient } from './auth'
+import { parseDeprecation, warnDeprecation } from './deprecation'
 import { ElectionsClient } from './elections'
 import { handleError, parseRejected } from './errors'
 import { JobsClient } from './jobs'
@@ -18,6 +20,9 @@ async function resolveConfigValue(
   return value
 }
 
+/** Where CORS applies: pages and workers. */
+const inBrowser = () => 'window' in globalThis || 'WorkerGlobalScope' in globalThis
+
 export class VocdoniApiClient {
   /** The whole `/processes` resource: reads, authoring, voter CSP, vote relay. */
   readonly elections: ElectionsClient
@@ -31,6 +36,8 @@ export class VocdoniApiClient {
   readonly jobs: JobsClient
   private readonly fetch: UpFetch
   private readonly config: ApiClientConfig
+  /** Links of the deprecations already reported. */
+  private readonly reported = new Set<string | undefined>()
 
   constructor(config: ApiClientConfig) {
     // Snapshot fields so setters don't mutate the caller's config.
@@ -39,19 +46,30 @@ export class VocdoniApiClient {
       apiUrl: config.apiUrl,
       authToken: config.authToken,
       lang: config.lang,
+      clientHeader: config.clientHeader,
+      onDeprecation: config.onDeprecation,
     }
 
-    const fetcher = up(fetch, async () => {
+    const fetcher = up(fetch, async (_input, options) => {
       const [token, lang] = await Promise.all([
         resolveConfigValue(this.config.authToken),
         // Locale lookup failures omit lang; token failures must reject the request.
         resolveConfigValue(this.config.lang).catch(() => undefined),
       ])
+      const headers: Record<string, string> = {}
+      if (token) headers.Authorization = `Bearer ${token}`
+      // A custom header makes a browser send a preflight per URL. Only requests that need one
+      // anyway carry it, so the public reads voters poll stay a single round trip.
+      if (this.config.clientHeader !== false && (token || isJsonifiable(options.body) || !inBrowser())) {
+        headers['X-Vocdoni-Client'] = `api-client/${version}`
+      }
       return {
         baseUrl: this.config.apiUrl,
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        headers,
         // Per-call params override this default; an empty lang sends nothing.
         params: lang ? { lang } : undefined,
+        // up-fetch calls it without a response when the network failed.
+        onResponse: (res?: Response) => this.reportDeprecation(res),
         parseResponse: async (res) => {
           if (res.status === 204) return undefined as never
           const text = await res.text()
@@ -116,5 +134,13 @@ export class VocdoniApiClient {
    */
   setLang(lang?: ApiClientConfig['lang']): void {
     this.config.lang = lang
+  }
+
+  private reportDeprecation(res?: Response): void {
+    const notice = res && parseDeprecation(res.headers)
+    if (!notice || this.reported.has(notice.link)) return
+    this.reported.add(notice.link)
+    // The app's handler may throw or reject; neither may reach the request.
+    void (async () => (this.config.onDeprecation ?? warnDeprecation)(notice))().catch(() => {})
   }
 }

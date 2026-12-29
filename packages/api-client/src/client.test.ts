@@ -5,6 +5,7 @@ import {
   mockOrganization,
   mockProcess,
 } from '../../../mocks/handlers'
+import { version } from '../package.json'
 import { ElectionsClient, ProcessesCspClient } from './elections'
 import { VocdoniApiClient } from './client'
 import { VocdoniApiError } from './errors'
@@ -40,6 +41,44 @@ describe('VocdoniApiClient', () => {
     await configuredClient.elections.get('abc123')
 
     expect(requests).toEqual([{ auth: 'Bearer prototype-token', lang: 'ca' }])
+  })
+
+  // jsdom has a window, so these run as a browser does.
+  describe('X-Vocdoni-Client', () => {
+    let sent: Array<string | null>
+
+    beforeEach(() => {
+      sent = []
+      server.use(
+        http.get(`${BASE_URL}/info`, ({ request }) => {
+          sent.push(request.headers.get('X-Vocdoni-Client'))
+          return HttpResponse.json({ chainId: 'c', version: '1', goVersion: 'go1' })
+        }),
+        http.post(`${BASE_URL}/votes/verify`, ({ request }) => {
+          sent.push(request.headers.get('X-Vocdoni-Client'))
+          return HttpResponse.json({ votes: [] })
+        }),
+      )
+    })
+
+    it('is left out of an unauthenticated GET, which would otherwise need a preflight', async () => {
+      await client.info()
+      expect(sent).toEqual([null])
+    })
+
+    it('goes with an Authorization header or a JSON body, which need the preflight anyway', async () => {
+      await client.elections.verifyVotes(['aa'])
+      client.setAuthToken('token')
+      await client.info()
+      expect(sent).toEqual([`api-client/${version}`, `api-client/${version}`])
+    })
+
+    it('is never sent with clientHeader: false', async () => {
+      const silent = new VocdoniApiClient({ apiUrl: BASE_URL, authToken: 'token', clientHeader: false })
+      await silent.info()
+      await silent.elections.verifyVotes(['aa'])
+      expect(sent).toEqual([null, null])
+    })
   })
 
   describe('elections.get', () => {

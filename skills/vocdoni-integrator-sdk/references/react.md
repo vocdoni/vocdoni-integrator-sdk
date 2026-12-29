@@ -50,6 +50,7 @@ import { ClientProvider, useClient } from '@vocdoni/react-providers'
 <ClientProvider
   apiUrl="https://saas-api.vocdoni.net"
   authToken={() => myStore.getJwt()}  // optional; re-evaluated per request
+  clientHeader={false}  // optional; only when a proxy of yours refuses unknown headers
 >
   ...
 </ClientProvider>
