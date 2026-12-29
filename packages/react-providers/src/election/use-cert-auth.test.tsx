@@ -269,7 +269,6 @@ describe('useCertAuth', () => {
       [40802, {}, 'code_refused'],
       [40029, { email: 'voter@example.com' }, 'code_refused_contact'],
       [40802, { phone: '+34600000000' }, 'code_refused_contact'],
-      [40017, {}, 'redeem_failed'],
     ])('a refusal %s with contact %j gives %s', async (code, contact, expected) => {
       certCensus({ twoFa: true })
       storeFlow()
@@ -308,6 +307,59 @@ describe('useCertAuth', () => {
         await result.current.cert.redeem({})
       })
       expect(result.current.cert.error?.code).toBe('redeem_failed')
+      expect(result.current.cert.status).toBe('error')
+    })
+
+    it.each([40017, 40103, 40037, 50302])(
+      'keeps the code after a refusal %s: the contact can be corrected and redeemed again',
+      async (code) => {
+        certCensus({ twoFa: true })
+        storeFlow()
+        returnTo(`#certCode=${CODE}&state=${STATE}`)
+        captureAuth0(code)
+        const { result } = renderCertAuth()
+        await waitFor(() => expect(result.current.cert.status).toBe('contact'))
+        await act(async () => {
+          await result.current.cert.redeem({ email: 'wrong@example.com' })
+        })
+        expect(result.current.cert.status).toBe('contact')
+        expect(result.current.cert.error).toMatchObject({ source: 'redeem', code: 'redeem_failed', canRetry: true })
+        expect(result.current.cert.error?.cause).toMatchObject({ code })
+
+        const retried = captureAuth0()
+        await act(async () => {
+          await result.current.cert.redeem({ email: 'voter@example.com' })
+        })
+        expect(retried).toEqual([{ certCode: CODE, codeVerifier: VERIFIER, email: 'voter@example.com' }])
+        expect(result.current.cert.error).toBeNull()
+        expect(result.current.cert.status).toBe('challenge')
+      },
+    )
+
+    it('drops the kept code on reset', async () => {
+      certCensus({ twoFa: true })
+      storeFlow()
+      returnTo(`#certCode=${CODE}&state=${STATE}`)
+      captureAuth0(40017)
+      const { result } = renderCertAuth()
+      await waitFor(() => expect(result.current.cert.status).toBe('contact'))
+      await act(async () => {
+        await result.current.cert.redeem({ email: 'voter@example.com' })
+      })
+      act(() => result.current.cert.reset())
+      expect(result.current.cert.status).toBe('idle')
+      expect(result.current.cert.error).toBeNull()
+    })
+
+    it('does not keep the code of a census without 2FA: no resend loop', async () => {
+      certCensus()
+      storeFlow()
+      returnTo(`#certCode=${CODE}&state=${STATE}`)
+      const bodies = captureAuth0(40017)
+      const { result } = renderCertAuth()
+      await waitFor(() => expect(result.current.cert.status).toBe('error'))
+      expect(result.current.cert.error).toMatchObject({ source: 'redeem', code: 'redeem_failed' })
+      expect(bodies).toHaveLength(1)
     })
   })
 
@@ -470,6 +522,25 @@ describe('useCertAuth', () => {
       })
       expect(view.latest.current?.cert.status).toBe('idle')
       expect(view.latest.current?.cert.contact).toEqual({})
+    })
+
+    it('reset during a 2FA redeem that is then refused does not bring the kept code back', async () => {
+      certCensus({ twoFa: true })
+      storeFlow()
+      returnTo(`#certCode=${CODE}&state=${STATE}`)
+      captureAuth0(40017)
+      const view = mountCertAuth(ID)
+      await waitFor(() => expect(view.latest.current?.cert.status).toBe('contact'))
+      let pending: Promise<unknown> = Promise.resolve()
+      act(() => {
+        pending = view.latest.current!.cert.redeem({ email: 'voter@example.com' })
+        view.latest.current!.cert.reset()
+      })
+      await act(async () => {
+        expect(await pending).toBeNull()
+      })
+      expect(view.latest.current?.cert.status).toBe('idle')
+      expect(view.latest.current?.cert.error).toBeNull()
     })
 
     it('a start still in flight when the process changes does not navigate', async () => {

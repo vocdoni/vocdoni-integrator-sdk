@@ -73,12 +73,12 @@ export const releaseCertAuth = (processId: string): number => {
 
 /**
  * Takes the waiting code out of the store, in the same synchronous step that marks the redeem in
- * flight, so no second caller can send it. Null when there is no code.
+ * flight, so no second caller can send it, and clears the failure of the last one. Null when there is no code.
  */
 export const claimCertCode = (processId: string): CertCode | null => {
   const { code } = getCertAuthFlow(processId)
   if (!code) return null
-  setCertAuthFlow(processId, { code: null, phase: 'redeeming' })
+  setCertAuthFlow(processId, { code: null, phase: 'redeeming', failure: null })
   return code
 }
 

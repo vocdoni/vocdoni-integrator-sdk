@@ -49,7 +49,10 @@ export type CertAuthStatus =
   | 'starting'
   /** `redeem()` with the code in flight, or about to be. */
   | 'redeeming'
-  /** A 2FA census: call `redeem({ email | phone })`. */
+  /**
+   * A 2FA census: call `redeem({ email | phone })`. Also after a `redeem_failed` that kept the code (`error` set):
+   * correct the contact and redeem again.
+   */
   | 'contact'
   /** The 2FA code was sent in this page load (a reload starts the voter again): `auth1(code)`, or `resend(contact)`. */
   | 'challenge'
@@ -85,6 +88,7 @@ export interface CertAuthValue {
   /** False on the server and until the browser was read after hydration. */
   ready: boolean
   status: CertAuthStatus
+  /** The failure of the last step, cleared by the next `redeem`, `start` or `reset`. */
   error: CertAuthFailure | null
   /** The platform of an in-app browser, which can't present a certificate. */
   inApp: 'android' | 'ios' | 'other' | null
@@ -106,6 +110,8 @@ export interface CertAuthValue {
 }
 
 const REFUSED_CODES = [40802, 40029]
+// Refusals after which a 2FA census keeps the code redeemable: the voter waits, or corrects the contact.
+const KEPT_CODE_REFUSALS = [40017, 40103, 40037, 50302]
 const NO_FIELDS: OrgMemberTwoFaField[] = []
 const assignLocation = (url: string) => window.location.assign(url)
 
@@ -224,11 +230,16 @@ export function useCertAuth({
         if (!settle({ phase: 'idle', contact })) return null
         return { coolDownTime }
       } catch (cause) {
-        settle({ phase: 'idle', failure: redeemFailure(cause, !!(contact.email || contact.phone)) })
+        const kept = twoFa && cause instanceof VocdoniApiError && KEPT_CODE_REFUSALS.includes(cause.code ?? 0)
+        settle({
+          phase: 'idle',
+          ...(kept && { code }),
+          failure: redeemFailure(cause, !!(contact.email || contact.phone)),
+        })
         return null
       }
     },
-    [processId, auth0]
+    [processId, auth0, twoFa]
   )
 
   // A code without 2FA is redeemed as soon as it is read; claiming it synchronously keeps this to one request.
