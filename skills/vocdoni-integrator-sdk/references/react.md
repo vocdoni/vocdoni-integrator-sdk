@@ -356,23 +356,29 @@ const checking = connected && !voterLoaded && !voterError
 `useVotableQuestionIds(now?)` returns the ids, in process order, of the questions this voter can
 vote on now, ready to pass to `vote(…, { only })`. `votableQuestionIds(voter, now?)` is the same
 as a pure function that takes the `useElection()` value (`VotableQuestionsInput`, the fields it
-reads). All three are exported from `@vocdoni/react-providers`. A question is votable when:
+reads). All three are exported from `@vocdoni/react-providers`, and `@vocdoni/react-components`
+re-exports them. A question is votable when:
 
 - `deriveQuestionState` (from `@vocdoni/api-client`) reads `open`;
 - the voter is eligible for it;
+- it is not a secret question still waiting for its encryption keys (`vote()` would reject the whole call);
 - the voter has no vote on it on chain, signed, being relayed or in `pendingVotes` (`voteStatus` `signing` still counts
   as votable: no vote exists yet).
 
 A question whose vote failed with no stored tx (the CSP did not sign it, say) is votable again.
 One that failed after its tx was stored is in `pendingVotes`, so it is not: its ballot is fixed,
 and the stored tx is re-sent on connect, by `refreshVoter()`, and by a `vote()` without `only` or
-one that names the question.
+one that names the question. One limit: a session with no Web Crypto (an insecure context) and no
+`voterRef` stores nothing, so a signed vote that failed to relay stays listed until the next check
+(`refreshVoter()`); voting it again throws `UnconfirmedVoteError`.
 
 The array is empty unless `status` is `ONGOING` (so before the start date and once
 `endedByServer` is true), and also until `voterLoaded`, for a voter outside the census and with
 `zeroWeight`. Before `voterLoaded` an empty array means "not known yet", not "nothing to vote".
 `vote()` throws on an empty `only`, so check the length first. `now` defaults to the device
-clock: pass server time when you have it. The hook returns the same array while the ids do not
+clock: pass server time when you have it. It corrects the scheduled end only: the start follows
+`status`, on the device clock, as in `vote()`. Without `now` the hook also updates by itself at the
+end date; with it, your renders do. The hook returns the same array while the ids do not
 change. `votableNow` is not read: `vote()` runs its own check and lists what it skipped in
 `droppedQuestions`.
 
@@ -381,10 +387,12 @@ import { useElection, useVotableQuestionIds } from '@vocdoni/react-providers'
 
 // Inside a component below <ElectionProvider>:
 const { election, vote } = useElection()
-const only = useVotableQuestionIds()
+const votable = useVotableQuestionIds()
 
-// answers: one encoded ballot per question id. One entry per question, [] outside only.
+// answers: encoded ballots by question id. A question may open after the voter answered:
+// send only the answered ones, or the signature is spent on an empty vote.
 const castVotable = async (answers: Record<string, number[]>) => {
+  const only = votable.filter((id) => answers[id]?.length)
   if (!election || !only.length) return
   const ballots = election.questions.map((q) => (only.includes(q.id) ? answers[q.id] : []))
   await vote(ballots, undefined, { only })
