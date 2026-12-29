@@ -370,6 +370,12 @@ Helpers from `@vocdoni/ballot`:
 
 - `blankChoice(question)`: the (first) blank choice, or `undefined`.
 - `isBlankSelection(question, selections)`: true for a non-empty selection made only of blank values.
+- `isQuestionAnswered(question, answer)`: whether a form value (`string | string[] | undefined`) is a
+  complete answer. Single choice: a non-empty string. Ranked: an array with every position filled.
+  Multichoice and approval: an array with at least one pick, within `questionSelectionRange`; the
+  blank alone is complete under any minimum, and the blank mixed with other picks is not. Budget,
+  quadratic and questions with no inferable type are never answered. It does not validate the
+  values (a repeated rank or an unpublished value counts as a pick): `encodeQuestionSelections` does.
 - `blankChoiceGroup(choices)`: `{ start, size, ok }` for the trailing run of blanks; `ok` is false
   when a blank sits before a non-blank choice, and `start` is `-1` when there is no blank.
 - `withBlankGroup(choices, size)`: the choices with the group laid out for `size` fields (the first
