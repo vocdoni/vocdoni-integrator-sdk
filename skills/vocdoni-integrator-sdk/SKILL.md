@@ -1,6 +1,6 @@
 ---
 name: vocdoni-integrator-sdk
-description: Use this skill whenever working with the Vocdoni Integrator SDK packages — @vocdoni/api-client, @vocdoni/api-voting, @vocdoni/react-providers, or @vocdoni/react-components. Triggers on imports from any of those packages, mentions of VocdoniApiClient, VotingClient, ElectionProvider, CSP auth flow, vote relay, encrypted ballots (secretUntilTheEnd), or any task like "cast a vote", "set up voting in React", "build the vote transaction", "poll a job". The SDK talks exclusively to the Vocdoni SaaS API — no direct blockchain access.
+description: Use this skill whenever working with the Vocdoni Integrator SDK packages — @vocdoni/api-client, @vocdoni/api-voting, @vocdoni/react-providers, or @vocdoni/react-components. Triggers on imports from any of those packages, mentions of VocdoniApiClient, VotingClient, ElectionProvider, CSP auth flow, digital certificate sign-in (useCertAuth, CertAuth), vote relay, encrypted ballots (secretUntilTheEnd), or any task like "cast a vote", "set up voting in React", "build the vote transaction", "poll a job". The SDK talks exclusively to the Vocdoni SaaS API — no direct blockchain access.
 ---
 
 # Vocdoni Integrator SDK
@@ -31,6 +31,7 @@ A monorepo of TypeScript packages that replaces the `@vocdoni/sdk` with a SaaS-f
 | Cast a vote on an anonymous (blind CSP) census | `references/voting.md` | `recipes/anonymous-vote.ts` |
 | Add voting to a React app | `references/react.md` | — |
 | Add a voter login / identify UI in React (`<CspAuth />`, its slots) | `references/react.md` (CSP voter identify) | — |
+| Sign voters in with a digital certificate (`census.certAuth`: `<CertAuth />`, `useCertAuth`, the gateway helpers) | `references/react.md` (Certificate sign-in) + `references/client.md` (Certificate sign-in helpers) | `recipes/certificate-sign-in.tsx` |
 | Manage election lifecycle (pause/end/cancel) | `references/react.md` + `references/client.md` | — |
 | Price a process, pay for publish or census growth, manage wallets and spend caps | `references/client.md` (Pay-per-process billing) | — |
 | Link to the block explorer, map a chain id to a network, check ids or addresses | `references/client.md` (Network helpers and ids) | — |
@@ -91,6 +92,7 @@ In React, `ElectionProvider` automates the whole flow — election data, the
 voter's CSP auth session (`useElectionAuth`) and voting (`useElection`).
 (There is no separate `ProcessProvider` — it was merged into `ElectionProvider`.)
 For the voter identify UI, `<CspAuth />` (`@vocdoni/react-components`) renders the Identify button, the modal and the one-time code step; wrap a page's identify buttons in `<CspAuthSession>`. See `references/react.md`.
+A certificate census (`census.certAuth`) identifies through the certificate gateway instead: add `<CertAuth gatewayUrl=… />` next to `<CspAuth />`, or use the headless `useCertAuth` (`@vocdoni/react-providers`).
 
 There is no bundle flow anymore: the legacy `/process/bundle/*` routes were
 removed from the backend along with `BundleClient` — everything is

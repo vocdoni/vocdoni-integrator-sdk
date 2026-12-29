@@ -273,7 +273,7 @@ election.questions
 
 ### Voter authentication
 
-For a ready-made UI, `<CspAuth />` from `@vocdoni/react-components` runs this whole flow (fields, one-time code, resend, logout); see "CSP voter identify" below. The calls here are what it uses, for a custom flow.
+For a ready-made UI, `<CspAuth />` from `@vocdoni/react-components` runs this whole flow (fields, one-time code, resend, logout); see "CSP voter identify" below. A certificate census (`census.certAuth`) uses `useCertAuth` or `<CertAuth />` instead; see "Certificate sign-in" below. The calls here are what it uses, for a custom flow.
 
 **Auth-only census** (no 2FA): `election?.census?.twoFaFields` is empty/absent. `auth0()` sets `connected = true` immediately; skip `auth1`.
 
@@ -422,6 +422,7 @@ Key election components (all from `@vocdoni/react-components`):
 | `<ElectionResults />` | Results histogram; respects `secretUntilTheEnd`; renders the abstain row only when it is meaningful |
 | `<Voted />` | The voter's vote ids — one line per voted question, each linked to the explorer |
 | `<CspAuth />` | The voter's identify flow: an Identify button opening a modal (census fields, then the one-time code when the census has 2FA), or a Logout button once connected. Renders nothing until the election loads. See below |
+| `<CertAuth />` | The identify flow of a certificate census (`census.certAuth`): an Identify button opening a modal that sends the voter to the certificate gateway. Renders nothing for any other census, and nothing once connected. See "Certificate sign-in" below |
 
 **CSP voter identify — `<CspAuth />` and `<CspAuthSession />`.** `<CspAuth />` asks for
 the census `authFields` (the password always last). When `twoFaFields` is set, one contact
@@ -469,16 +470,102 @@ the flow is on step 1 (`clear()`, `clearVoter()`), the flow goes back to identif
 Auth requests are never retried, whatever the app's `QueryClient` mutation defaults, so a failed
 identify or code costs one attempt.
 
-**Certificate censuses are not handled by `<CspAuth />`.** A census with `certAuth` logs in with a
-certificate (`certCode` and `codeVerifier`), not with the census fields. For it `<CspAuth />` renders
-nothing until the app connects the voter by other means; once connected it shows the Logout button.
+**Certificate sign-in — `<CertAuth />` and `useCertAuth`.** A census with `certAuth` logs in with
+a digital certificate, not with the census fields. The voter leaves for the Vocdoni certificate
+gateway, picks a certificate there and comes back to the voting page with a single-use code,
+which is redeemed as auth step 0. For such a census `<CspAuth />` renders nothing until the voter
+is connected, and the Logout button after. `<CertAuth />` is the other half: it renders the
+Identify button for a certificate census only, and nothing once connected. Mount both to cover
+every census with one Logout button:
+
+```tsx
+<ElectionProvider id={processId}>
+  <CspAuth />
+  <CertAuth gatewayUrl="https://<certificate-gateway-host>" />
+</ElectionProvider>
+```
+
+`<CertAuth />` props: `gatewayUrl?` (base origin of the gateway; without it the dialog says
+certificate sign-in is not available), `returnUrl?`, `navigate?`, `terms?` and `requireTerms?`
+(as in `<CspAuth />`), `className?`. It sends the i18n language to the gateway. When the voter
+comes back, a census without 2FA is connected with no further step. A 2FA census, or an error,
+opens the dialog by itself (with several `<CertAuth />` of one process, only one opens): it asks
+for the contact, then shows the same code step as `<CspAuth />`. It shares the `<CspAuthSession>`
+above it by the same rule as `<CspAuth />`.
+
+What the app must respect, with the component or the hook:
+
+- **Return URL.** The gateway only returns voters to an origin on its allowlist, and to a page
+  at `/processes/<processId>` (a language prefix is allowed: `/ca/processes/<processId>`), with
+  no query. `returnUrl` defaults to the current page without its query or fragment.
+- **One certificate process per page**, under one `ElectionProvider`. The first hook that mounts
+  reads the gateway's answer and strips it from the URL.
+- **`navigate` must leave the page.** The default is `window.location.assign`. If a custom one
+  does not unload the page, the status stays `starting` until the hook unmounts.
+- **The code is single-use.** A refused one (expired, already used, or a contact that does not
+  match) lands in `error`, and the voter starts again.
+- **`challenge` does not survive a reload.** The pending 2FA step is kept in memory: after a
+  reload the status is `idle` and the voter starts again.
+- **SSR.** Importing and rendering are safe on the server. `ready` is false there and until the
+  browser was read after hydration; the default form keeps its button disabled until then.
+
+`useCertAuth(options?)` (`@vocdoni/react-providers`, re-exported by react-components) is the
+headless hook behind it. Options: `gatewayUrl?`, `returnUrl?`, `language?` (for the gateway's own
+pages: `es`, `ca` or `en`), `navigate?`. Every instance of a process shares one state, so
+StrictMode, a remount or a second instance never redeems the code twice. It returns:
+
+```ts
+const cert = useCertAuth({ gatewayUrl })
+cert.status           // see the table
+cert.error            // CertAuthFailure | null
+cert.enabled          // a loaded election whose census has certAuth
+cert.available        // a gatewayUrl was given
+cert.ready            // false on the server and until the browser was read
+cert.inApp            // 'android' | 'ios' | 'other' | null: an in-app browser can't present a certificate
+cert.pageUrl          // the voting page's link, to copy or open elsewhere (null until ready)
+cert.androidIntentUrl // set only when inApp === 'android': opens the page in the default browser
+cert.unanswered       // a login this tab started never came back: the gateway page likely didn't load
+cert.twoFaFields      // the census 2FA channels
+cert.contact          // the contact the 2FA code was sent to, for resend()
+cert.start()          // leaves for the gateway. Never rejects: a failure lands in `error`
+cert.redeem(contact?) // redeems the waiting code once → { coolDownTime? } | null (no code, or refused)
+cert.reset()          // forgets the error, the code and the contact
+```
+
+| `status` | Meaning | What to do |
+|---|---|---|
+| `disabled` | The election is not loaded, or its census has no `certAuth` | Render nothing |
+| `idle` | No login in progress | Offer `start()` (not when `inApp`, `!available` or `!ready`) |
+| `starting` | The page is leaving for the gateway. Back to `idle` if the page is shown again | Show progress |
+| `redeeming` | The code is being redeemed. Automatic on a census without 2FA | Show progress |
+| `contact` | 2FA census: the code waits for the voter's contact | `redeem({ email })` or `redeem({ phone })` |
+| `challenge` | The 2FA code was sent | `useElectionAuth().auth1(code)`, or `resend(cert.contact)` |
+| `error` | See `error` | Show it; offer `start()` when `error.canRetry` |
+| `connected` | The voter is connected | `useElectionAuth().clear()` logs out |
+
+`error` is a `CertAuthFailure`: `{ source, code, kind?, ref?, canRetry, cause? }`.
+
+| `source` | `code` | Notes |
+|---|---|---|
+| `gateway` | The gateway's error code | `kind` is its group (`sticky`, `process`, `retryable` or `unknown`, see `references/client.md`); `ref` is the support reference, when sent |
+| `mismatch` | `mismatch` | The answer is not for a login this tab started. Nothing was sent |
+| `redeem` | `code_refused`, `code_refused_contact` (a contact was sent with it) or `redeem_failed` | `cause` is the thrown error |
+| `start` | `start_failed` | `cause` is the thrown error, e.g. `sessionStorage` is blocked |
+
+`canRetry` tells whether calling `start()` again can help. It is false for a gateway error of
+kind `process` or `unknown`, in an in-app browser, and without a `gatewayUrl`. A `sticky` error
+can be retried, but only another certificate changes the answer: tell the voter to restart the
+browser if it does not ask which certificate to use.
+
+See `recipes/certificate-sign-in.tsx` for a component that handles every status.
 
 **The password is never sent in plaintext.** It is hashed with
 `hashMemberPassword(orgAddress, password)` from `@vocdoni/api-client` before the identify request.
 If the election has no org address, or hashing fails, the form shows "the password cannot be
 checked right now" and sends nothing.
 
-The flow is customizable through five slots, all in `ComponentsProvider`:
+Both flows are customizable through six slots, all in `ComponentsProvider`. `<CertAuth />` uses
+`CspAuthTrigger`, `CspAuthModal`, `CertAuthForm` and, for the one-time code, `CspAuthCodeForm`:
 
 | Slot | Props |
 |---|---|
@@ -486,12 +573,13 @@ The flow is customizable through five slots, all in `ComponentsProvider`:
 | `CspAuthLogout` | `label`, `onClick` (calls `clear()`), `disabled?` (true while a vote is being sent), `autoFocus?` (true when it replaces an open dialog; the default takes focus). Default: `<button>` |
 | `CspAuthModal` | `isOpen`, `onClose`, `title`, `closeLabel`, `content`. Rendered whenever `<CspAuth />` renders, with `isOpen` false while closed and once connected (so it sees the close); nothing renders before the election loads, nor for a certificate census before the voter connects. Default: overlay and `role="dialog"`; focus moves into the dialog on open, Tab and Shift+Tab stay inside it, and focus returns to the opening element on close unless it has left the page; Escape and a click that starts and ends on the overlay close it. The default has no positioning or visual styles |
 | `CspAuthIdentifyForm` (step 0) | `fields: CspAuthField[]`, `terms?`, `termsField?: { error?, inputProps }` (set with `requireTerms`), `error?`, `loading`, `submitLabel`, `info?`, `onSubmit(event)` |
+| `CertAuthForm` (`<CertAuth />`) | `error?`, `notice?` (a status line: in-app browser, a gateway page that didn't load, signing in), `hints: string[]`, `loading`, `submitLabel?` (absent when there is no action to offer), `submitDisabled?` (until the browser was read), `onSubmit(event)`, `terms?`, `termsField?`, `contactField?: CspAuthField` (2FA census, after the gateway returned a code), `openInBrowser?: { label, href }` (Android in-app browser), `copyLink?: { label, onClick, status? }`. Default: an unstyled `<form>` |
 | `CspAuthCodeForm` (step 1) | `title`, `helper`, `code`, `length`, `onCodeChange(code)`, `error?`, `notice?`, `loading`, `submitLabel`, `onSubmit(event)`, `resendLabel`, `onResend`, `resending`, `startOverLabel`, `onStartOver`, `actionsDisabled`, `footer?` |
 
 `CspAuthField` is `{ name, label, type, required, helper?, error?, inputProps }`; spread
 `inputProps` (react-hook-form's `register` result) on the input. Whatever a custom slot passes to
 `onCodeChange`, the component keeps only its digits, up to the code length. Labels and messages live under the
-`csp.*` keys of the `react-components` i18n namespace. The code input has no `maxLength`: a pasted
+`csp.*` keys of the `react-components` i18n namespace (`csp.cert.*` for `<CertAuth />`, one message per gateway error under `csp.cert.errors.*`); override them there. The code input has no `maxLength`: a pasted
 "123 456" is filtered to its digits, not cut.
 
 **A question with no inferable ballot type degrades instead of crashing.** Legacy

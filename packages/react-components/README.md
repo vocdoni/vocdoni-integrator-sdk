@@ -66,6 +66,31 @@ export const App = () => (
 )
 ```
 
+### Certificate sign-in
+
+`<CertAuth />` is the sign-in of a census with `certAuth`, where voters identify with a digital
+certificate through the Vocdoni certificate gateway. It renders an Identify button and a dialog,
+and nothing for any other census. Once the voter is connected it renders nothing either, so pair
+it with `<CspAuth />`, which covers the other censuses and the Logout button:
+
+```tsx
+import { CertAuth, CspAuth, ElectionProvider } from '@vocdoni/react-components'
+
+<ElectionProvider id={processId}>
+  <CspAuth />
+  <CertAuth gatewayUrl="https://<certificate-gateway-host>" />
+</ElectionProvider>
+```
+
+- The gateway only returns voters to an origin on its allowlist, and to a page at
+  `/processes/<processId>` (a language prefix is allowed: `/ca/processes/<processId>`), with no
+  query. `returnUrl` defaults to the current page without its query or fragment.
+- Use one certificate process per page.
+- A custom `navigate` must leave the page.
+- Override the `CertAuthForm` slot to restyle the dialog's content, and the `csp.cert.*` keys of
+  the `react-components` i18n namespace to change its copy.
+- For your own UI, use the headless `useCertAuth` hook, re-exported from this package.
+
 ## License
 
 This package is licensed under the [GNU Lesser General Public License v3.0 or later](https://github.com/vocdoni/vocdoni-integrator-sdk/blob/main/LICENSE).
