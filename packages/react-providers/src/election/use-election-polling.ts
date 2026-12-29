@@ -4,6 +4,7 @@ import {
   isBeforeStart,
   isQuestionByQuestion,
   isSettledProcess,
+  isTerminalQuestion,
   resolveEndDate,
 } from '@vocdoni/api-client'
 import type { VotingProcessResponse } from '@vocdoni/api-types'
@@ -43,8 +44,8 @@ export interface UseElectionPollingOptions {
    */
   pollResults?: boolean
   /**
-   * The server's clock (ms epoch) when it was read, for a device whose clock
-   * is off. It only shifts the poll cadence and the end timer, never settlement.
+   * The server's clock (ms epoch) for a device whose clock is off. Read it fresh when the hook mounts: an old reading
+   * counts its age as clock error, delaying the cadence and the end read. It never shifts settlement.
    */
   serverNow?: number
   /** How far the device clock may drift from `serverNow` before it is not trusted. Default 120 000 ms. */
@@ -73,9 +74,13 @@ const isLiveRoom = (process: VotingProcessResponse | undefined, now: Date): bool
   return state === 'live' || state === 'paused' || state === 'ready'
 }
 
+// Settled, and every stored status terminal: the read can carry endedAt and final results while a status still reads
+// ONGOING or PAUSED, and stopping there would leave the provider showing an open ballot.
+const isDone = (process: VotingProcessResponse | undefined): boolean =>
+  !!process && isSettledProcess(process) && process.questions.every(isTerminalQuestion)
+
 // 'always' while the vote can still change, so a focus after a fresh read still refetches.
-const refetchOnReturn = (process: VotingProcessResponse | undefined) =>
-  isSettledProcess(process) ? false : ('always' as const)
+const refetchOnReturn = (process: VotingProcessResponse | undefined) => (isDone(process) ? false : ('always' as const))
 
 /**
  * Polling options for `ElectionProvider`: slow by default, faster while a question-by-question vote is
@@ -120,7 +125,7 @@ export function useElectionPolling({
   )
   const settled = useSyncExternalStore(
     subscribe,
-    () => isSettledProcess(cachedProcess() ?? election),
+    () => isDone(cachedProcess() ?? election),
     () => false,
   )
 
@@ -161,13 +166,20 @@ export function useElectionPolling({
 
   return useMemo<ElectionPolling>(() => {
     const intervalFor = (process: VotingProcessResponse | undefined): number | false => {
-      if (isSettledProcess(process)) return false
+      if (isDone(process)) return false
       const at = now()
       const processEnd = resolveEndDate(process)?.getTime()
       const fast = processEnd !== undefined && at >= processEnd && at < processEnd + endWindowMs
       const base = fast ? endPollMs : isLiveRoom(process, new Date(at)) ? questionByQuestionPollMs : pollMs
       return Math.round(base * factor)
     }
+    // A results read that failed after its retries once the vote is done would never be read again: retry it at the
+    // plain poll cadence until one succeeds.
+    const failedAfterDone = (query: { state: { status: string } }) =>
+      isDone(cachedProcess()) && query.state.status === 'error'
+    const retryMs = Math.round(pollMs * factor)
+    const resultsReturn = (query: { state: { status: string } }) =>
+      failedAfterDone(query) ? ('always' as const) : pollResults && refetchOnReturn(cachedProcess())
 
     return {
       queryOptions: {
@@ -176,19 +188,13 @@ export function useElectionPolling({
         refetchOnWindowFocus: (query) => refetchOnReturn(query.state.data as VotingProcessResponse | undefined),
         refetchOnReconnect: (query) => refetchOnReturn(query.state.data as VotingProcessResponse | undefined),
       },
-      resultsQueryOptions: pollResults
-        ? {
-            refetchInterval: () => intervalFor(cachedProcess()),
-            refetchIntervalInBackground: false,
-            refetchOnWindowFocus: () => refetchOnReturn(cachedProcess()),
-            refetchOnReconnect: () => refetchOnReturn(cachedProcess()),
-          }
-        : {
-            refetchInterval: false,
-            refetchIntervalInBackground: false,
-            refetchOnWindowFocus: false,
-            refetchOnReconnect: false,
-          },
+      resultsQueryOptions: {
+        refetchInterval: (query) =>
+          failedAfterDone(query) ? retryMs : pollResults ? intervalFor(cachedProcess()) : false,
+        refetchIntervalInBackground: false,
+        refetchOnWindowFocus: (query) => resultsReturn(query),
+        refetchOnReconnect: (query) => resultsReturn(query),
+      },
     }
   }, [cachedProcess, endPollMs, endWindowMs, factor, now, pollMs, pollResults, questionByQuestionPollMs])
 }

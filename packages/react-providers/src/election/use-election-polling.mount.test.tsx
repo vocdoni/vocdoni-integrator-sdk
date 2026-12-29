@@ -36,10 +36,17 @@ const Probe = () => {
   return <span>{election?.questions[0].status ?? 'loading'}</span>
 }
 
+const ResultsProbe = () => {
+  const { results } = useElection()
+  return <span>{`final:${results?.questions[0]?.finalResults ?? 'none'}`}</span>
+}
+
 describe('useElectionPolling mounted in ElectionProvider', () => {
   let current: VotingProcessResponse
   let processReads = 0
   let resultReads = 0
+  let resultsDown = false
+  let resultsFinal = false
 
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
@@ -48,6 +55,8 @@ describe('useElectionPolling mounted in ElectionProvider', () => {
     current = processBody('ONGOING')
     processReads = 0
     resultReads = 0
+    resultsDown = false
+    resultsFinal = false
     server.use(
       http.get('http://localhost/processes/:id', () => {
         processReads++
@@ -55,7 +64,11 @@ describe('useElectionPolling mounted in ElectionProvider', () => {
       }),
       http.get('http://localhost/processes/:id/results', ({ params }) => {
         resultReads++
-        return HttpResponse.json({ id: params.id, questions: [] })
+        if (resultsDown) return HttpResponse.json({ message: 'down' }, { status: 500 })
+        return HttpResponse.json({
+          id: params.id,
+          questions: [{ questionId: 'q-0', voteCount: 3, maxVoters: 3, finalResults: resultsFinal }],
+        })
       }),
     )
   })
@@ -94,5 +107,39 @@ describe('useElectionPolling mounted in ElectionProvider', () => {
     await act(() => vi.advanceTimersByTimeAsync(5 * POLL_MS))
     expect(processReads).toBe(processAtSettle)
     expect(resultReads).toBe(2)
+  })
+
+  it('retries a results read that failed at settlement until it succeeds, then stops', async () => {
+    const { findByText } = render(
+      <TestProvider>
+        <Polled>
+          <Probe />
+          <ResultsProbe />
+        </Polled>
+      </TestProvider>,
+    )
+    await findByText('ONGOING')
+    await waitFor(() => expect(resultReads).toBe(1))
+
+    resultsDown = true
+    resultsFinal = true
+    current = processBody('RESULTS', {
+      questions: [
+        { ...mockProcess.questions[0], status: 'RESULTS', results: { finalResults: true, voteCount: 3 } },
+      ],
+    })
+    await act(() => vi.advanceTimersByTimeAsync(POLL_MS))
+    await findByText('RESULTS')
+    await waitFor(() => expect(resultReads).toBe(2))
+
+    resultsDown = false
+    await act(() => vi.advanceTimersByTimeAsync(POLL_MS))
+    await findByText('final:true')
+    expect(resultReads).toBe(3)
+
+    const processAtSettle = processReads
+    await act(() => vi.advanceTimersByTimeAsync(5 * POLL_MS))
+    expect(processReads).toBe(processAtSettle)
+    expect(resultReads).toBe(3)
   })
 })

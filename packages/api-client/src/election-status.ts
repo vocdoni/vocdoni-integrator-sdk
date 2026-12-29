@@ -295,19 +295,11 @@ export const deriveQuestionState = (
 }
 
 /**
- * True when every counted question carries the chain's final tally. A canceled question, or one the vote ended before
- * it opened, has nothing to wait for; a question without `results` still counts, so a missing tally is not final.
- * The epoch keeps the schedule out of {@link deriveQuestionState}: the device clock never decides it.
+ * True when every question that is not canceled carries the chain's final tally. The chain also finalises questions
+ * that never opened, a block or more after they end, so those are waited for too.
  */
-export const resultsFinal = (process: VotingProcessResponse): boolean => {
-  const counted = process.questions.filter(
-    (question) =>
-      question.status !== 'CANCELED' &&
-      (question.results === undefined || deriveQuestionState(question, process, new Date(0)) !== 'notOpened'),
-  )
-  if (!counted.length) return true
-  return counted.every((question) => question.results?.finalResults === true)
-}
+export const resultsFinal = (process: VotingProcessResponse): boolean =>
+  process.questions.every((question) => question.status === 'CANCELED' || question.results?.finalResults === true)
 
 /**
  * Nothing will change any more: every question is over on the server (a terminal status, or its end recorded) and the

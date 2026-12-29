@@ -638,7 +638,7 @@ describe('resultsFinal', () => {
   const finalTally = { finalResults: true, voteCount: 3 }
   const endedAt = '2026-12-01T19:00:00.000Z'
 
-  it('is final only when every counted question carries the chain final tally', () => {
+  it('is final only when every question that is not canceled carries the chain final tally', () => {
     const final = (...results: (VotingProcessQuestion['results'] | undefined)[]) =>
       vote([], { questions: results.map((r, i) => question('RESULTS', i, { results: r })) })
     expect(resultsFinal(final({ finalResults: true }, { finalResults: true }))).toBe(true)
@@ -657,18 +657,20 @@ describe('resultsFinal', () => {
     expect(resultsFinal(vote(['CANCELED', 'CANCELED']))).toBe(true)
   })
 
-  it('leaves out a question the vote ended before it opened, which has no tally', () => {
-    const process = vote([], {
-      ...byQuestion,
-      questions: [
-        question('ENDED', 0, { endedAt, results: finalTally }),
-        question('ENDED', 1, { endedAt, results: { voteCount: 0 } }),
-      ],
-    })
-    expect(resultsFinal(process)).toBe(true)
+  it('waits for a question the vote ended before it opened: the chain finalises it too', () => {
+    const neverOpened = (finalResults: boolean) =>
+      vote([], {
+        ...byQuestion,
+        questions: [
+          question('ENDED', 0, { endedAt, results: finalTally }),
+          question('ENDED', 1, { endedAt, results: { finalResults, voteCount: 0 } }),
+        ],
+      })
+    expect(resultsFinal(neverOpened(false))).toBe(false)
+    expect(resultsFinal(neverOpened(true))).toBe(true)
   })
 
-  it('does not leave out a question without results, even one the vote ended before it opened', () => {
+  it('is not final for a question without results, even one the vote ended before it opened', () => {
     const process = vote([], {
       ...byQuestion,
       questions: [question('ENDED', 0, { endedAt, results: finalTally }), question('ENDED', 1, { endedAt })],
@@ -688,15 +690,17 @@ describe('isSettledProcess', () => {
     ).toBe(true)
   })
 
-  it('settles a question-by-question vote whose never-opened questions ended with no vote', () => {
-    const process = vote([], {
-      ...byQuestion,
-      questions: [
-        question('RESULTS', 0, { endedAt, results: { finalResults: true, voteCount: 3 } }),
-        question('ENDED', 1, { endedAt, results: { voteCount: 0 } }),
-      ],
-    })
-    expect(isSettledProcess(process)).toBe(true)
+  it('settles a question-by-question vote once its never-opened questions carry their final tally', () => {
+    const process = (finalResults: boolean) =>
+      vote([], {
+        ...byQuestion,
+        questions: [
+          question('RESULTS', 0, { endedAt, results: { finalResults: true, voteCount: 3 } }),
+          question('ENDED', 1, { endedAt, results: { finalResults, voteCount: 0 } }),
+        ],
+      })
+    expect(isSettledProcess(process(false))).toBe(false)
+    expect(isSettledProcess(process(true))).toBe(true)
   })
 
   it('keeps polling an all-at-once vote whose ended question has no vote until its final tally', () => {

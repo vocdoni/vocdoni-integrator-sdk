@@ -437,24 +437,81 @@ describe('useElectionPolling', () => {
   })
 
   describe('resultsQueryOptions', () => {
+    const resultsOf = (polling: ElectionPolling, status: string) => {
+      const query = { state: { status } }
+      return {
+        interval: (polling.resultsQueryOptions.refetchInterval as (query: unknown) => number | false)(query),
+        focus: (polling.resultsQueryOptions.refetchOnWindowFocus as (query: unknown) => boolean | 'always')(query),
+      }
+    }
+
     it('does not poll the results by default', () => {
       const { result } = setup({ election: ongoing() })
-      expect(result.current.resultsQueryOptions).toEqual({
-        refetchInterval: false,
-        refetchIntervalInBackground: false,
-        refetchOnWindowFocus: false,
-        refetchOnReconnect: false,
-      })
+      expect(resultsOf(result.current, 'success')).toEqual({ interval: false, focus: false })
+      expect(result.current.resultsQueryOptions.refetchIntervalInBackground).toBe(false)
+      const reconnect = result.current.resultsQueryOptions.refetchOnReconnect as (query: unknown) => boolean
+      expect(reconnect({ state: { status: 'success' } })).toBe(false)
     })
 
     it('polls the results at the process cadence when asked, and stops once settled', () => {
       const { result, client } = setup({ election: ongoing(), pollResults: true })
-      const interval = result.current.resultsQueryOptions.refetchInterval as () => number | false
-      expect(interval()).toBe(30_000)
+      expect(resultsOf(result.current, 'success').interval).toBe(30_000)
       act(() => {
         client.setQueryData(electionQueryKeys.election(ID), settledProcess())
       })
-      expect(interval()).toBe(false)
+      expect(resultsOf(result.current, 'success').interval).toBe(false)
+    })
+
+    it('retries a failed results read at the poll cadence once the vote is done, until one succeeds', () => {
+      const { result, client } = setup({ election: ongoing() })
+      expect(resultsOf(result.current, 'error')).toEqual({ interval: false, focus: false })
+      act(() => {
+        client.setQueryData(electionQueryKeys.election(ID), settledProcess())
+      })
+      expect(resultsOf(result.current, 'error')).toEqual({ interval: 30_000, focus: 'always' })
+      expect(resultsOf(result.current, 'success')).toEqual({ interval: false, focus: false })
+    })
+
+    it('retries a failed results read once the vote is done, with pollResults too', () => {
+      const { result, client } = setup({ election: ongoing(), pollResults: true })
+      act(() => {
+        client.setQueryData(electionQueryKeys.election(ID), settledProcess())
+      })
+      expect(resultsOf(result.current, 'error')).toEqual({ interval: 30_000, focus: 'always' })
+      expect(resultsOf(result.current, 'success').interval).toBe(false)
+    })
+
+    it('keeps the results cadence for a failed read while the vote is still running', () => {
+      const { result } = setup({ election: ongoing(), pollResults: true })
+      expect(resultsOf(result.current, 'error')).toEqual({ interval: 30_000, focus: 'always' })
+    })
+  })
+
+  describe('a process whose statuses are not all terminal', () => {
+    it('keeps polling while a status reads ONGOING or PAUSED, even with endedAt and final results', () => {
+      const { result } = setup()
+      const ended = { endedAt: new Date(NOW - MINUTE).toISOString(), finalResults: true }
+      expect(intervalOf(result.current, proc([{ status: 'ONGOING', ...ended }]))).toBe(30_000)
+      expect(intervalOf(result.current, proc([{ status: 'PAUSED', ...ended }]))).toBe(30_000)
+      expect(focusOf(result.current, proc([{ status: 'ONGOING', ...ended }]))).toBe('always')
+    })
+
+    it('stops once every status is RESULTS with final results', () => {
+      const { result } = setup()
+      const ended = { endedAt: new Date(NOW - MINUTE).toISOString(), finalResults: true }
+      expect(intervalOf(result.current, proc([{ status: 'RESULTS', ...ended }]))).toBe(false)
+    })
+
+    it('does not settle the provider while a status reads ONGOING', () => {
+      const { client } = setup({ election: ongoing() })
+      const spy = vi.spyOn(client, 'invalidateQueries')
+      act(() => {
+        client.setQueryData(
+          electionQueryKeys.election(ID),
+          proc([{ status: 'ONGOING', endedAt: new Date(NOW - MINUTE).toISOString(), finalResults: true }]),
+        )
+      })
+      expect(spy).not.toHaveBeenCalledWith({ queryKey: electionQueryKeys.results(ID) })
     })
   })
 })
