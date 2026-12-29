@@ -47,7 +47,7 @@ export type CertAuthStatus =
   | 'idle'
   /** Leaving for the gateway; back to `idle` when the page is shown again. */
   | 'starting'
-  /** `redeem()` with the code in flight, or about to be. */
+  /** `redeem()` in flight, or about to be; on a 2FA census, while the contact is sent with the code. */
   | 'redeeming'
   /**
    * A 2FA census: call `redeem({ email | phone })`. Also after a `redeem_failed` that kept the code (`error` set):
@@ -156,6 +156,9 @@ export function useCertAuth({
     () => getCertAuthFlow()
   )
 
+  const [hook] = useState(() => ({}))
+  // Set once the hook has joined the process, so a hint already told to an earlier one never flashes.
+  const [joined, setJoined] = useState<string>()
   const [ready, setReady] = useState(false)
   const [inApp, setInApp] = useState<CertAuthValue['inApp']>(null)
   const connectedRef = useRef(connected)
@@ -174,14 +177,15 @@ export function useCertAuth({
 
   useEffect(() => {
     if (!processId) return
-    retainCertAuth(processId)
+    retainCertAuth(processId, hook)
+    setJoined(processId)
     return () => {
       // The last hook to leave ends a login whose navigation never unloaded the page.
-      if (releaseCertAuth(processId) === 0 && getCertAuthFlow(processId).phase === 'starting') {
+      if (releaseCertAuth(processId, hook) === 0 && getCertAuthFlow(processId).phase === 'starting') {
         setCertAuthFlow(processId, { phase: 'idle' })
       }
     }
-  }, [processId])
+  }, [processId, hook])
 
   // The answer is read once: readCertReturn strips the fragment, so a second reader finds nothing.
   useEffect(() => {
@@ -316,6 +320,7 @@ export function useCertAuth({
   else if (challengePending && hasContact) status = 'challenge'
   else status = 'idle'
 
+  const unanswered = !!processId && joined === processId && flow.unanswered
   const failure = flow.failure
   const canRetry =
     available && !inApp && (failure?.source !== 'gateway' || failure.kind === 'sticky' || failure.kind === 'retryable')
@@ -333,7 +338,7 @@ export function useCertAuth({
       inApp,
       pageUrl,
       androidIntentUrl: intentUrl,
-      unanswered: flow.unanswered,
+      unanswered,
       twoFaFields,
       contact: flow.contact,
       start,
@@ -349,7 +354,7 @@ export function useCertAuth({
       inApp,
       pageUrl,
       intentUrl,
-      flow.unanswered,
+      unanswered,
       twoFaFields,
       flow.contact,
       start,

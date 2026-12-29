@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement, type ReactNode } from 'react'
 import { ClientProvider, type ClientProviderProps } from './client/ClientProvider'
 
+export { resetCertAuthStore } from './election/cert-auth-store'
+
 /**
  * Creates a fresh VocdoniApiClient pointing at the given base URL.
  * Useful for asserting on the client instance in tests.

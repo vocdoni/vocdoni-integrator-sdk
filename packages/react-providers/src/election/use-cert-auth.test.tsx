@@ -3,7 +3,6 @@ import { act, render, renderHook, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { renderToString } from 'react-dom/server'
 import type { VotingProcessResponse } from '@vocdoni/api-types'
-import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockProcess } from '../../../../mocks/handlers'
 import { server } from '../../../../mocks/server'
@@ -93,18 +92,19 @@ function mountCertAuth(id: string, options: UseCertAuthOptions = { gatewayUrl: G
   return { latest, rerender: (next: string) => view.rerender(tree(next)), unmount: view.unmount }
 }
 
+// `strict` runs every effect of the mount twice, with the election loaded from the start so that the
+// effects that need the process are covered. RTL's option is needed: a StrictMode in `wrapper` runs them once.
 function renderCertAuth(options: UseCertAuthOptions = { gatewayUrl: GATEWAY }, { strict = false } = {}) {
-  const wrapper = ({ children }: { children: React.ReactNode }) => {
-    const tree = (
-      <TestProvider>
-        <ElectionProvider id={ID}>{children}</ElectionProvider>
-      </TestProvider>
-    )
-    return strict ? <StrictMode>{tree}</StrictMode> : tree
-  }
+  const census = { authFields: ['nationalId'], twoFaFields: [], certAuth: true }
+  const election = { ...mockProcess, id: ID, census } as unknown as VotingProcessResponse
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <TestProvider>
+      <ElectionProvider {...(strict ? { election } : { id: ID })}>{children}</ElectionProvider>
+    </TestProvider>
+  )
   return renderHook(
     () => ({ cert: useCertAuth(options), election: useElection(), auth: useElectionAuth() }),
-    { wrapper },
+    { wrapper, reactStrictMode: strict },
   )
 }
 
@@ -441,16 +441,58 @@ describe('useCertAuth', () => {
   })
 
   describe('unanswered', () => {
-    it('is true for a flow stored by an earlier page load, and told once', async () => {
+    // Every value `unanswered` takes from the mount until the election has loaded and its effects have run.
+    const mountUnanswered = async (key?: string) => {
+      const seen: boolean[] = []
+      function Probe() {
+        const cert = useCertAuth({ gatewayUrl: GATEWAY })
+        seen.push(cert.unanswered)
+        return <span>{cert.enabled ? 'loaded' : 'loading'}</span>
+      }
+      const tree = (probeKey?: string) => (
+        <TestProvider>
+          <ElectionProvider id={ID}>
+            <Probe key={probeKey} />
+          </ElectionProvider>
+        </TestProvider>
+      )
+      const view = render(tree(key))
+      await view.findByText('loaded')
+      await act(async () => {})
+      return { ...view, seen, remount: (next: string) => act(async () => view.rerender(tree(next))) }
+    }
+
+    it.each([
+      ['in the same page load', () => {}],
+      ['on another page load', resetCertAuthStore],
+    ])('is true for a flow stored by an earlier page load, and never again after a remount %s', async (_name, between) => {
       certCensus()
       storeFlow()
-      const { result, unmount } = renderCertAuth()
-      await waitFor(() => expect(result.current.cert.unanswered).toBe(true))
-      unmount()
-      resetCertAuthStore()
-      const again = renderCertAuth()
-      await waitFor(() => expect(again.result.current.election.election).not.toBeNull())
-      expect(again.result.current.cert.unanswered).toBe(false)
+      const first = await mountUnanswered()
+      expect(first.seen.at(-1)).toBe(true)
+      first.unmount()
+      between()
+      const again = await mountUnanswered()
+      expect(again.seen).not.toContain(true)
+    })
+
+    it('is not told to a hook that replaces the last one in the same commit', async () => {
+      certCensus()
+      storeFlow()
+      const view = await mountUnanswered('a')
+      expect(view.seen.at(-1)).toBe(true)
+      const before = view.seen.length
+      await view.remount('b')
+      expect(view.seen.length).toBeGreaterThan(before)
+      expect(view.seen.slice(before)).not.toContain(true)
+    })
+
+    it('is kept under StrictMode, which runs the effects of one mount twice', async () => {
+      certCensus()
+      storeFlow()
+      const { result } = renderCertAuth({ gatewayUrl: GATEWAY }, { strict: true })
+      await act(async () => {})
+      expect(result.current.cert.unanswered).toBe(true)
     })
 
     it('is true after a restored page that had a login started', async () => {

@@ -32,6 +32,7 @@ const EMPTY: CertAuthFlow = Object.freeze({
 const flows = new Map<string, CertAuthFlow>()
 const listeners = new Set<() => void>()
 const users = new Map<string, number>()
+const lastToLeave = new Map<string, object>()
 let attemptCount = 0
 
 const emit = () => listeners.forEach((listener) => listener())
@@ -60,14 +61,25 @@ export const clearCertAuthFlow = (processId: string) => {
 /** A new attempt id: any answer still in flight for the previous one is then dropped. */
 export const nextCertAuthAttempt = () => ++attemptCount
 
-/** Counts the hooks reading a process. */
-export const retainCertAuth = (processId: string) => users.set(processId, (users.get(processId) ?? 0) + 1)
+/**
+ * Counts the hooks reading a process. Once all have left, a new one no longer gets the `unanswered` hint;
+ * StrictMode brings back the same `hook`, which keeps it.
+ */
+export const retainCertAuth = (processId: string, hook: object) => {
+  const left = lastToLeave.get(processId)
+  lastToLeave.delete(processId)
+  users.set(processId, (users.get(processId) ?? 0) + 1)
+  if (left && left !== hook && getCertAuthFlow(processId).unanswered) setCertAuthFlow(processId, { unanswered: false })
+}
 
 /** Returns how many hooks still read the process. */
-export const releaseCertAuth = (processId: string): number => {
+export const releaseCertAuth = (processId: string, hook: object): number => {
   const left = Math.max((users.get(processId) ?? 0) - 1, 0)
   if (left > 0) users.set(processId, left)
-  else users.delete(processId)
+  else {
+    users.delete(processId)
+    lastToLeave.set(processId, hook)
+  }
   return left
 }
 
@@ -82,9 +94,10 @@ export const claimCertCode = (processId: string): CertCode | null => {
   return code
 }
 
-/** For tests: a new page load starts with no flows and no hooks. */
+/** For tests: forgets every certificate sign-in, as a new page load does. Clear `sessionStorage` apart. */
 export const resetCertAuthStore = () => {
   flows.clear()
   users.clear()
+  lastToLeave.clear()
   emit()
 }
