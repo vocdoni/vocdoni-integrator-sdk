@@ -1,5 +1,24 @@
 # @vocdoni/api-client
 
+## 2.13.0
+
+### Minor Changes
+
+- e35378a: Buy the signed results certificate after publishing with `elections.buySignedCertificate(processId)`. `ProcessPriceResponse` gains `signedCertificatePaid` and `signedCertificateDueCents`, and `ApiErrorCode` gains `ProcessIsDraft` (40910).
+- ebd2311: List the voters of a voting process (vocdoni/saas-backend#1028).
+
+  - `@vocdoni/api-client`: `elections.voters(id, { page?, limit?, questionId? })` reads `GET /processes/{id}/voters`: the members the CSP signed a ballot for, latest signature first, with each question's `hasSigned` / `hasVoted` / `hasVotedUnknown`. Manager/Admin, or an API key with both `voting:write` and `members:write`. The backend caches nothing, so polling page 1 follows the voting. `elections.participants` now gets the same refusals: 403 · 40049 for an anonymous census, 409 · 40915 while a secret-until-the-end question is published and not every published question has ended.
+  - `@vocdoni/api-types`: `ProcessVotersParams`, `ProcessVotersResponse`, `hasVotedUnknown?` on `ProcessParticipantQuestionVote` (also sent by `/participants`), and `ApiErrorCode.VotersListAnonymous` (40049, 403: anonymous census) and `ApiErrorCode.VotersListNotYetAvailable` (40915, 409: a secret-until-the-end question is published and not every published question has ended).
+
+### Patch Changes
+
+- 58a8fe6: README examples use the production API address, `https://api.vocdoni.io`.
+- Updated dependencies [e35378a]
+- Updated dependencies [ebd2311]
+- Updated dependencies [5c51cc1]
+  - @vocdoni/api-types@2.12.0
+  - @vocdoni/ballot@1.7.2
+
 ## 2.12.0
 
 ### Minor Changes

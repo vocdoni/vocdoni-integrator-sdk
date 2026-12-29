@@ -1,5 +1,11 @@
 # @vocdoni/react-providers
 
+## 4.6.1
+
+### Patch Changes
+
+- 58a8fe6: README examples use the production API address, `https://api.vocdoni.io`.
+
 ## 4.6.0
 
 ### Minor Changes
