@@ -169,8 +169,8 @@ choices: [1]   // voted "No"
 choices: [2]   // voted "Abstain"
 ```
 
-Values need not be contiguous, and `maxValue` is derived from the **highest value**
-rather than from the option count (saas-backend `VoteTypeFromQuestion`). The results
+Values need not be contiguous, and `maxValue` is derived from the **highest value**,
+and at least 1, rather than from the option count (saas-backend `VoteTypeFromQuestion`). The results
 row is indexed the same way, so unused values simply leave empty columns:
 
 ```ts

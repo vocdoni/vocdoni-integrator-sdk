@@ -473,10 +473,8 @@ export function uncastableChoicesReasonFor(
   // bound" (`unsatisfiableProtocolReason` below, `assertEncodedBallot`'s
   // `bounds.maxValue > 0 &&` guard, `decode.ts`). Treating it as a real ceiling
   // would refuse every non-zero value on a protocol the chain does not bound, and
-  // diagnose it as a ceiling problem. Reachable whenever a declared type outranks
-  // the shape rules, e.g. `{type: 'singlechoice', ballotProtocol: {maxValue: 0}}`,
-  // which `inferQuestionBallotType` resolves by name before it can read the 0 as
-  // budget/quadratic.
+  // diagnose it as a ceiling problem. Inference reads `maxValue: 0` as budget or
+  // quadratic, so only a caller passing a value-addressed type directly gets here.
   const beyondCeiling = (): number[] =>
     Number.isInteger(maxValue) && maxValue > 0 ? values.filter((value) => value > maxValue) : []
 
