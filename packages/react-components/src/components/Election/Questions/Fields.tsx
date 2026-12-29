@@ -289,7 +289,7 @@ const MultiChoice = ({
       name={index}
       rules={{
         validate: (value: string[]) => {
-          const count = Array.isArray(value) ? value.length : 0
+          const count = Array.isArray(value) ? value.filter(Boolean).length : 0
           const { min, max } = questionSelectionRange(question)
           // Picking nothing is complete only where the question's minimum is 0.
           if (isQuestionAnswered(question, value) || (count === 0 && min === 0)) return true

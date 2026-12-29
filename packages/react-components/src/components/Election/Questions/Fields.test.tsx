@@ -337,6 +337,7 @@ function renderFormQuestion(source: SourceQuestion = blankQuestion, typeSetup: T
   const boxes = () => [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"], input[type="radio"]')]
   const picked = () => boxes().filter((box) => box.checked).map((box) => box.value)
   const answer = () => probe.form!.fmethods.getValues('0')
+  const setAnswer = (value: unknown) => act(() => probe.form!.fmethods.setValue('0', value))
   const errorMessage = () => probe.form!.fmethods.getFieldState('0').error?.message
   const isValid = async () => {
     let valid = false
@@ -345,7 +346,7 @@ function renderFormQuestion(source: SourceQuestion = blankQuestion, typeSetup: T
     })
     return valid
   }
-  return { container, boxes, picked, answer, errorMessage, isValid, question }
+  return { container, boxes, picked, answer, setAnswer, errorMessage, isValid, question }
 }
 
 describe('multichoice with a blank choice', () => {
@@ -491,7 +492,7 @@ describe('the fields against isQuestionAnswered', () => {
   ]
 
   it('a pick-slot question with a minimum of 0 is valid empty, which the rule does not call answered', async () => {
-    const { isValid, answer, question } = renderFormQuestion(
+    const { isValid, answer, setAnswer, question } = renderFormQuestion(
       {
         title: 'Q1',
         type: 'multichoice',
@@ -502,6 +503,9 @@ describe('the fields against isQuestionAnswered', () => {
     )
     expect(tryInferQuestionBallotType(question)).toBe(BallotType.MultiChoice)
     expect(questionSelectionRange(question).min).toBe(0)
+    expect(await isValid()).toBe(true)
+    expect(isQuestionAnswered(question, answer())).toBe(false)
+    setAnswer([''])
     expect(await isValid()).toBe(true)
     expect(isQuestionAnswered(question, answer())).toBe(false)
   })
