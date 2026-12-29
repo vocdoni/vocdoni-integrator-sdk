@@ -22,7 +22,7 @@ BOOTSTRAP_SCRIPT="$SCRIPT_DIR/ci-bootstrap-integrator.sh"
 
 INTEGRATION_HOST_PORT="${INTEGRATION_HOST_PORT:-8080}"
 INTEGRATION_MAILHOG_PORT="${INTEGRATION_MAILHOG_PORT:-8025}"
-# A full run spends €330 (5 processes at €66) with no refund; €100k lasts ~300 runs of one stack.
+# A full run spends €435 (6 processes at €66 and a €39 certificate) with no refund; €100k lasts ~229 runs of one stack.
 INTEGRATION_WALLET_CENTS="${INTEGRATION_WALLET_CENTS:-10000000}"
 export INTEGRATION_HOST_PORT INTEGRATION_MAILHOG_PORT
 

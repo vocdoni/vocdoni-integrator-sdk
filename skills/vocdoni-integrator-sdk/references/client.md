@@ -613,7 +613,8 @@ try {
   `voting:write` key. It never opens a checkout: on 402 · 40178 top the wallet up by
   `data.shortfallCents` (`topUpWallet`, €1 minimum) and call again. A managed org gets
   402 · 40175 or 40183, and a draft 409 · 40910 (`ApiErrorCode.ProcessIsDraft`; select it with
-  `addOns`). Gate on `getPrice(id).signedCertificatePaid`, not on the quote's
+  `addOns`). 503 · 50302 is busy: call again. 409 · 40901 is final: the organization is being deleted.
+  Gate on `getPrice(id).signedCertificatePaid`, not on the quote's
   `signedCertificate` line; `signedCertificateDueCents` is the price while unpaid.
 
 **Wallet** (`client.organizations`):

@@ -64,8 +64,8 @@ directly. If port `8080` (or `8025`) is already taken locally, set
 `INTEGRATION_HOST_PORT` (and/or `INTEGRATION_MAILHOG_PORT`) to an alternate port
 before calling `up`.
 `up` funds the integrator wallet with `INTEGRATION_WALLET_CENTS` (default
-€100,000). Each run spends €396 of it and nothing refunds it, so a reused stack
-lasts about 250 runs.
+€100,000). Each run spends €435 of it and nothing refunds it, so a reused stack
+lasts about 229 runs.
 
 The backend account is funded at genesis (`VOCONED_CHAIN_FUNDEDACCOUNTS`), which
 voconed applies only when it creates the chain. The chain lives in Postgres, in the
@@ -242,12 +242,13 @@ consumed nothing.
 | `INTEGRATION_ORG_ADDRESS` | — (else `managedBy`)                 | The key's integrator org (`0x…`) |
 
 The key's organization must be an **integrator** with scopes `managed:write` +
-`members:write` + `voting:write`, and quota for ≥6 processes / ≥13 on-chain
-elections / ≥300 census size, and its prepaid wallet must hold ≥€396 per run:
-each of the 6 processes has a 100-voter census, above the free tier, so
+`members:write` + `voting:write`, and quota for ≥7 processes / ≥14 on-chain
+elections / ≥300 census size, and its prepaid wallet must hold ≥€435 per run:
+each of 6 processes has a 100-voter census, above the free tier, so
 publishing it debits the €66 base price (100 × €0.66) from the integrator's
-wallet. The census is auth-only, so no email 2FA is charged; an integrator with
-email 2FA pays €0.01 more per voter (€1 for 100). An empty wallet answers `402
+wallet; a seventh, free to publish, buys the €39 signed certificate. The census is
+auth-only, so no email 2FA is charged; an integrator with email 2FA pays
+€0.01 more per voter (€1 for 100). An empty wallet answers `402
 insufficient integrator wallet balance`. The suite creates real on-chain
 elections and casts 52 real votes, so expect it to take ~6 minutes. (The
 disposable stack above provisions all of that for you — this only applies when

@@ -22,6 +22,7 @@ suite('pay-per-process billing (saas-backend#819, live)', () => {
   let managed = ''
   let integrator = ''
   let draftId = ''
+  let publishedId = ''
   let groupId = ''
 
   // Body of the draft, with or without the paid add-on. PUT replaces the draft,
@@ -103,8 +104,18 @@ suite('pay-per-process billing (saas-backend#819, live)', () => {
   afterAll(async () => {
     if (!managed) return
     // Best effort: the org is disposable, so a failed cleanup must not fail the run.
-    await admin.organizations.deleteManaged(managed).catch(() => undefined)
-  })
+    // An org with a live process cannot be deleted, so end the published one first.
+    try {
+      if (publishedId) {
+        const { questions } = await admin.elections.get(publishedId)
+        const { jobId } = await admin.elections.setQuestionStatus(publishedId, questions[0].id, 'ENDED')
+        await admin.jobs.waitFor(jobId, { timeoutMs: 120000, intervalMs: 2000 })
+      }
+      await admin.organizations.deleteManaged(managed)
+    } catch (err) {
+      console.warn('payg cleanup failed:', err)
+    }
+  }, 180000)
 
   it('reads the integrator wallet: integer balanceCents and a history array', async ({ skip }) => {
     if (!paygBackend) skip()
@@ -194,6 +205,7 @@ suite('pay-per-process billing (saas-backend#819, live)', () => {
     const draftError = await admin.elections.buySignedCertificate(processId).catch((err: unknown) => err)
     expect(isApiError(draftError, ApiErrorCode.ProcessIsDraft), 'a draft was not refused with 40910').toBe(true)
 
+    publishedId = processId
     await admin.elections.publishAndWait(processId, { timeoutMs: 180000 })
     const unpaid = await admin.elections.getPrice(processId)
     expect(unpaid.signedCertificatePaid).toBe(false)
