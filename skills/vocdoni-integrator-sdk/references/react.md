@@ -530,7 +530,8 @@ cert.ready            // false on the server and until the browser was read
 cert.inApp            // 'android' | 'ios' | 'other' | null: an in-app browser can't present a certificate
 cert.pageUrl          // the voting page's link, to copy or open elsewhere (null until ready)
 cert.androidIntentUrl // set only when inApp === 'android': opens the page in the default browser
-cert.unanswered       // a login this tab started never came back: the gateway page likely didn't load
+cert.unanswered       // a login this tab started never came back: the gateway page likely didn't load.
+                      // Told once: false again when the sign-in screen is mounted anew
 cert.twoFaFields      // the census 2FA channels
 cert.contact          // the contact the 2FA code was sent to, for resend()
 cert.start()          // leaves for the gateway. Never rejects: a failure lands in `error`
@@ -538,12 +539,15 @@ cert.redeem(contact?) // redeems the waiting code once → { coolDownTime? } | n
 cert.reset()          // forgets the error, the code and the contact
 ```
 
+The sign-in is kept in the module, not in a provider. In your tests, call `resetCertAuthStore()` from
+`@vocdoni/react-providers/test-utils` between cases, and clear `sessionStorage`.
+
 | `status` | Meaning | What to do |
 |---|---|---|
 | `disabled` | The election is not loaded, or its census has no `certAuth` | Render nothing |
 | `idle` | No login in progress | Offer `start()` (not when `inApp`, `!available` or `!ready`) |
 | `starting` | The page is leaving for the gateway. Back to `idle` if the page is shown again | Show progress |
-| `redeeming` | The code is being redeemed. Automatic on a census without 2FA | Show progress |
+| `redeeming` | The code is being redeemed: automatic on a census without 2FA, and after `redeem(contact)` on a 2FA census | Show progress |
 | `contact` | 2FA census: the code waits for the voter's contact. With `error` set, the last redeem failed but kept the code | `redeem({ email })` or `redeem({ phone })`; show `error` when set, and let the voter correct the contact |
 | `challenge` | The 2FA code was sent | `useElectionAuth().auth1(code)`, or `resend(cert.contact)` |
 | `error` | See `error` | Show it; offer `start()` when `error.canRetry` |

@@ -10,7 +10,7 @@
  *
  *   idle       → offer start()
  *   starting   → the page is leaving for the gateway
- *   redeeming  → the returned code is being exchanged (automatic without 2FA)
+ *   redeeming  → the returned code is being exchanged (automatic without 2FA; with 2FA, after the contact)
  *   contact    → 2FA census: ask the email or phone, then redeem({ email | phone });
  *                with `error` set, the last redeem failed and can be tried again
  *   challenge  → the 2FA code was sent: useElectionAuth().auth1(code)
@@ -72,7 +72,7 @@ export function CertificateSignIn() {
 
     case 'starting':
     case 'redeeming':
-      return <p role='status'>Signing you in…</p>
+      return <p role='status'>One moment…</p>
 
     case 'contact':
       return (

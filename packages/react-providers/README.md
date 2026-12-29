@@ -89,7 +89,7 @@ function CertificateButton() {
 ```
 
 `status` is one of `disabled`, `idle`, `starting`, `redeeming`, `contact`, `challenge`, `error`
-and `connected`. On a census with two-factor auth, `contact` asks for
+and `connected`. `redeeming` also covers sending the contact of a two-factor census. On a census with two-factor auth, `contact` asks for
 `redeem({ email })` or `redeem({ phone })`, and `challenge` for `useElectionAuth().auth1(code)`.
 When `error` is set during `contact`, the last redeem failed but the code is kept: show the error
 and let the voter correct the contact.
