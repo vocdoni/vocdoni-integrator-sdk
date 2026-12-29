@@ -60,6 +60,7 @@ This repo uses [Changesets](https://github.com/changesets/changesets) for versio
 - **Use Changesets:** For any change to a publishable package, run `changeset add` and describe the change (major/minor/patch).
 - **Do not edit versions/changelogs manually:** Changesets manages version bumps and changelog generation via `changeset version`.
 - **Publish flow:** CI owns publishing. When a release PR is merged with changesets, GitHub Actions runs `changeset publish` automatically. If there are no pending changesets after merge, you may run `pnpm release` directly.
+- **Release check:** `pnpm release` first runs `scripts/check-client-header.sh`. It stops the release of a new `api-client` while LTS, STG or TRY do not allow `X-Vocdoni-Client` in CORS. Once they do, run the failed Release job again; no new commit is needed.
 - **Private package:** `packages/tsconfig` is private and must never be published. Changesets respects this via its `package.json` `"private": true`.
 - **Downstream follow-up:** Before a release with API changes, suggest the `vocdoni/vocdoni-app` issue described in [Downstream Repositories](#downstream-repositories).
 - **Workflow filename matters:** The workflow file is `.github/workflows/release.yml`. Keep this name for npm trusted publishing.
