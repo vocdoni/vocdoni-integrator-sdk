@@ -193,6 +193,42 @@ describe('default CspAuth slots', () => {
     expect(screen.getByRole('button', { name: 'Logout' })).toHaveFocus()
   })
 
+  it('CertAuthForm marks the status and the error with their roles, and disables submit while loading', () => {
+    const { CertAuthForm } = defaultComponents
+    const onSubmit = vi.fn((event) => event.preventDefault())
+    render(
+      <CertAuthForm
+        notice='Signing you in…'
+        error='Try again'
+        hints={['Pick a certificate']}
+        loading
+        submitLabel='Sign in'
+        onSubmit={onSubmit}
+      />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Signing you in…')
+    expect(screen.getByRole('alert')).toHaveTextContent('Try again')
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled()
+  })
+
+  it('CertAuthForm keeps the copy status region mounted, so a status is announced when it appears', () => {
+    const { CertAuthForm } = defaultComponents
+    const { rerender } = render(
+      <CertAuthForm hints={[]} loading={false} onSubmit={() => {}} copyLink={{ label: 'Copy link', onClick: () => {} }} />,
+    )
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+
+    rerender(
+      <CertAuthForm
+        hints={[]}
+        loading={false}
+        onSubmit={() => {}}
+        copyLink={{ label: 'Copy link', onClick: () => {}, status: 'Link copied' }}
+      />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Link copied')
+  })
+
   it('CspAuthModal keeps Tab and Shift+Tab inside the dialog', () => {
     const { CspAuthModal } = defaultComponents
     render(

@@ -14,6 +14,7 @@ export type {
   CspAuthIdentifyFormSlotProps,
   CspAuthLogoutSlotProps,
   CspAuthModalSlotProps,
+  CertAuthFormSlotProps,
   CspAuthTriggerSlotProps,
 } from './components/context/types'
 export type {
@@ -95,7 +96,13 @@ export {
   ElectionProvider,
   electionQueryKeys,
   useElection,
+  useCertAuth,
   useElectionAuth,
+  type CertAuthContact,
+  type CertAuthFailure,
+  type CertAuthStatus,
+  type CertAuthValue,
+  type UseCertAuthOptions,
   type ElectionAuthContextValue,
   type ElectionContextValue,
   type ElectionProviderBaseProps,
