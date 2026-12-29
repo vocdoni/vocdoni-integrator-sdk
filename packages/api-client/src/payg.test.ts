@@ -20,6 +20,7 @@ const price: ProcessPriceResponse = {
   quoteRecommended: false,
   quoteRequired: false,
   currency: 'eur',
+  signedCertificatePaid: false,
 }
 
 describe('payment: elections.getPrice / checkout / getCheckout / cancelCheckout', () => {
@@ -202,6 +203,40 @@ describe('payment: elections.update and publishAndWait', () => {
 
     await client.elections.publishAndWait(PROCESS_ID, { timeoutMs: 5000, signal })
     expect(waitForSpy).toHaveBeenCalledWith('pub-2', { timeoutMs: 5000, signal })
+  })
+})
+
+describe('payment: elections.buySignedCertificate', () => {
+  const url = `${BASE_URL}/processes/${PROCESS_ID}/signed-certificate`
+  let client: VocdoniApiClient
+
+  beforeEach(() => {
+    client = new VocdoniApiClient({ apiUrl: BASE_URL })
+  })
+
+  it('POSTs to /processes/{id}/signed-certificate and returns what was debited', async () => {
+    server.use(http.post(url, () => HttpResponse.json({ amountCents: 3900, currency: 'eur' })))
+
+    expect(await client.elections.buySignedCertificate(PROCESS_ID)).toEqual({ amountCents: 3900, currency: 'eur' })
+  })
+
+  it('carries the shortfall when the wallet does not cover it', async () => {
+    server.use(
+      http.post(url, () =>
+        HttpResponse.json({ error: 'wallet short', code: 40178, data: { shortfallCents: 2900 } }, { status: 402 }),
+      ),
+    )
+
+    const err = await client.elections.buySignedCertificate(PROCESS_ID).catch((e: unknown) => e)
+    expect(isApiError(err, ApiErrorCode.PaymentRequired)).toBe(true)
+    expect((err as VocdoniApiError).data).toEqual({ shortfallCents: 2900 })
+  })
+
+  it('rejects a draft with ProcessIsDraft', async () => {
+    server.use(http.post(url, () => HttpResponse.json({ error: 'draft', code: 40910 }, { status: 409 })))
+
+    const err = await client.elections.buySignedCertificate(PROCESS_ID).catch((e: unknown) => e)
+    expect(isApiError(err, ApiErrorCode.ProcessIsDraft)).toBe(true)
   })
 })
 

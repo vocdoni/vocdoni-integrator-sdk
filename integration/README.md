@@ -212,9 +212,10 @@ asserted here rather than only the two named question types.
 Covers the saas-backend#819 billing surface through the integrator key, with no
 Stripe: the integrator wallet read (`getWallet`), draft add-ons and their echo,
 the per-draft price quote, the managed org's spend cap (set, listed, and a
-publish refused with `40183` before any debit), and the public `/pricing`
-calculator. It publishes nothing that spends money and cleans up its managed org
-at the end.
+publish refused with `40183` before any debit), the signed certificate bought on
+a published process, and the public `/pricing` calculator. The certificate is its
+only debit: each run spends €39 of the integrator wallet. It cleans up its
+managed org at the end.
 
 The suite creates a managed org first and finds the integrator org from
 `INTEGRATION_ORG_ADDRESS`, or else from the new org's `managedBy`. If neither
