@@ -58,6 +58,8 @@ describe('votableQuestionIds', () => {
     ['a question left unconfirmed', { voteStatus: { 'q-1': 'unconfirmed' } }, { id: 'q-1' }],
     ['a question being submitted', { voteStatus: { 'q-1': 'submitting' } }, { id: 'q-1' }],
     ['a question being confirmed', { voteStatus: { 'q-1': 'confirming' } }, { id: 'q-1' }],
+    ['a question its voter entry marks as not eligible', { voterQuestions: [{ questionId: 'q-1', canVote: false, hasVoted: false }] }, { id: 'q-1' }],
+    ['a secret question whose keys are not published', {}, { id: 'q-1', secretUntilTheEnd: true }],
     ['a question with a stored tx to re-send', { pendingVotes: { 'q-1': true }, voteStatus: { 'q-1': 'failed' } }, { id: 'q-1' }],
   ])('leaves out %s', (_, over, question) => {
     const input = voter([{ id: 'q-0' }, question], over)
@@ -66,6 +68,11 @@ describe('votableQuestionIds', () => {
 
   it('keeps a question whose last vote failed and has no stored tx', () => {
     const input = voter([{ id: 'q-0' }], { voteStatus: { 'q-0': 'failed' } })
+    expect(votableQuestionIds(input, NOW)).toEqual(['q-0'])
+  })
+
+  it('keeps a secret question once its keys are published', () => {
+    const input = voter([{ id: 'q-0', secretUntilTheEnd: true, encryptionKeys: [{ index: 0, key: 'aa' }] }])
     expect(votableQuestionIds(input, NOW)).toEqual(['q-0'])
   })
 
@@ -168,13 +175,14 @@ function wrapper({ children }: { children: React.ReactNode }) {
 }
 
 /** A two-question process with a future end date, so the schedule does not close it. */
-function useOpenProcess() {
+function useOpenProcess(census = mockProcess.census, endDate = FUTURE) {
   server.use(
     http.get('http://localhost/processes/:id', ({ params }) =>
       HttpResponse.json({
         ...mockProcess,
         id: params.id as string,
-        endDate: FUTURE,
+        endDate,
+        census,
         questions: [
           { ...mockProcess.questions[0], id: 'q-0', upstreamId: UPSTREAM_A, status: 'READY' },
           { ...mockProcess.questions[0], id: 'q-1', upstreamId: UPSTREAM_B, status: 'READY' },
@@ -237,6 +245,38 @@ describe('useVotableQuestionIds', () => {
     expect(result.current.voteStatus['q-0']).toBe('failed')
     expect(result.current.ids).toEqual(['q-0'])
   })
+
+  it('a second voter on an auth-only census starts with no vote state of the first', async () => {
+    useOpenProcess({ ...mockProcess.census, twoFaFields: [] })
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)])
+    mockSignAndRelay((txs) => jobOf(txs.map(() => 'completed')))
+    const { result } = renderHook(useElectionAndIds, { wrapper })
+    await waitFor(() => expect(result.current.election).not.toBeNull())
+    await act(async () => {
+      await result.current.auth0({ memberNumber: '5' })
+    })
+    await waitFor(() => expect(result.current.ids).toEqual(['q-0', 'q-1']))
+    await act(async () => {
+      await result.current.vote([[0], [0]])
+    })
+    expect(result.current.ids).toEqual([])
+
+    await act(async () => {
+      await result.current.auth0({ memberNumber: '6' })
+    })
+    await waitFor(() => expect(result.current.ids).toEqual(['q-0', 'q-1']))
+    expect(result.current.voteStatus).toEqual({})
+    expect(result.current.voteIds).toEqual({})
+  })
+
+  it('empties at the scheduled end with no other render', async () => {
+    useOpenProcess(mockProcess.census, new Date(Date.now() + 3000).toISOString())
+    mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)])
+    const { result } = renderHook(useElectionAndIds, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.ids).toEqual(['q-0', 'q-1']))
+    await waitFor(() => expect(result.current.ids).toEqual([]), { timeout: 6000 })
+  }, 15_000)
 
   it('returns the same array while the ids do not change', async () => {
     useOpenProcess()

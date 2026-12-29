@@ -1092,6 +1092,10 @@ export function ElectionProvider({
       setZeroWeight(false)
       setVoterLoaded(false)
       setVoterError(null)
+      // The previous voter's votes are not this one's. What the form shows ineligible stays until the check lands.
+      setVoteStatus((prev) => Object.fromEntries(Object.entries(prev).filter(([, st]) => st === 'ineligible')))
+      setVoteIds({})
+      setVoteId(null)
     }
     if (!session.connected || !election) {
       setIsInCensus(false)

@@ -106,6 +106,12 @@ export {
 } from '@vocdoni/react-providers'
 
 export {
+  useVotableQuestionIds,
+  votableQuestionIds,
+  type VotableQuestionsInput,
+} from '@vocdoni/react-providers'
+
+export {
   ActionsProvider,
   useActions,
   type ActionsContextValue,
