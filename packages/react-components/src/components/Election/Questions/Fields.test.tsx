@@ -1,5 +1,5 @@
 import { act, fireEvent, waitFor } from '@testing-library/react'
-import { questionSelectionRange } from '@vocdoni/ballot'
+import { BallotType, isQuestionAnswered, questionSelectionRange, tryInferQuestionBallotType } from '@vocdoni/ballot'
 import type { ReactNode } from 'react'
 import { FormProvider, useForm } from 'react-hook-form'
 import { describe, expect, it, vi } from 'vitest'
@@ -296,51 +296,61 @@ describe('the default choice slots keep component props off the DOM', () => {
   })
 })
 
+type SourceQuestion = NonNullable<NonNullable<Parameters<typeof makeProcess>[0]>['questions']>[number]
+type TypeSetup = Parameters<typeof questionSelectionRange>[0]['typeSetup']
+
+// Dense multichoice: min is 2, but a blank vote is the lone pick of the blank value.
+const blankQuestion = {
+  title: 'Q1',
+  type: 'multichoice',
+  choices: [
+    { title: 'A', value: 0 },
+    { title: 'B', value: 1 },
+    { title: 'C', value: 2 },
+    { title: 'Blank', value: 3, blank: true },
+  ],
+  ballotProtocol: { maxCount: 4, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+}
+
+const blankTypeSetup: TypeSetup = { minChoices: 2, maxChoices: 3, uniqueChoices: false }
+
+/**
+ * Renders one question through the real default slots and the questions form, so the clicks
+ * are the voter's. `typeSetup` is carried here because makeProcess does not, and the dense
+ * fields read their minimum from it.
+ */
+function renderFormQuestion(source: SourceQuestion = blankQuestion, typeSetup: TypeSetup = blankTypeSetup) {
+  const election = makeProcess({ questions: [source] })
+  state.election = election
+  const question = { ...election.questions[0], typeSetup }
+  const probe: { form?: ReturnType<typeof useQuestionsForm> } = {}
+  const Probe = () => {
+    probe.form = useQuestionsForm()
+    return null
+  }
+  const { container } = renderWithComponents(
+    <QuestionsFormProvider>
+      <Probe />
+      <ElectionQuestion question={question} index='0' />
+    </QuestionsFormProvider>,
+  )
+  const boxes = () => [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"], input[type="radio"]')]
+  const picked = () => boxes().filter((box) => box.checked).map((box) => box.value)
+  const answer = () => probe.form!.fmethods.getValues('0')
+  const errorMessage = () => probe.form!.fmethods.getFieldState('0').error?.message
+  const isValid = async () => {
+    let valid = false
+    await act(async () => {
+      valid = await probe.form!.fmethods.trigger('0')
+    })
+    return valid
+  }
+  return { container, boxes, picked, answer, errorMessage, isValid, question }
+}
+
 describe('multichoice with a blank choice', () => {
-  // Dense multichoice: min is 2, but a blank vote is the lone pick of the blank value.
-  const blankQuestion = {
-    title: 'Q1',
-    type: 'multichoice',
-    choices: [
-      { title: 'A', value: 0 },
-      { title: 'B', value: 1 },
-      { title: 'C', value: 2 },
-      { title: 'Blank', value: 3, blank: true },
-    ],
-    ballotProtocol: { maxCount: 4, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
-  }
-
-  // The real default slots and the questions form, so the clicks are the voter's.
-  function renderBlankQuestion(source = blankQuestion) {
-    const election = makeProcess({ questions: [source] })
-    state.election = election
-    // The dense layout reads its minimum from typeSetup, which makeProcess does not carry.
-    const question = { ...election.questions[0], typeSetup: { minChoices: 2, maxChoices: 3, uniqueChoices: false } }
-    const probe: { form?: ReturnType<typeof useQuestionsForm> } = {}
-    const Probe = () => {
-      probe.form = useQuestionsForm()
-      return null
-    }
-    const { container } = renderWithComponents(
-      <QuestionsFormProvider>
-        <Probe />
-        <ElectionQuestion question={question} index='0' />
-      </QuestionsFormProvider>,
-    )
-    const boxes = () => [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
-    const picked = () => boxes().filter((box) => box.checked).map((box) => box.value)
-    const isValid = async () => {
-      let valid = false
-      await act(async () => {
-        valid = await probe.form!.fmethods.trigger('0')
-      })
-      return valid
-    }
-    return { container, boxes, picked, isValid }
-  }
-
   it('marks only the blank choice with data-choice-blank', () => {
-    const { container } = renderBlankQuestion()
+    const { container } = renderFormQuestion()
     const marked = container.querySelectorAll('[data-choice-blank]')
     expect(marked).toHaveLength(1)
     // The hidden description sits inside the card, so the card's text is the label plus it.
@@ -348,7 +358,7 @@ describe('multichoice with a blank choice', () => {
   })
 
   it('describes the blank choice as clearing the other picks, and the other choices with none', () => {
-    const { boxes } = renderBlankQuestion()
+    const { boxes } = renderFormQuestion()
     const describedBy = boxes()[3].getAttribute('aria-describedby')
     expect(describedBy).not.toBeNull()
     expect(document.getElementById(describedBy!)?.textContent).toBe('Selecting this clears the other choices.')
@@ -374,14 +384,14 @@ describe('multichoice with a blank choice', () => {
   })
 
   it('lets blank stand alone below the min of 2', async () => {
-    const { boxes, picked, isValid } = renderBlankQuestion()
+    const { boxes, picked, isValid } = renderFormQuestion()
     fireEvent.click(boxes()[3])
     expect(picked()).toEqual(['3'])
     expect(await isValid()).toBe(true)
   })
 
   it('replaces a pick with blank when blank is ticked after it', async () => {
-    const { boxes, picked, isValid } = renderBlankQuestion()
+    const { boxes, picked, isValid } = renderFormQuestion()
     fireEvent.click(boxes()[0])
     fireEvent.click(boxes()[3])
     expect(picked()).toEqual(['3'])
@@ -389,7 +399,7 @@ describe('multichoice with a blank choice', () => {
   })
 
   it('drops blank when another choice is ticked after it, leaving min to apply again', async () => {
-    const { boxes, picked, isValid } = renderBlankQuestion()
+    const { boxes, picked, isValid } = renderFormQuestion()
     fireEvent.click(boxes()[3])
     fireEvent.click(boxes()[0])
     expect(picked()).toEqual(['0'])
@@ -405,13 +415,13 @@ describe('multichoice with a blank choice', () => {
     }
 
     it('shows the group as one blank option', () => {
-      const { container, boxes } = renderBlankQuestion(groupQuestion)
+      const { container, boxes } = renderFormQuestion(groupQuestion)
       expect(container.querySelectorAll('[data-choice-blank]')).toHaveLength(1)
       expect(boxes()).toHaveLength(4)
     })
 
     it('lets the blank group stand alone below the min of 2', async () => {
-      const { boxes, picked, isValid } = renderBlankQuestion(groupQuestion)
+      const { boxes, picked, isValid } = renderFormQuestion(groupQuestion)
       fireEvent.click(boxes()[3])
       expect(picked()).toEqual(['3'])
       expect(await isValid()).toBe(true)
@@ -435,7 +445,7 @@ describe('multichoice with a blank choice', () => {
   })
 
   it('keeps blank enabled once every other choice is picked', () => {
-    const { boxes, picked } = renderBlankQuestion()
+    const { boxes, picked } = renderFormQuestion()
     fireEvent.click(boxes()[0])
     fireEvent.click(boxes()[1])
     fireEvent.click(boxes()[2])
@@ -469,5 +479,128 @@ describe('single-choice with a blank choice', () => {
     const marked = container.querySelectorAll('[data-choice-blank]')
     expect(marked).toHaveLength(1)
     expect(marked[0].textContent).toContain('Blank')
+  })
+})
+
+describe('the fields against isQuestionAnswered', () => {
+  const fourChoices = [
+    { title: 'A', value: 0 },
+    { title: 'B', value: 1 },
+    { title: 'C', value: 2 },
+    { title: 'D', value: 3 },
+  ]
+
+  it('a pick-slot question with a minimum of 0 is valid empty, which the rule does not call answered', async () => {
+    const { isValid, answer, question } = renderFormQuestion(
+      {
+        title: 'Q1',
+        type: 'multichoice',
+        choices: threeChoices.choices,
+        ballotProtocol: { maxCount: 3, maxValue: 5, uniqueValues: true },
+      },
+      { minChoices: 0, maxChoices: 3, uniqueChoices: true },
+    )
+    expect(tryInferQuestionBallotType(question)).toBe(BallotType.MultiChoice)
+    expect(questionSelectionRange(question).min).toBe(0)
+    expect(await isValid()).toBe(true)
+    expect(isQuestionAnswered(question, answer())).toBe(false)
+  })
+
+  it('an approval question keeps accepting picks above its cap, which the rule refuses', async () => {
+    const { boxes, isValid, answer, question } = renderFormQuestion(
+      {
+        title: 'Q1',
+        metadata: { type: { name: 'approval' } },
+        choices: fourChoices,
+        ballotProtocol: { maxCount: 4, maxValue: 1, uniqueValues: false, maxTotalCost: 2 },
+      },
+      { minChoices: 1, maxChoices: 2, uniqueChoices: false },
+    )
+    expect(tryInferQuestionBallotType(question)).toBe(BallotType.Approval)
+    expect(questionSelectionRange(question)).toEqual({ min: 1, max: 2 })
+    fireEvent.click(boxes()[0])
+    fireEvent.click(boxes()[1])
+    fireEvent.click(boxes()[2])
+    expect(await isValid()).toBe(true)
+    expect(isQuestionAnswered(question, answer())).toBe(false)
+  })
+
+  it('an approval question keeps accepting the blank choice with another pick, which the rule refuses', async () => {
+    const { boxes, picked, isValid, answer, question } = renderFormQuestion(
+      {
+        title: 'Q1',
+        metadata: { type: { name: 'approval' } },
+        choices: [...threeChoices.choices, { title: 'Blank', value: 3, blank: true }],
+        ballotProtocol: { maxCount: 4, maxValue: 1, uniqueValues: false, maxTotalCost: 3 },
+      },
+      { minChoices: 1, maxChoices: 3, uniqueChoices: false },
+    )
+    expect(tryInferQuestionBallotType(question)).toBe(BallotType.Approval)
+    fireEvent.click(boxes()[3])
+    fireEvent.click(boxes()[0])
+    expect(picked()).toEqual(['0', '3'])
+    expect(await isValid()).toBe(true)
+    expect(isQuestionAnswered(question, answer())).toBe(false)
+  })
+
+  it('a budget question accepts a radio pick, which the rule never answers', async () => {
+    const { boxes, picked, isValid, answer, question } = renderFormQuestion({
+      title: 'Q1',
+      choices: threeChoices.choices,
+      ballotProtocol: { maxCount: 3, maxValue: 0, costExponent: 1 },
+    })
+    expect(tryInferQuestionBallotType(question)).toBe(BallotType.Budget)
+    fireEvent.click(boxes()[1])
+    expect(picked()).toEqual(['1'])
+    expect(await isValid()).toBe(true)
+    expect(isQuestionAnswered(question, answer())).toBe(false)
+  })
+
+  it('a single-choice question left untouched is invalid, and so is the rule', async () => {
+    const { isValid, answer, errorMessage, question } = renderFormQuestion({
+      title: 'Q1',
+      type: 'singlechoice',
+      choices: threeChoices.choices,
+    })
+    expect(tryInferQuestionBallotType(question)).toBe(BallotType.SingleChoice)
+    expect(await isValid()).toBe(false)
+    expect(errorMessage()).toBe('This field is required')
+    expect(isQuestionAnswered(question, answer())).toBe(false)
+  })
+
+  it('a single-choice question with a pick is valid, and so is the rule', async () => {
+    const { boxes, isValid, answer, question } = renderFormQuestion({
+      title: 'Q1',
+      type: 'singlechoice',
+      choices: threeChoices.choices,
+    })
+    fireEvent.click(boxes()[1])
+    expect(await isValid()).toBe(true)
+    expect(isQuestionAnswered(question, answer())).toBe(true)
+  })
+
+  it('agrees with the rule across a blank-question click sequence', async () => {
+    const { boxes, isValid, answer, question } = renderFormQuestion(
+      {
+        title: 'Q1',
+        type: 'multichoice',
+        choices: [...fourChoices.slice(0, 3), { title: 'Blank', value: 3, blank: true }],
+        ballotProtocol: { maxCount: 4, maxValue: 1, costExponent: 1, maxTotalCost: 3 },
+      },
+      { minChoices: 2, maxChoices: 3, uniqueChoices: false },
+    )
+    expect(tryInferQuestionBallotType(question)).toBe(BallotType.MultiChoice)
+    expect(questionSelectionRange(question)).toEqual({ min: 2, max: 3 })
+    // Ticks: the blank alone, a pick that drops it, then two more picks, then the blank again.
+    const clicks = [3, 0, 1, 2, 3]
+    const expected = [true, false, true, true, true]
+    const verdicts: boolean[] = []
+    for (const index of clicks) {
+      fireEvent.click(boxes()[index])
+      const valid = await isValid()
+      expect(valid).toBe(isQuestionAnswered(question, answer()))
+      verdicts.push(valid)
+    }
+    expect(verdicts).toEqual(expected)
   })
 })

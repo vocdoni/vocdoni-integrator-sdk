@@ -1,5 +1,5 @@
 import type { Choice, VotingProcessQuestion } from '@vocdoni/api-types'
-import { BallotType, questionSelectionRange, tryInferQuestionBallotType } from '@vocdoni/ballot'
+import { BallotType, isQuestionAnswered, questionSelectionRange, tryInferQuestionBallotType } from '@vocdoni/ballot'
 import { Controller, useFormContext } from 'react-hook-form'
 import { QuestionChoicePresentation, QuestionLayout, QuestionSelectionMode } from '../../context/types'
 import { useComponents } from '../../context/useComponents'
@@ -188,11 +188,9 @@ const RankedChoice = ({
       rules={{
         // All or nothing: a partial ranking repeats a rank and the chain discards the
         // whole ballot at tally. questionSelectionRange reports {min: n, max: n}.
-        validate: (value: string[]) => {
-          const ranked = (Array.isArray(value) ? value : []).filter((entry) => entry !== '' && entry != null)
-          if (ranked.length === total) return true
-          return t('validation.rank_all', { count: total, defaultValue: `Rank all ${total} options` })
-        },
+        validate: (value: string[]) =>
+          isQuestionAnswered(question, value) ||
+          t('validation.rank_all', { count: total, defaultValue: `Rank all ${total} options` }),
       }}
       render={({ field, fieldState }) => {
         const order: string[] = Array.isArray(field.value) ? [...field.value] : []
@@ -292,9 +290,9 @@ const MultiChoice = ({
       rules={{
         validate: (value: string[]) => {
           const count = Array.isArray(value) ? value.length : 0
-          if (blankValue !== undefined && count === 1 && value[0] === blankValue) return true
           const { min, max } = questionSelectionRange(question)
-          if (count >= min && count <= max) return true
+          // Picking nothing is complete only where the question's minimum is 0.
+          if (isQuestionAnswered(question, value) || (count === 0 && min === 0)) return true
           return min === max
             ? t('validation.choices_count', { count: max })
             : t('validation.choices_range', {
@@ -373,6 +371,8 @@ const ApprovalChoice = ({
       disabled={disabled}
       name={index}
       rules={{
+        // Looser than isQuestionAnswered: any pick passes here, even below the
+        // minimum, over the cap or mixed with the blank.
         validate: (value: string[]) =>
           (value && value.length > 0) || t('validation.at_least_one', { defaultValue: 'Select at least one option' }),
       }}
@@ -425,6 +425,7 @@ const SingleChoice = ({
   const { control } = useFormContext()
   const { QuestionsError } = useComponents()
   const t = useReactComponentsLocalize()
+  const ballotType = tryInferQuestionBallotType(question)
 
   const disabled = status !== 'ONGOING' || !isAbleToVote
 
@@ -433,7 +434,12 @@ const SingleChoice = ({
       control={control}
       disabled={disabled}
       name={index}
-      rules={{ required: t('validation.required') }}
+      rules={{
+        // Budget and quadratic render as radios here too, and any pick stays accepted.
+        validate: (value: string) =>
+          (ballotType === BallotType.SingleChoice ? isQuestionAnswered(question, value) : Boolean(value)) ||
+          t('validation.required'),
+      }}
       render={({ field, fieldState }) => (
         <>
           {question.choices.map((choice: Choice) => (

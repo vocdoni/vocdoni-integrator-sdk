@@ -45,4 +45,5 @@ export {
   withBlankGroup,
 } from './blank'
 export { isAbstainVisible, multichoiceReservesAbstain, questionReservesAbstain, questionSelectionRange } from './abstain'
+export { isQuestionAnswered } from './answered'
 export { castVotingPower } from './power'
