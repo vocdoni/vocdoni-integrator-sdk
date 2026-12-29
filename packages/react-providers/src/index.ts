@@ -46,6 +46,8 @@ export {
 } from './election/ElectionProvider'
 
 export {
+  resendableQuestionIds,
+  useResendableQuestionIds,
   useVotableQuestionIds,
   votableQuestionIds,
   type VotableQuestionsInput,

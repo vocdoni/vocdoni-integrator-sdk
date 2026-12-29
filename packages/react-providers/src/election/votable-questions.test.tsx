@@ -2,11 +2,18 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import type { VotingProcessQuestion, VotingProcessResponse } from '@vocdoni/api-types'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { strip0x, voteNullifier } from '@vocdoni/api-voting'
 import { MOCK_CSP_SIGNATURE, MOCK_WEIGHT_HEX, mockProcess } from '../../../../mocks/handlers'
 import { server } from '../../../../mocks/server'
 import { TestProvider } from '../test-utils'
 import { ElectionProvider, useElection, type ElectionContextValue } from './ElectionProvider'
-import { votableQuestionIds, useVotableQuestionIds, type VotableQuestionsInput } from './votable-questions'
+import {
+  resendableQuestionIds,
+  useResendableQuestionIds,
+  useVotableQuestionIds,
+  votableQuestionIds,
+  type VotableQuestionsInput,
+} from './votable-questions'
 
 const NOW = new Date('2026-06-01T12:00:00Z')
 const PAST = '2024-01-01T00:00:00Z'
@@ -39,6 +46,45 @@ function voter(
     ...rest,
   }
 }
+
+describe('resendableQuestionIds', () => {
+  it('lists the open questions whose stored vote failed, in process order, and no votable one', () => {
+    const input = voter([{ id: 'q-2' }, { id: 'q-0' }, { id: 'q-1' }], {
+      pendingVotes: { 'q-2': true, 'q-0': true },
+      voteStatus: { 'q-2': 'failed', 'q-0': 'failed' },
+    })
+    expect(resendableQuestionIds(input, NOW)).toEqual(['q-2', 'q-0'])
+    expect(votableQuestionIds(input, NOW)).toEqual(['q-1'])
+  })
+
+  it.each<[string, Partial<VotableQuestionsInput>, Partial<VotingProcessQuestion> & { id: string }]>([
+    ['a stored vote with no failure yet', { pendingVotes: { 'q-1': true } }, { id: 'q-1' }],
+    ['a stored vote being submitted', { pendingVotes: { 'q-1': true }, voteStatus: { 'q-1': 'submitting' } }, { id: 'q-1' }],
+    ['a stored vote being confirmed', { pendingVotes: { 'q-1': true }, voteStatus: { 'q-1': 'confirming' } }, { id: 'q-1' }],
+    ['a failed vote with no stored tx', { voteStatus: { 'q-1': 'failed' } }, { id: 'q-1' }],
+    ['a stored vote on a paused question', { pendingVotes: { 'q-1': true }, voteStatus: { 'q-1': 'failed' } }, { id: 'q-1', status: 'PAUSED' }],
+    ['a stored vote on a closed question', { pendingVotes: { 'q-1': true }, voteStatus: { 'q-1': 'failed' } }, { id: 'q-1', status: 'ENDED' }],
+    ['a stored vote already on chain', { pendingVotes: { 'q-1': true }, voteStatus: { 'q-1': 'failed' }, voterQuestions: [{ questionId: 'q-1', canVote: true, hasVoted: true }] }, { id: 'q-1' }],
+  ])('leaves out %s', (_, over, question) => {
+    const input = voter([{ id: 'q-0' }, question], over)
+    expect(resendableQuestionIds(input, NOW)).toEqual([])
+  })
+
+  it('keeps a stored vote whatever the zero weight, eligibility or encryption keys now say', () => {
+    const input = voter([{ id: 'q-0', secretUntilTheEnd: true }], {
+      zeroWeight: true,
+      pendingVotes: { 'q-0': true },
+      voteStatus: { 'q-0': 'failed' },
+      voterQuestions: [{ questionId: 'q-0', canVote: false, hasVoted: false }],
+    })
+    expect(resendableQuestionIds(input, NOW)).toEqual(['q-0'])
+  })
+
+  it('leaves out every stored vote once the process is closed by the schedule', () => {
+    const input = voter([{ id: 'q-0' }], { endDate: PAST, pendingVotes: { 'q-0': true }, voteStatus: { 'q-0': 'failed' } })
+    expect(resendableQuestionIds(input, NOW)).toEqual([])
+  })
+})
 
 describe('votableQuestionIds', () => {
   it('returns the open, eligible, unvoted questions in process order', () => {
@@ -161,7 +207,7 @@ const jobOf = (statuses: Array<'completed' | 'failed'>) => ({
 })
 
 function useElectionAndIds() {
-  return { ...useElection(), ids: useVotableQuestionIds() }
+  return { ...useElection(), ids: useVotableQuestionIds(), resendable: useResendableQuestionIds() }
 }
 
 function wrapper({ children }: { children: React.ReactNode }) {
@@ -277,6 +323,58 @@ describe('useVotableQuestionIds', () => {
     await waitFor(() => expect(result.current.ids).toEqual(['q-0', 'q-1']))
     await waitFor(() => expect(result.current.ids).toEqual([]), { timeout: 6000 })
   }, 15_000)
+
+  it('after a 503 on relay, the failed stored votes are re-sent as stored, with no new signature', async () => {
+    useOpenProcess()
+    // Once the CSP has signed, the check says so, which makes the stored txs the voter's own.
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: signed.length > 0 }), q('q-1', UPSTREAM_B, { hasSigned: signed.length > 0 })])
+    const { batches, signed } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'completed')))
+    // The CSP consumed each signature, so the stored txs are the voter's own and are re-sent.
+    server.use(
+      http.post('http://localhost/processes/:processId/sign-info', () =>
+        HttpResponse.json({
+          consumed: signed.map((b, i) => ({
+            questionId: `q-${i}`,
+            nullifier: strip0x(voteNullifier(b.address, b.upstreamId)),
+            upstreamId: '',
+            at: '2026-01-01T00:00:00Z',
+          })),
+        }),
+      ),
+    )
+    // The first relay is refused with 503; the next call falls through to the relay above.
+    const refused: string[][] = []
+    let refuse = true
+    server.use(
+      http.post('http://localhost/votes', async ({ request }) => {
+        if (!refuse) return undefined
+        refuse = false
+        const body = (await request.json()) as { votes: Array<{ txPayload: string }> }
+        refused.push(body.votes.map((v) => v.txPayload))
+        return HttpResponse.json({ error: 'queue full' }, { status: 503 })
+      }),
+    )
+    const { result } = renderHook(useElectionAndIds, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.ids).toEqual(['q-0', 'q-1']))
+
+    await act(async () => {
+      await result.current.vote([[0], [0]]).catch(() => {})
+    })
+    expect(result.current.voteStatus['q-0']).toBe('failed')
+    expect(result.current.ids).toEqual([])
+    expect(result.current.resendable).toEqual(['q-0', 'q-1'])
+
+    const signedBefore = signed.length
+    await act(async () => {
+      await result.current.vote([[], []], undefined, { only: result.current.resendable })
+    })
+    expect(signed).toHaveLength(signedBefore)
+    expect(batches).toEqual([refused[0]])
+    expect(result.current.voteStatus).toMatchObject({ 'q-0': 'confirmed', 'q-1': 'confirmed' })
+    expect(result.current.ids).toEqual([])
+    expect(result.current.resendable).toEqual([])
+  })
 
   it('returns the same array while the ids do not change', async () => {
     useOpenProcess()

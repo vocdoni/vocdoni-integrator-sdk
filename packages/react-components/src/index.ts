@@ -106,6 +106,8 @@ export {
 } from '@vocdoni/react-providers'
 
 export {
+  resendableQuestionIds,
+  useResendableQuestionIds,
   useVotableQuestionIds,
   votableQuestionIds,
   type VotableQuestionsInput,
