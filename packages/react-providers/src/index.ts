@@ -54,6 +54,15 @@ export {
 } from './election/use-election-auth'
 
 export {
+  useCertAuth,
+  type CertAuthContact,
+  type CertAuthFailure,
+  type CertAuthStatus,
+  type CertAuthValue,
+  type UseCertAuthOptions,
+} from './election/use-cert-auth'
+
+export {
   ActionsProvider,
   useActions,
   type ActionsContextValue,
