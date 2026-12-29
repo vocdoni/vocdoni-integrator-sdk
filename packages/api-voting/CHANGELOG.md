@@ -1,5 +1,13 @@
 # @vocdoni/api-voting
 
+## 1.3.10
+
+### Patch Changes
+
+- Updated dependencies [e35378a]
+- Updated dependencies [ebd2311]
+  - @vocdoni/api-types@2.12.0
+
 ## 1.3.9
 
 ### Patch Changes

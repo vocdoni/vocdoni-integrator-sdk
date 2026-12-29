@@ -1,5 +1,14 @@
 # @vocdoni/ballot
 
+## 1.7.2
+
+### Patch Changes
+
+- 5c51cc1: A named `singlechoice` question without a `ballotProtocol` is bounded at `maxValue` = the highest choice value and at least 1, as saas-backend derives it. A lone choice valued 0 used to derive `maxValue: 0`, which reads as unbounded, so the encoder let through values the chain refuses.
+- Updated dependencies [e35378a]
+- Updated dependencies [ebd2311]
+  - @vocdoni/api-types@2.12.0
+
 ## 1.7.1
 
 ### Patch Changes
