@@ -62,7 +62,7 @@ export const CertAuthStep = ({ cert, terms, requireTerms }: CertAuthStepProps) =
   const gateway = failure?.source === 'gateway' ? failure : undefined
   // A refused login (other than a mismatch, which restarts it) and a code in flight show no start form.
   const startMode = !redeeming && !contactStep && (!failure || failure.source === 'mismatch')
-  const inAppBrowser = !!inApp && (startMode || gateway?.code === 'no_certificate')
+  const inAppBrowser = cert.available && !!inApp && (startMode || gateway?.code === 'no_certificate')
   const showStart = startMode && cert.available && !inAppBrowser
   const unavailable = startMode && !cert.available
 

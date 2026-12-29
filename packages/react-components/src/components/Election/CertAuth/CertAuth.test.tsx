@@ -16,6 +16,8 @@ vi.mock('@vocdoni/react-providers', async () => {
 })
 
 import { CertAuth } from './CertAuth'
+import { CspAuth } from '../CspAuth/CspAuth'
+import { CspAuthSession } from '../CspAuth/CspAuthSession'
 
 const ORG = '0x00000000000000000000000000000000000000AA'
 const PAGE = 'https://vote.example/processes/proc-1'
@@ -141,6 +143,14 @@ describe('CertAuth', () => {
     openDialog()
     expect(screen.getByText('Signing in with a digital certificate is not available here.')).toBeInTheDocument()
     expect(startButton()).toBeNull()
+  })
+
+  it('says only that the login is unavailable in an in-app browser without a gateway', () => {
+    renderCert(<CertAuth />, makeScope({ cert: makeCert({ available: false, inApp: 'android', androidIntentUrl: 'intent://x' }) }))
+    openDialog()
+    expect(screen.getByText('Signing in with a digital certificate is not available here.')).toBeInTheDocument()
+    expect(screen.queryByText(/You opened this link inside an app/)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Open in your browser' })).toBeNull()
   })
 
   it('shows the in-app explanation and copy link, and the intent link only on Android', () => {
@@ -332,6 +342,14 @@ describe('CertAuth', () => {
     expect(screen.getByLabelText(/^Email/)).toHaveValue('voter@example.org')
     expect(screen.getByRole('button', { name: 'Receive Code' })).toBeDisabled()
     expect(screen.queryByText('Signing you in…')).toBeNull()
+
+    // A refusal that keeps the code: the voter corrects the contact in place.
+    const cause = new VocdoniApiError(400, null, 'attempts', 40017)
+    const error = { source: 'redeem', code: 'redeem_failed', canRetry: true, cause }
+    setScope({ ...scope, cert: makeCert({ status: 'contact', twoFaFields: ['email'], error }) })
+    expect(screen.getByLabelText(/^Email/)).toHaveValue('voter@example.org')
+    expect(screen.getByRole('alert')).toHaveTextContent('Too many attempts. Please try again later.')
+    expect(screen.getByRole('button', { name: 'Receive Code' })).toBeEnabled()
   })
 
   it('says it is signing in while a code without 2FA is redeemed', () => {
@@ -385,13 +403,110 @@ describe('CertAuth', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).toBeNull()
+    expect(scope.cert.reset).toHaveBeenCalledTimes(1)
 
-    // Same status, so the dialog does not reopen by itself.
-    setScope({ ...scope })
+    // The reset clears the error, so the status is idle and the dialog does not reopen by itself.
+    setScope({ ...scope, cert: makeCert({ status: 'idle' }) })
     expect(screen.queryByRole('dialog')).toBeNull()
 
     openDialog()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('resets a process error the voter closes, so a remount stays closed and reopening starts over', () => {
+    const scope = makeScope({
+      cert: makeCert({ status: 'error', error: { source: 'gateway', code: 'process_not_open', kind: 'process', canRetry: false } }),
+    })
+    const { unmount } = renderCert(<CertAuth gatewayUrl='https://gw.example' />, scope)
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(scope.cert.reset).toHaveBeenCalledTimes(1)
+
+    unmount()
+    renderCert(<CertAuth gatewayUrl='https://gw.example' />, makeScope({ cert: makeCert({ status: 'idle' }) }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    openDialog()
+    expect(startButton()).toBeInTheDocument()
+    expect(screen.queryByText("This vote can't be accessed with a certificate right now.")).toBeNull()
+  })
+
+  it('keeps the waiting 2FA code when the voter closes the contact dialog', () => {
+    const scope = makeScope({
+      election: { id: 'proc-1', orgAddress: ORG, census: { authFields: [], twoFaFields: ['email'], certAuth: true } },
+      cert: makeCert({ status: 'contact', twoFaFields: ['email'] }),
+    })
+    renderCert(<CertAuth gatewayUrl='https://gw.example' />, scope)
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(scope.cert.reset).not.toHaveBeenCalled()
+  })
+
+  it('a dialog opened by hand takes the auto-open claim, so a later error opens no second dialog', () => {
+    const scope = makeScope({ cert: makeCert({ status: 'idle' }) })
+    const { setScope } = renderCert(
+      <>
+        <CertAuth gatewayUrl='https://gw.example' />
+        <CertAuth gatewayUrl='https://gw.example' />
+      </>,
+      scope,
+    )
+    const error = { source: 'mismatch' as const, code: 'mismatch', canRetry: true }
+    setScope({ ...scope, cert: makeCert({ status: 'error', error }) })
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    setScope({ ...scope, cert: makeCert({ status: 'idle' }) })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Identify' })[1])
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+
+    setScope({ ...scope, cert: makeCert({ status: 'error', error }) })
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+  })
+
+  it('keeps the modal slot rendered with isOpen false once connected', () => {
+    const CspAuthModal = vi.fn((_props: { isOpen: boolean }) => null)
+    const scope = makeScope({ cert: makeCert({ status: 'idle' }) })
+    const { setScope } = renderCert(<CertAuth gatewayUrl='https://gw.example' />, scope, {
+      CspAuthModal,
+    } as unknown as ComponentsPartialDefinition)
+    openDialog()
+    expect(CspAuthModal.mock.lastCall?.[0]).toEqual(expect.objectContaining({ isOpen: true }))
+
+    setScope({ ...scope, connected: true, cert: makeCert({ status: 'connected' }) })
+    expect(CspAuthModal.mock.lastCall?.[0]).toEqual(expect.objectContaining({ isOpen: false }))
+    expect(screen.queryByRole('button', { name: 'Identify' })).toBeNull()
+  })
+
+  it.each<[string, (children: ReactNode) => ReactNode]>([
+    ['with their own sessions', (children) => children],
+    ['under a shared CspAuthSession', (children) => <CspAuthSession>{children}</CspAuthSession>],
+  ])('moves the focus to the paired Logout when the dialog was open on connecting, %s', (_name, wrap) => {
+    const scope = makeScope({ cert: makeCert({ status: 'idle' }) })
+    const { setScope } = renderCert(
+      wrap(
+        <>
+          <CertAuth gatewayUrl='https://gw.example' />
+          <CspAuth />
+        </>,
+      ),
+      scope,
+    )
+    openDialog()
+    setScope({ ...scope, connected: true, cert: makeCert({ status: 'connected' }) })
+    expect(screen.getByRole('button', { name: 'Logout' })).toHaveFocus()
+  })
+
+  it('does not move the focus on connecting when no certificate dialog was open', () => {
+    const scope = makeScope({ cert: makeCert({ status: 'idle' }) })
+    const { setScope } = renderCert(
+      <>
+        <CertAuth gatewayUrl='https://gw.example' />
+        <CspAuth />
+      </>,
+      scope,
+    )
+    setScope({ ...scope, connected: true, cert: makeCert({ status: 'connected' }) })
+    expect(screen.getByRole('button', { name: 'Logout' })).not.toHaveFocus()
+    expect(document.activeElement).toBe(document.body)
   })
 
   it('lets a surviving instance auto-open once the instance that owned the process has unmounted', () => {
