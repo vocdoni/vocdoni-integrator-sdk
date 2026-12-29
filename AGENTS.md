@@ -75,4 +75,5 @@ This repo uses [Changesets](https://github.com/changesets/changesets) for versio
 ### npm Trusted Publishing Setup
 
 - Configure trusted publisher on npmjs.com for each publishable package: go to the package page → Settings → Trusted publishing → Add GitHub Actions (select this repo and `.github/workflows/release.yml` workflow).
+- Set the trusted publisher's environment to `npm`. That GitHub environment only accepts `main`, so npm refuses a publish from any other branch.
 - Workflow filename must be `.github/workflows/release.yml`. It's the standard name npm's OIDC templates expect.
