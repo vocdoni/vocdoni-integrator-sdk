@@ -185,7 +185,8 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * session has an owner), and calling `vote()` again checks or re-sends it. With {@link VoteCallOptions.only}, only the
    * named questions are sent (their entries in `encodedBallots` and `memos` alone are read), the
    * result is a named question's vote id, and it throws, re-sending nothing, when no named one can be sent
-   * ({@link QuestionsAlreadyVotedError} when every named one is already on chain).
+   * ({@link QuestionsAlreadyVotedError} when every named one is already on chain). Without `only`, it throws
+   * {@link ProcessAlreadyVotedError} when every question is on chain or ineligible, and one is on chain.
    */
   vote(encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteCallOptions): Promise<string>
   /**
@@ -398,6 +399,17 @@ export class QuestionsAlreadyVotedError extends Error {
   constructor(readonly questions: Array<{ questionId: string }>) {
     super('Every question named in `only` has already been voted')
     this.name = 'QuestionsAlreadyVotedError'
+  }
+}
+
+/**
+ * Thrown by `vote()` without {@link VoteCallOptions.only} when the voter is done: every question
+ * is on chain or ineligible, and one is on chain. Nothing was signed or re-sent.
+ */
+export class ProcessAlreadyVotedError extends Error {
+  constructor() {
+    super('Every question of this process has already been voted')
+    this.name = 'ProcessAlreadyVotedError'
   }
 }
 
@@ -1236,7 +1248,7 @@ export function ElectionProvider({
       if (isVoterDone(doneStates)) {
         if (!staleCast()) setHasVoted(true)
         if (only) throw noWorkError(vs)
-        throw new Error('Every question of this process has already been voted')
+        throw new ProcessAlreadyVotedError()
       }
       let reused = pendingItems(vs)
       let open = election.questions.map((question, i) => ({ question, i })).filter(({ question }) => signable(question))

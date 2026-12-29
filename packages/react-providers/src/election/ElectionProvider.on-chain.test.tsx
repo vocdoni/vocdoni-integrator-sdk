@@ -12,6 +12,7 @@ import {
   NoEligibleQuestionError,
   NoOpenQuestionError,
   PartialVoteError,
+  ProcessAlreadyVotedError,
   QuestionsAlreadyVotedError,
   UnconfirmedVoteError,
   useElection,
@@ -862,6 +863,8 @@ describe('ElectionProvider — questions the voter is not eligible for', () => {
     const err = await result.current.vote([[0], [1]]).catch((e) => e)
     expect(err).not.toBeInstanceOf(NoEligibleQuestionError)
     expect(err).not.toBeInstanceOf(UnconfirmedVoteError)
+    expect(err).toBeInstanceOf(ProcessAlreadyVotedError)
+    expect(err.name).toBe('ProcessAlreadyVotedError')
     expect(err.message).toBe('Every question of this process has already been voted')
     expect(signCalls.count).toBe(0)
     expect(batches).toHaveLength(0)
@@ -891,6 +894,8 @@ describe('ElectionProvider — questions the voter is not eligible for', () => {
       err = await result.current.vote([[0], []]).catch((e) => e)
     })
     expect(err).not.toBeInstanceOf(NoEligibleQuestionError)
+    expect(err).toBeInstanceOf(ProcessAlreadyVotedError)
+    expect((err as Error).name).toBe('ProcessAlreadyVotedError')
     expect((err as Error).message).toBe('Every question of this process has already been voted')
     expect(signCalls.count).toBe(signedBefore)
     expect(batches).toHaveLength(1)
@@ -3278,6 +3283,8 @@ describe('ElectionProvider — vote() with `only`', () => {
     await connect(result)
     const err = await voteOrError(result, [[0], [1]], undefined)
     expect(err).not.toBeInstanceOf(QuestionsAlreadyVotedError)
+    expect(err).toBeInstanceOf(ProcessAlreadyVotedError)
+    expect(err.name).toBe('ProcessAlreadyVotedError')
     expect(err.message).toBe('Every question of this process has already been voted')
   })
 

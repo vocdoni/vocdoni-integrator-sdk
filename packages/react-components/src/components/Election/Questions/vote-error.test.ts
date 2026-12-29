@@ -54,6 +54,18 @@ describe('voteErrorCode', () => {
     expect(voteErrorCode(refused({ ballots }))).toBe(code)
   })
 
+  it('classifies the whole-process already-voted error as already_voted', () => {
+    expect(voteErrorCode(named('ProcessAlreadyVotedError', 'Every question of this process has already been voted'))).toBe(
+      'already_voted',
+    )
+  })
+
+  it('classifies a 40187 from another copy of api-client by name and code, not instanceof', () => {
+    expect(voteErrorCode(Object.assign(new Error('rule broken'), { name: 'VocdoniApiError', code: 40187 }))).toBe(
+      'invalid_ballot',
+    )
+  })
+
   it('reads a whole-request refusal with no code as unknown', () => {
     expect(voteErrorCode(refused({ reason: 'closed' }))).toBe('unknown')
   })

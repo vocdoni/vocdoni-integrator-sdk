@@ -32,6 +32,7 @@ export {
   NoEligibleQuestionError,
   NoOpenQuestionError,
   PartialVoteError,
+  ProcessAlreadyVotedError,
   QuestionsAlreadyVotedError,
   UnconfirmedVoteError,
   VoteOutcomeUnknownError,

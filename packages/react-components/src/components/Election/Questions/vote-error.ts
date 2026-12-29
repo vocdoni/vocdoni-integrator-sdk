@@ -1,4 +1,4 @@
-import { ApiErrorCode, isApiError, signRefusal } from '@vocdoni/api-client'
+import { ApiErrorCode, signRefusal } from '@vocdoni/api-client'
 import type { FieldErrors } from 'react-hook-form'
 
 /** One question's failure, as carried by `PartialVoteError.failed`. */
@@ -16,6 +16,12 @@ type PartialVoteErrorLike = Error & {
 
 const isPartialVoteError = (error: unknown): error is PartialVoteErrorLike =>
   error instanceof Error && error.name === 'PartialVoteError' && Array.isArray((error as PartialVoteErrorLike).failed)
+
+/** By name and code, like signRefusal: a second copy of api-client throws its own VocdoniApiError class. */
+const isInvalidBallot = (error: unknown): boolean =>
+  error instanceof Error &&
+  error.name === 'VocdoniApiError' &&
+  (error as { code?: unknown }).code === ApiErrorCode.InvalidBallot
 
 const messageOf = (error: unknown): string => {
   if (error instanceof Error) return error.message
@@ -134,12 +140,16 @@ const classify = (error: unknown): { code: VoteErrorCode; plural: boolean } => {
     const { questions = [] } = error as Error & { questions?: Array<{ questionId: string }> }
     return { code: 'already_voted', plural: questions.length > 1 }
   }
+  // By name too: the whole process is already on chain, and nothing is left to cast.
+  if (error instanceof Error && error.name === 'ProcessAlreadyVotedError') {
+    return { code: 'already_voted', plural: false }
+  }
   // By name too: an ineligible question turned eligible since the ballot was shown.
   if (error instanceof Error && error.name === 'EligibilityChangedError') {
     return { code: 'eligibility_changed', plural: false }
   }
   // The relay refused the ballot itself: the backend's detail names the rule, which the voter cannot act on.
-  if (isApiError(error, ApiErrorCode.InvalidBallot)) return { code: 'invalid_ballot', plural: false }
+  if (isInvalidBallot(error)) return { code: 'invalid_ballot', plural: false }
   // By name too: the outcome is unknown, and the form must not read it as a rejection.
   if (error instanceof Error && error.name === 'VoteOutcomeUnknownError') {
     return { code: 'outcome_unknown', plural: false }
@@ -223,8 +233,11 @@ export const describeVoteError = (error: unknown, t: VoteErrorTranslate): string
     }).trim()
   }
 
+  // Kept as the detail sentence: the text shown for this error must not change with its code.
   const keys = SENTENCE_KEYS[code]
-  if (keys) return t(plural && keys.many ? keys.many : keys.one)
+  if (keys && !(error instanceof Error && error.name === 'ProcessAlreadyVotedError')) {
+    return t(plural && keys.many ? keys.many : keys.one)
+  }
 
   const detail = messageOf(error).trim()
   return detail ? t('errors.vote_failed', { detail }) : t('errors.vote_failed_unknown')

@@ -772,4 +772,31 @@ describe('casting from the form', () => {
     expect(state.vote).toHaveBeenCalledTimes(2)
     expect(voteFormError(api().fmethods.formState.errors)).toBeUndefined()
   })
+
+  it('words the whole-process already-voted error as the detail sentence, with its own code', async () => {
+    const thrown = Object.assign(new Error('Every question of this process has already been voted'), {
+      name: 'ProcessAlreadyVotedError',
+    })
+    state.vote = vi.fn().mockRejectedValue(thrown)
+    const { container, api } = renderCaptured()
+    submit(container)
+
+    expect(
+      await screen.findByText('Your vote could not be cast: Every question of this process has already been voted'),
+    ).toBeInTheDocument()
+    expect(voteFormError(api().fmethods.formState.errors)?.code).toBe('already_voted')
+  })
+
+  it('words an invalid ballot from another copy of api-client, by name and code', async () => {
+    const thrown = Object.assign(new Error("ballot does not follow the question's rules"), {
+      name: 'VocdoniApiError',
+      code: 40187,
+    })
+    state.vote = vi.fn().mockRejectedValue(thrown)
+    const { container, api } = renderCaptured()
+    submit(container)
+
+    expect(await screen.findByText(/doesn't follow the question's rules/)).toBeInTheDocument()
+    expect(voteFormError(api().fmethods.formState.errors)?.code).toBe('invalid_ballot')
+  })
 })

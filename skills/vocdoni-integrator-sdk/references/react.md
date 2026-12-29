@@ -201,7 +201,7 @@ const {
                  //   open (e.g. between questions of a question-by-question vote), and
                  //   NoEligibleQuestionError (`questions: {questionId}[]`) before signing anything when
                  //   none is on chain and every question left is ineligible (with one on chain the voter
-                 //   is done: the already-voted error); EligibilityChangedError (`questions: {questionId}[]`)
+                 //   is done: ProcessAlreadyVotedError); EligibilityChangedError (`questions: {questionId}[]`)
                  //   before signing anything when eligibility changed since the form showed the question:
                  //   an ineligible one now canVote: true and passed [], or an eligible one now ineligible and passed a ballot
   voting,        // boolean — true while vote() or the re-send on connect is in flight
@@ -544,6 +544,7 @@ open again. A question the check reads not votable for a reason other than those
 while its process runs keeps its wire status and reads `errors.vote_not_votable_question` / `errors.vote_not_votable_questions` ("cannot be voted right now"), not the not-open wording.
 Before the start date it reads `UPCOMING` instead; a reason that maps to a status (`paused` → `PAUSED`) keeps that status.
 A `QuestionsAlreadyVotedError` reads `errors.vote_already_voted_question` for one question and `errors.vote_already_voted_questions` for several.
+A `ProcessAlreadyVotedError` (a call without `only` once the voter is done) keeps the detail sentence, `errors.vote_failed` with its own message, so its code is `already_voted` while the text is not the already-voted one.
 A `NoEligibleQuestionError` reads `errors.vote_ineligible_question` for one question
 and `errors.vote_ineligible_questions` for several, and an `EligibilityChangedError` reads `errors.vote_eligibility_changed`.
 A sign refusal thrown by `vote()` (read with `signRefusal()`) reads by its reasons: `closed`/`canceled` ballots as closed, `paused`/`not_started`/`not_published`
@@ -591,13 +592,13 @@ follows `cause`.
 | `not_votable` | any other `NoOpenQuestionError` listing an `ONGOING` question, or a reason other than `closed`, `canceled`, `paused`, `not_started` and `not_published`; a refusal with mixed or unknown ballot reasons |
 | `no_open_question` | any other `NoOpenQuestionError`; a refusal whose ballots are all `paused`/`not_started`/`not_published` |
 | `ineligible` | `NoEligibleQuestionError`; a refusal whose ballots are all `not_eligible` |
-| `already_voted` | `QuestionsAlreadyVotedError` |
+| `already_voted` | `QuestionsAlreadyVotedError`; `ProcessAlreadyVotedError` (a call without `only`: every question on chain or ineligible, and one on chain) |
 | `eligibility_changed` | `EligibilityChangedError` |
 | `invalid_ballot` | the relay rejected the ballot (`ApiErrorCode.InvalidBallot`, 40187); reads `errors.invalid_ballot` |
 | `not_in_census`, `zero_weight`, `unavailable`, `unknown_election` | a sign refusal with that whole-request reason, or with that as the one reason of its ballots |
 | `outcome_unknown` | `VoteOutcomeUnknownError`, or its message from a `@vocdoni/react-providers` without the class. The vote may have landed: submit again |
 | `unconfirmed` | `UnconfirmedVoteError`. Submitting again does not help |
-| `unknown` | anything else: a pre-flight error, a failed status check, a batch rejected as a unit, a whole-request refusal with another reason, the plain "already voted" error of a call without `only` |
+| `unknown` | anything else: a pre-flight error, a failed status check, a batch rejected as a unit, a whole-request refusal with another reason |
 
 The code `unconfirmed` and the i18n key `errors.vote_unconfirmed` are different things: the
 key is the sentence of `outcome_unknown`, and `unconfirmed` reads `errors.vote_failed`.
