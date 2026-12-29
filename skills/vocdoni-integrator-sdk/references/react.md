@@ -422,7 +422,7 @@ Key election components (all from `@vocdoni/react-components`):
 | `<ElectionResults />` | Results histogram; respects `secretUntilTheEnd`; renders the abstain row only when it is meaningful |
 | `<Voted />` | The voter's vote ids — one line per voted question, each linked to the explorer |
 | `<CspAuth />` | The voter's identify flow: an Identify button opening a modal (census fields, then the one-time code when the census has 2FA), or a Logout button once connected. Renders nothing until the election loads. See below |
-| `<CertAuth />` | The identify flow of a certificate census (`census.certAuth`): an Identify button opening a modal that sends the voter to the certificate gateway. Renders nothing for any other census, and nothing once connected. See "Certificate sign-in" below |
+| `<CertAuth />` | The identify flow of a certificate census (`census.certAuth`): an Identify button opening a modal that sends the voter to the certificate gateway. Renders nothing for any other census; once connected only its closed modal slot is left, which leaves no DOM by default. See "Certificate sign-in" below |
 
 **CSP voter identify — `<CspAuth />` and `<CspAuthSession />`.** `<CspAuth />` asks for
 the census `authFields` (the password always last). When `twoFaFields` is set, one contact
@@ -475,7 +475,8 @@ a digital certificate, not with the census fields. The voter leaves for the Vocd
 gateway, picks a certificate there and comes back to the voting page with a single-use code,
 which is redeemed as auth step 0. For such a census `<CspAuth />` renders nothing until the voter
 is connected, and the Logout button after. `<CertAuth />` is the other half: it renders the
-Identify button for a certificate census only, and nothing once connected. Mount both to cover
+Identify button for a certificate census only. Once connected it keeps only the `CspAuthModal`
+slot, with `isOpen` false, which leaves no DOM by default. Mount both to cover
 every census with one Logout button:
 
 ```tsx
@@ -490,20 +491,25 @@ certificate sign-in is not available), `returnUrl?`, `navigate?`, `terms?` and `
 (as in `<CspAuth />`), `className?`. It sends the i18n language to the gateway. When the voter
 comes back, a census without 2FA is connected with no further step. A 2FA census, or an error,
 opens the dialog by itself (with several `<CertAuth />` of one process, only one opens): it asks
-for the contact, then shows the same code step as `<CspAuth />`. It shares the `<CspAuthSession>`
+for the contact, then shows the same code step as `<CspAuth />`. Closing the dialog on an error
+forgets the error, so reopening it offers the start form. It shares the `<CspAuthSession>`
 above it by the same rule as `<CspAuth />`.
 
 What the app must respect, with the component or the hook:
 
 - **Return URL.** The gateway only returns voters to an origin on its allowlist, and to a page
   at `/processes/<processId>` (a language prefix is allowed: `/ca/processes/<processId>`), with
-  no query. `returnUrl` defaults to the current page without its query or fragment.
+  no query. `returnUrl` defaults to the current page without its query or fragment; a relative
+  one is resolved against the page.
 - **One certificate process per page**, under one `ElectionProvider`. The first hook that mounts
   reads the gateway's answer and strips it from the URL.
 - **`navigate` must leave the page.** The default is `window.location.assign`. If a custom one
   does not unload the page, the status stays `starting` until the hook unmounts.
 - **The code is single-use.** A refused one (expired, already used, or a contact that does not
-  match) lands in `error`, and the voter starts again.
+  match) is spent: the status is `error` and the voter starts again. The exception is a 2FA
+  census whose redeem fails with 40017, 40103, 40037 or 50302 (too many attempts, a cooldown, an
+  invalid contact, or a busy server): the code is kept, the status goes back to
+  `contact` with `error` set, and `redeem()` can be called again.
 - **`challenge` does not survive a reload.** The pending 2FA step is kept in memory: after a
   reload the status is `idle` and the voter starts again.
 - **SSR.** Importing and rendering are safe on the server. `ready` is false there and until the
@@ -517,7 +523,7 @@ StrictMode, a remount or a second instance never redeems the code twice. It retu
 ```ts
 const cert = useCertAuth({ gatewayUrl })
 cert.status           // see the table
-cert.error            // CertAuthFailure | null
+cert.error            // CertAuthFailure | null; cleared by the next redeem(), start() or reset()
 cert.enabled          // a loaded election whose census has certAuth
 cert.available        // a gatewayUrl was given
 cert.ready            // false on the server and until the browser was read
@@ -538,7 +544,7 @@ cert.reset()          // forgets the error, the code and the contact
 | `idle` | No login in progress | Offer `start()` (not when `inApp`, `!available` or `!ready`) |
 | `starting` | The page is leaving for the gateway. Back to `idle` if the page is shown again | Show progress |
 | `redeeming` | The code is being redeemed. Automatic on a census without 2FA | Show progress |
-| `contact` | 2FA census: the code waits for the voter's contact | `redeem({ email })` or `redeem({ phone })` |
+| `contact` | 2FA census: the code waits for the voter's contact. With `error` set, the last redeem failed but kept the code | `redeem({ email })` or `redeem({ phone })`; show `error` when set, and let the voter correct the contact |
 | `challenge` | The 2FA code was sent | `useElectionAuth().auth1(code)`, or `resend(cert.contact)` |
 | `error` | See `error` | Show it; offer `start()` when `error.canRetry` |
 | `connected` | The voter is connected | `useElectionAuth().clear()` logs out |
@@ -549,7 +555,7 @@ cert.reset()          // forgets the error, the code and the contact
 |---|---|---|
 | `gateway` | The gateway's error code | `kind` is its group (`sticky`, `process`, `retryable` or `unknown`, see `references/client.md`); `ref` is the support reference, when sent |
 | `mismatch` | `mismatch` | The answer is not for a login this tab started. Nothing was sent |
-| `redeem` | `code_refused`, `code_refused_contact` (a contact was sent with it) or `redeem_failed` | `cause` is the thrown error |
+| `redeem` | `code_refused`, `code_refused_contact` (a contact was sent with it) or `redeem_failed` | `cause` is the thrown error. The code is spent and the status is `error`, except a `redeem_failed` on a 2FA census whose `cause` has code 40017, 40103, 40037 or 50302: the code is kept and the status is `contact` |
 | `start` | `start_failed` | `cause` is the thrown error, e.g. `sessionStorage` is blocked |
 
 `canRetry` tells whether calling `start()` again can help. It is false for a gateway error of
@@ -571,7 +577,7 @@ Both flows are customizable through six slots, all in `ComponentsProvider`. `<Ce
 |---|---|
 | `CspAuthTrigger` | `label`, `onClick`, `loading?` (aria-busy), plus HTML button attributes. Default: `<button>` |
 | `CspAuthLogout` | `label`, `onClick` (calls `clear()`), `disabled?` (true while a vote is being sent), `autoFocus?` (true when it replaces an open dialog; the default takes focus). Default: `<button>` |
-| `CspAuthModal` | `isOpen`, `onClose`, `title`, `closeLabel`, `content`. Rendered whenever `<CspAuth />` renders, with `isOpen` false while closed and once connected (so it sees the close); nothing renders before the election loads, nor for a certificate census before the voter connects. Default: overlay and `role="dialog"`; focus moves into the dialog on open, Tab and Shift+Tab stay inside it, and focus returns to the opening element on close unless it has left the page; Escape and a click that starts and ends on the overlay close it. The default has no positioning or visual styles |
+| `CspAuthModal` | `isOpen`, `onClose`, `title`, `closeLabel`, `content`. Rendered whenever `<CspAuth />` renders, with `isOpen` false while closed and once connected (so it sees the close); `<CspAuth />` renders nothing before the election loads, nor for a certificate census before the voter connects. `<CertAuth />` renders it for a certificate census, before and after the voter connects, with `isOpen` false once connected. Default: overlay and `role="dialog"`; focus moves into the dialog on open, Tab and Shift+Tab stay inside it, and focus returns to the opening element on close unless it has left the page; Escape and a click that starts and ends on the overlay close it. The default has no positioning or visual styles |
 | `CspAuthIdentifyForm` (step 0) | `fields: CspAuthField[]`, `terms?`, `termsField?: { error?, inputProps }` (set with `requireTerms`), `error?`, `loading`, `submitLabel`, `info?`, `onSubmit(event)` |
 | `CertAuthForm` (`<CertAuth />`) | `error?`, `notice?` (a status line: in-app browser, a gateway page that didn't load, signing in), `hints: string[]`, `loading`, `submitLabel?` (absent when there is no action to offer), `submitDisabled?` (until the browser was read), `onSubmit(event)`, `terms?`, `termsField?`, `contactField?: CspAuthField` (2FA census, after the gateway returned a code), `openInBrowser?: { label, href }` (Android in-app browser), `copyLink?: { label, onClick, status? }`. Default: an unstyled `<form>` |
 | `CspAuthCodeForm` (step 1) | `title`, `helper`, `code`, `length`, `onCodeChange(code)`, `error?`, `notice?`, `loading`, `submitLabel`, `onSubmit(event)`, `resendLabel`, `onResend`, `resending`, `startOverLabel`, `onStartOver`, `actionsDisabled`, `footer?` |

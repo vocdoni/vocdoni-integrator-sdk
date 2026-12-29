@@ -91,15 +91,18 @@ function CertificateButton() {
 `status` is one of `disabled`, `idle`, `starting`, `redeeming`, `contact`, `challenge`, `error`
 and `connected`. On a census with two-factor auth, `contact` asks for
 `redeem({ email })` or `redeem({ phone })`, and `challenge` for `useElectionAuth().auth1(code)`.
+When `error` is set during `contact`, the last redeem failed but the code is kept: show the error
+and let the voter correct the contact.
 The [certificate sign-in recipe](https://github.com/vocdoni/vocdoni-integrator-sdk/blob/main/skills/vocdoni-integrator-sdk/recipes/certificate-sign-in.tsx)
 handles every status.
 
 - The gateway only returns voters to an origin on its allowlist, and to a page at
   `/processes/<processId>` (a language prefix is allowed: `/ca/processes/<processId>`), with no
-  query. `returnUrl` defaults to the current page without its query or fragment.
+  query. `returnUrl` defaults to the current page without its query or fragment; a relative one
+  is resolved against the page.
 - Use one certificate process per page.
-- The code the gateway returns is single-use. A refused one lands in `error`; `error.canRetry`
-  says whether calling `start()` again can help.
+- The code the gateway returns is single-use. When `status` is `error`,
+  `error.canRetry` says whether calling `start()` again can help.
 - `challenge` does not survive a reload: the voter starts again.
 - A custom `navigate` must leave the page. If it does not, `status` stays `starting`.
 - Importing and rendering are safe on the server. `ready` is `false` there and until the browser

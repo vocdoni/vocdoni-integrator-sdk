@@ -11,7 +11,8 @@
  *   idle       → offer start()
  *   starting   → the page is leaving for the gateway
  *   redeeming  → the returned code is being exchanged (automatic without 2FA)
- *   contact    → 2FA census: ask the email or phone, then redeem({ email | phone })
+ *   contact    → 2FA census: ask the email or phone, then redeem({ email | phone });
+ *                with `error` set, the last redeem failed and can be tried again
  *   challenge  → the 2FA code was sent: useElectionAuth().auth1(code)
  *   error      → see `error`; `error.canRetry` says whether start() again can help
  *   connected  → the voter can vote
@@ -22,6 +23,7 @@
  *   - the voting page lives at `/processes/<processId>`, optionally under a
  *     language prefix (`/ca/processes/<processId>`), and is returned to without
  *     a query. `returnUrl` defaults to the current page without query or fragment.
+ *     A relative `returnUrl` is resolved against the page.
  *
  * Render this under an `ElectionProvider`, with one certificate process per page.
  * For a ready-made UI use `<CertAuth gatewayUrl=… />` from `@vocdoni/react-components`.
@@ -44,7 +46,8 @@ export function CertificateSignIn() {
   const [codeError, setCodeError] = useState<string>()
 
   // 2FA census: the gateway's code is redeemed together with the voter's contact.
-  // A null result means the code was refused; `status` is then 'error'.
+  // A null result means the redeem failed. `status` is then 'error', or still 'contact' with
+  // `cert.error` set when the code was kept (too many attempts, a wrong contact format…).
   const sendContact = async (event: FormEvent) => {
     event.preventDefault()
     const value = contact.trim()
@@ -78,6 +81,7 @@ export function CertificateSignIn() {
             Email or phone registered in the census
             <input value={contact} onChange={(e) => setContact(e.target.value)} required />
           </label>
+          {cert.error && <p role='alert'>Could not send the code ({cert.error.code}). Check the contact and try again.</p>}
           <button type='submit'>Send me a code</button>
         </form>
       )
