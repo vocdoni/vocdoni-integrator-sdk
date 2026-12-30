@@ -155,16 +155,22 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    * reads a question `canVote` drops it.
    */
   endedByServer: boolean
-  /** The last check reports the voter's census weight as zero (`reason: 'zero_weight'`). False once the process ended. */
+  /**
+   * The last check reports the voter's census weight as zero (`reason: 'zero_weight'`). False
+   * once any question is voted or signed, and once the process ended.
+   */
   zeroWeight: boolean
   /** A voter check has been applied for this session. False until then, and after {@link clearVoter}. */
   voterLoaded: boolean
   /**
-   * Why the last voter check the provider ran by itself failed (a `VocdoniApiError` keeps
-   * its status); one inside {@link vote} throws instead. Null after any check succeeds.
+   * Why the last voter check outside {@link vote} failed (a `VocdoniApiError` keeps its status).
+   * Kept until any check succeeds; the provider retries by itself, except after a 401 or a final 4xx.
    */
   voterError: Error | null
-  /** Runs the voter check again and applies it, re-sending stored txs as on connect. No-op when disconnected. */
+  /**
+   * Reads the voter check again and applies it; never signs or re-sends a stored tx. While
+   * another read is running, it checks once more afterwards. No-op when disconnected.
+   */
   refreshVoter(): void
   /**
    * Questions whose signed tx is stored in this tab but not on chain yet,

@@ -178,14 +178,15 @@ const {
                  //   Kept across logout for this process and end date; dropped when the end date changes
                  //   or a check reads a question canVote: true
   zeroWeight,    // boolean — the last check reports the voter's census weight as zero
-                 //   (reason zero_weight). False once the process ended
+                 //   (reason zero_weight). False once any question is voted or signed, and
+                 //   once the process ended
   voterLoaded,   // boolean — a voter check has been applied for this session. False until then,
                  //   after clearVoter(), and when another voter's session replaces this one
-  voterError,    // Error | null — why the last voter check the provider ran by itself failed (a
-                 //   VocdoniApiError keeps its status); not one inside vote(), which throws.
-                 //   Null after one succeeds
-  refreshVoter,  // () => void — runs the voter check again and applies it (also re-sends stored
-                 //   txs, as on connect). No-op when disconnected
+  voterError,    // Error | null — why the last voter check outside vote() failed (a
+                 //   VocdoniApiError keeps its status); one inside vote() throws instead.
+                 //   Kept until any check succeeds
+  refreshVoter,  // () => void — reads the voter check again and applies it; never signs or
+                 //   re-sends a stored tx. No-op when disconnected
   pendingVotes,  // Record<questionId, true> — signed txs stored in this tab, not on chain yet;
                  //   re-sent on connect and by the next vote() while the question is open (process
                  //   and question ONGOING), so it waits while paused/upcoming/ended; render those
@@ -317,17 +318,32 @@ signed txs, and `vote()` throws `NoOpenQuestionError`: no question is open, so n
 `droppedQuestions`. The one `vote()` whose own check first reads the end still re-sends them. They
 are deleted only when the question statuses say the process finished, never on `endedByServer` alone.
 
-**`zeroWeight`** is the raw fact from the last check. `closed` replaces `zero_weight` after the
-end, so it reads false then. To leave out a voter who already cast something:
-`zeroWeight && !voterQuestions.some((q) => q.hasVoted || q.hasSigned)`.
+**`zeroWeight`** is true when the last check carries `zero_weight` on any question and reads no
+question `hasVoted` or `hasSigned`: a vote or a signature proves the voter had weight. `closed`
+replaces `zero_weight` after the end, so it reads false then.
 
-**The check's lifecycle.** The provider runs the check on connect, on a process or question
-status change, inside every `vote()` and on `refreshVoter()`; it never retries a failed one by
-itself. `voterLoaded` says a check has been applied, and `voterError` holds the failure of the
-last check the provider ran by itself (a failed check inside `vote()` makes `vote()` throw
-instead). A failed refresh after a success keeps the state already applied. `voterLoaded`,
-`voterError` and `zeroWeight` reset on disconnect, on `clearVoter()`, and when another voter's
-session replaces the current one.
+**The check's lifecycle.** The provider keeps the check fresh by itself, so an app needs no
+focus listener or retry of its own:
+
+| When | Re-sends stored signed txs |
+|---|---|
+| on connect, and on a process or question status change | yes, while the process and the question are `ONGOING` |
+| inside every `vote()` | yes, under the same condition (with `only`, when it sends a named question) |
+| when the tab becomes visible again and on network reconnect (react-query's `focusManager` and `onlineManager`) | no |
+| after a failed check: 5 s doubling to 60 s, with ±20 % jitter per tab, and no sooner than a `Retry-After` | no |
+| on `refreshVoter()` | no |
+
+The last three only read: they never sign or relay. `refreshVoter()` called while one of
+them is running checks once more after it, and does nothing when disconnected. The provider
+does not retry after a 401 or a 4xx other than 408 and 429, nor while the tab is hidden or
+offline; the next focus, reconnect or `refreshVoter()` still checks.
+
+`voterLoaded` says a check has been applied; a failure does not change it, and the state
+already applied stays. `voterError` holds the last failure until any check succeeds (a failed
+check inside `vote()` makes `vote()` throw instead). When the connect check fails, the retry
+that succeeds does not re-send a stored tx: it goes out with the next `vote()`, status change
+or connect. `voterLoaded`, `voterError` and `zeroWeight` reset on disconnect, on `clearVoter()`,
+and when another voter's session replaces the current one.
 
 ```tsx
 import { useEffect } from 'react'
@@ -335,13 +351,7 @@ import { VocdoniApiError } from '@vocdoni/api-client'
 import { useElection } from '@vocdoni/react-providers'
 
 // Inside a component below <ElectionProvider>:
-const { connected, voterLoaded, voterError, refreshVoter, clearVoter } = useElection()
-
-// Re-run the check when the tab gets focus again.
-useEffect(() => {
-  window.addEventListener('focus', refreshVoter)
-  return () => window.removeEventListener('focus', refreshVoter)
-}, [refreshVoter])
+const { connected, voterLoaded, voterError, clearVoter } = useElection()
 
 // A 401 means the session is lost: back to identify.
 useEffect(() => {
