@@ -11,6 +11,6 @@ permissions:
 
 jobs:
   docs:
-    uses: vocdoni/vocdoni-docs/.github/workflows/require-docs.yml@1828e2063daf0c46789607b936bab16b79c899c9 # main
+    uses: vocdoni/vocdoni-docs/.github/workflows/require-docs.yml@220ffa8a10fa1801665d289d6b30e8735ce090c0 # v1.0.0
     with:
       changesets: true
