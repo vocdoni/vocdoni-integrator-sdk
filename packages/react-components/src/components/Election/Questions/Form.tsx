@@ -34,7 +34,8 @@ export const lockedQuestionNotice = (
   // A raw wire READY is a live question; no status at all cannot be read as closed.
   const questionStatus = open?.questionStatus === 'READY' ? 'ONGOING' : open?.questionStatus
   if (live && questionStatus !== undefined && questionStatus !== 'ONGOING') return 'vote.disabled.question_not_open'
-  if (pendingVotes?.[questionId]) return 'vote.pending_resend'
+  // An ended process never re-sends, though the stored tx outlives an end only the voter check reported.
+  if (pendingVotes?.[questionId] && open?.processStatus !== 'ENDED') return 'vote.pending_resend'
   if (status === 'unconfirmed') return 'vote.disabled.unconfirmed'
   if (status === 'signed') return 'vote.disabled.signed'
   return undefined

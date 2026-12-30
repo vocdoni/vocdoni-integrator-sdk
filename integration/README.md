@@ -19,6 +19,7 @@ real API.
 - [What it covers](#what-it-covers)
 - [Pay-per-process billing (`payg.itest.ts`)](#pay-per-process-billing-paygitestts)
 - [Votable-now contract (`votable-now.itest.ts`)](#votable-now-contract-votable-nowitestts)
+- [Voter-check reasons around the end (`check-reasons.itest.ts`)](#voter-check-reasons-around-the-end-check-reasonsitestts)
 - [Configuration](#configuration)
 
 ## Why one suite
@@ -232,6 +233,15 @@ plain census with three open questions. `check` reports `votableNow` with a
 naming the open question with either closed one is refused whole with 401, and
 the open question then signs and votes alone, which shows the refused batches
 consumed nothing.
+
+## Voter-check reasons around the end (`check-reasons.itest.ts`)
+
+Pins the voter check's reasons on a process that ends during the run. Two questions:
+one for the whole census, one restricted to the second member. While running, the
+eligible voter reads `canVote` true on the first and `not_eligible` on the second.
+After the end and its one-minute grace, the first reads `canVote` false with
+`closed`, and the second keeps `not_eligible`. The process is published with a
+three-minute window, so the run takes about four minutes.
 
 ## Configuration
 

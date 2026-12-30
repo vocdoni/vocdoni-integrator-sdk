@@ -1,0 +1,5 @@
+---
+'@vocdoni/react-providers': minor
+---
+
+`useElection()` reads the voter check's reason per question (#159). `ineligible` in `voteStatus` is now only for `not_in_census` and `not_eligible`, so a question the process has closed is no longer marked ineligible. The new `endedByServer` reports that the server ended the process, `status` reads `ENDED` from it, and `zeroWeight` reports a census weight of zero for a voter with no question voted or signed. `voterLoaded` and `voterError` expose the outcome of the voter check. The provider keeps the check fresh by itself: it reads it again when the tab becomes visible again, on network reconnect and after a failure (5 s doubling to 60 s with per-tab jitter, not after a 401 or a 4xx other than 408 and 429), and `refreshVoter()` reads it on demand. None of these re-sends a stored vote. `hasVoted` now also reads true in a session opened after the end when the voter's only eligible questions are on chain. On a backend without reasons, `ineligible` keeps its previous rule.
