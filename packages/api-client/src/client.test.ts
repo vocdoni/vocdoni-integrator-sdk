@@ -43,7 +43,7 @@ describe('VocdoniApiClient', () => {
     expect(requests).toEqual([{ auth: 'Bearer prototype-token', lang: 'ca' }])
   })
 
-  // jsdom has a window, so these run as a browser does.
+  // jsdom has a document, so these run as a browser does.
   describe('X-Vocdoni-Client', () => {
     let sent: Array<string | null>
 

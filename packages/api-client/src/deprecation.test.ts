@@ -93,10 +93,11 @@ describe('onDeprecation', () => {
     expect(onDeprecation).toHaveBeenCalledTimes(2)
   })
 
-  it('accepts a stubbed response without headers', async () => {
-    vi.stubGlobal('fetch', async () => ({ ok: true, status: 200, text: async () => JSON.stringify(info) }))
+  it.each([undefined, {}, new Map()])('accepts a stubbed response with headers %o', async (stub) => {
+    vi.stubGlobal('fetch', async () => ({ ok: true, status: 200, headers: stub, text: async () => JSON.stringify(info) }))
     try {
       await expect(new VocdoniApiClient({ apiUrl: BASE_URL }).info()).resolves.toEqual(info)
+      expect(console.warn).not.toHaveBeenCalled()
     } finally {
       vi.unstubAllGlobals()
     }

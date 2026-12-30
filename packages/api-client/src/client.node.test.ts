@@ -1,13 +1,16 @@
 // @vitest-environment node
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../../../mocks/server'
 import { version } from '../package.json'
 import { VocdoniApiClient } from './client'
 
 describe('X-Vocdoni-Client outside a browser', () => {
-  it('goes with every request', async () => {
-    expect(typeof window).toBe('undefined')
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['Node', 'React Native'])('goes with every request in %s', async (runtime) => {
+    if (runtime === 'React Native') vi.stubGlobal('window', globalThis)
+    expect(typeof document).toBe('undefined')
     let sent: string | null = null
     server.use(
       http.get('http://localhost/info', ({ request }) => {

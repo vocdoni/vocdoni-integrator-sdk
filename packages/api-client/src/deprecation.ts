@@ -12,7 +12,7 @@ const DEPRECATION_LINK =
 /** Reads the `Deprecation` (RFC 9745), `Sunset` (RFC 8594) and `Link` headers; `undefined` without the first. */
 export function parseDeprecation(headers: Headers): DeprecationNotice | undefined {
   const deprecation = headers.get('deprecation')
-  if (deprecation === null) return undefined
+  if (!deprecation) return undefined
   const notice: DeprecationNotice = {}
   const seconds = /^@(-?\d+)/.exec(deprecation)?.[1]
   const since = seconds === undefined ? undefined : validDate(Number(seconds) * 1000)

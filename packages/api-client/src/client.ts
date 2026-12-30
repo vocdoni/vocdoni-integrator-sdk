@@ -137,8 +137,8 @@ export class VocdoniApiClient {
   }
 
   private reportDeprecation(res?: Response): void {
-    // A stubbed fetch may answer without headers.
-    const notice = res?.headers && parseDeprecation(res.headers)
+    // A stubbed fetch may answer without real headers.
+    const notice = typeof res?.headers?.get === 'function' ? parseDeprecation(res.headers) : undefined
     if (!notice) return
     const key = notice.link ?? JSON.stringify(notice)
     if (this.reported.has(key)) return
