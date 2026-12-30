@@ -33,7 +33,8 @@ A single `VocdoniApiClient` groups the API surface into focused sub-clients:
 Authentication is optional and lazy: pass `authToken` as a string or as a (possibly async)
 getter and it is resolved and attached as a `Bearer` token on every request.
 
-Requests name the package and its version in an `X-Vocdoni-Client` header, and the client warns once in the console when the API
+Requests name the package and its version in an `X-Vocdoni-Client` header; in a browser, only those with `Authorization` or a
+JSON body do, so public reads need no extra preflight. The client warns once in the console when the API
 announces that something you use is deprecated. The `clientHeader` and `onDeprecation` options change that.
 
 ## Install

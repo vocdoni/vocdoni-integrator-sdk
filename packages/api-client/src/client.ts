@@ -20,8 +20,8 @@ async function resolveConfigValue(
   return value
 }
 
-/** Where CORS applies: pages and workers. */
-const inBrowser = () => 'window' in globalThis || 'WorkerGlobalScope' in globalThis
+/** Where CORS applies: pages and workers. React Native has a `window` but no `document`; Cloudflare Workers count too. */
+const inBrowser = () => 'document' in globalThis || 'WorkerGlobalScope' in globalThis
 
 export class VocdoniApiClient {
   /** The whole `/processes` resource: reads, authoring, voter CSP, vote relay. */
@@ -36,8 +36,8 @@ export class VocdoniApiClient {
   readonly jobs: JobsClient
   private readonly fetch: UpFetch
   private readonly config: ApiClientConfig
-  /** Links of the deprecations already reported. */
-  private readonly reported = new Set<string | undefined>()
+  /** Deprecations already reported, by link. */
+  private readonly reported = new Set<string>()
 
   constructor(config: ApiClientConfig) {
     // Snapshot fields so setters don't mutate the caller's config.
@@ -137,9 +137,12 @@ export class VocdoniApiClient {
   }
 
   private reportDeprecation(res?: Response): void {
-    const notice = res && parseDeprecation(res.headers)
-    if (!notice || this.reported.has(notice.link)) return
-    this.reported.add(notice.link)
+    // A stubbed fetch may answer without headers.
+    const notice = res?.headers && parseDeprecation(res.headers)
+    if (!notice) return
+    const key = notice.link ?? JSON.stringify(notice)
+    if (this.reported.has(key)) return
+    this.reported.add(key)
     // The app's handler may throw or reject; neither may reach the request.
     void (async () => (this.config.onDeprecation ?? warnDeprecation)(notice))().catch(() => {})
   }

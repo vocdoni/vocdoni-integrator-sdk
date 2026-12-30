@@ -35,6 +35,16 @@ describe('parseDeprecation', () => {
     expect(parseDeprecation(new Headers(several))?.link).toBe(LINK)
   })
 
+  it.each([
+    [`<${LINK}>; title="a, b"; rel="deprecation"`, LINK],
+    [`<${LINK}>; rel="sunset deprecation"`, LINK],
+    [`<${LINK}>; rel=deprecation`, LINK],
+    [`<${LINK}>; rel="deprecation-policy"`, undefined],
+    [`<${LINK}>; rel=deprecation-policy`, undefined],
+  ])('reads the rel values of %s', (Link, link) => {
+    expect(parseDeprecation(new Headers({ Deprecation: '@1', Link }))?.link).toBe(link)
+  })
+
   it('leaves out what it cannot read', () => {
     expect(parseDeprecation(new Headers({ Deprecation: 'true', Sunset: 'soon', Link: 'nonsense' }))).toEqual({})
   })
@@ -69,6 +79,27 @@ describe('onDeprecation', () => {
 
     await new VocdoniApiClient({ apiUrl: BASE_URL, onDeprecation }).info()
     expect(onDeprecation).toHaveBeenCalledTimes(3)
+  })
+
+  it('tells notices without a link apart', async () => {
+    const onDeprecation = vi.fn()
+    const client = new VocdoniApiClient({ apiUrl: BASE_URL, onDeprecation })
+    const { Deprecation, Sunset } = headers()
+    serve({ Deprecation })
+    await client.info()
+    serve({ Deprecation, Sunset })
+    await client.info()
+    await client.info()
+    expect(onDeprecation).toHaveBeenCalledTimes(2)
+  })
+
+  it('accepts a stubbed response without headers', async () => {
+    vi.stubGlobal('fetch', async () => ({ ok: true, status: 200, text: async () => JSON.stringify(info) }))
+    try {
+      await expect(new VocdoniApiClient({ apiUrl: BASE_URL }).info()).resolves.toEqual(info)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   const broken: Array<[string, () => void]> = [

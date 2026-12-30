@@ -50,7 +50,7 @@ client.jobs         // JobsClient
 
 Plus three methods on the client itself:
 
-`client.info()` (`GET /info`, public) → `{ chainId, version, commit, goVersion }`.
+`client.info()` (`GET /info`, public) → `{ chainId, version, commit?, goVersion }`.
 Careful: that `chainId` is the service's CURRENT Vochain chain id, not
 necessarily the one a given process's votes sign against — always prefer the
 process's own `chainId` from the (public) `elections.get()` read.

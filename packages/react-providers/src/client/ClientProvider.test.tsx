@@ -58,4 +58,25 @@ describe('ClientProvider', () => {
     }
     expect(sent).toEqual([expect.stringMatching(/^api-client\//), null])
   })
+
+  it('passes onDeprecation to the client, and an inline one keeps the client', async () => {
+    server.use(
+      http.get('http://localhost/info', () =>
+        HttpResponse.json({ chainId: 'c', version: '1', goVersion: 'go1' }, { headers: { Deprecation: '@1' } }),
+      ),
+    )
+    const notices: unknown[] = []
+    const { result, rerender } = renderHook(() => useClient(), {
+      wrapper: ({ children }) => (
+        <ClientProvider apiUrl="http://localhost" onDeprecation={(notice) => notices.push(notice)}>
+          {children}
+        </ClientProvider>
+      ),
+    })
+    const { client } = result.current
+    rerender()
+    expect(result.current.client).toBe(client)
+    await client.info()
+    expect(notices).toEqual([{ since: new Date(1000) }])
+  })
 })

@@ -1985,7 +1985,7 @@ export interface DeleteManagedOrganizationResponse {
  */
 export interface InfoResponse {
   chainId: string
-  /** Release the API runs, `vX.Y.Z`, or `dev` outside one. */
+  /** Release the API runs, `vX.Y.Z`, or `dev` outside one. Empty in older APIs. */
   version: string
   /** Full commit of that build. Absent in APIs older than the field, empty in a build by hand. */
   commit?: string
