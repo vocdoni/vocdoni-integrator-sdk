@@ -16,7 +16,14 @@ import { useConfirm } from '../../../confirm/useConfirm'
 import { useReactComponentsLocalize } from '../../../i18n/localize'
 import { useElection, type VoteCallOptions } from '@vocdoni/react-providers'
 import { QuestionsConfirmation } from './Confirmation'
-import { describeVoteError, voteErrorCode, voteErrorFailures, type VoteFormError } from './vote-error'
+import {
+  describeVoteError,
+  voteErrorCode,
+  voteErrorFailures,
+  type VoteErrorCode,
+  type VoteErrorTranslate,
+  type VoteFormError,
+} from './vote-error'
 
 /**
  * The i18n key of the notice that replaces a question's fields, or undefined
@@ -85,6 +92,25 @@ const ballotSignature = (election: VotingProcessResponse): string =>
     }
   )
 
+/** The `root.vote` error of a ballot that changed under the voter during the confirmation. */
+const ballotChangedError = (t: VoteErrorTranslate): VoteFormError => ({
+  type: 'vote',
+  message: t('errors.vote_ballot_changed'),
+  code: 'ballot_changed',
+  error: new Error('the ballot changed while the vote was being confirmed'),
+  failed: [],
+})
+
+// Set by hand, an error on a field that never mounted is never re-validated, and blocks every submit.
+const dropUnmountedErrors = (fmethods: UseFormReturn<any>, questions: VotingProcessQuestion[]) =>
+  questions.forEach((_question, index) => {
+    const name = index.toString()
+    const error = fmethods.getFieldState(name).error
+    if (error && (error.type === 'unsupported' || error.type === 'encode') && error.ref === undefined) {
+      fmethods.clearErrors(name)
+    }
+  })
+
 // Layout, so a reset lands before the paint that would show the old answers.
 // Server rendering has no layout effects, so it falls back to a passive one.
 const useBallotEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
@@ -124,10 +150,13 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
   const ballotKey = useMemo(() => (election ? ballotSignature(election) : undefined), [election])
   // The process and ballot the form's values belong to.
   const formBallot = useRef<{ id: string; key?: string } | undefined>(undefined)
+  // The questions the shown vote error is about, until the provider confirms them all.
+  const pendingVote = useRef<{ questionIds: string[]; code: VoteErrorCode } | undefined>(undefined)
 
   const vote = async (values: FieldValues, options?: VoteCallOptions | BaseSyntheticEvent) => {
     // Outside handleSubmit nothing else clears the last cast's error.
     fmethods.clearErrors('root.vote')
+    pendingVote.current = undefined
     if (!election) {
       console.warn('vote attempt with no valid election defined')
       return false
@@ -178,8 +207,11 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
     if (!allLocked && !(await confirm(<QuestionsConfirmation election={election} answers={values} skip={locked} />))) {
       return false
     }
-    // The ballot changed during the confirmation, so the answers no longer belong to it.
-    if (formBallot.current?.key !== ballotKey) return false
+    // The ballot changed during the confirmation: the answers were reset under the voter, so say so.
+    if (formBallot.current?.key !== ballotKey) {
+      if (formBallot.current?.id === election.id) fmethods.setError('root.vote', ballotChangedError(t))
+      return false
+    }
 
     // Build per-question raw selections from the form values. NaN entries are dropped:
     // a ranked question's array is the ordering padded with '' (parseInt('') is NaN),
@@ -261,21 +293,55 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
         failed: voteErrorFailures(error),
       }
       // The form has moved on to another process: this cast's failure is not its to show.
-      if (formBallot.current?.id === election.id) fmethods.setError('root.vote', formError)
+      if (formBallot.current?.id !== election.id) return false
+      fmethods.setError('root.vote', formError)
+      // The provider may complete these questions by itself, which would leave the error stale.
+      const covered = only ?? election.questions.map((q) => q.id)
+      const questionIds = formError.failed.length
+        ? formError.failed.map((f) => f.questionId)
+        : covered.filter((id) => voteStatus?.[id] !== 'confirmed')
+      pendingVote.current = questionIds.length ? { questionIds, code: formError.code } : undefined
       return false
     }
   }
 
-  useBallotEffect(() => {
-    if (!election?.questions || ballotKey === formBallot.current?.key) return
+  // The provider may confirm a failed question by itself: its error then no longer says what is left.
+  useEffect(() => {
+    const pending = pendingVote.current
+    if (!pending || pending.code === 'already_voted') return
+    if (!pending.questionIds.every((id) => voteStatus?.[id] === 'confirmed')) return
+    pendingVote.current = undefined
+    fmethods.clearErrors('root.vote')
+  })
+
+  const syncBallot = () => {
+    if (!election?.questions) return
+    if (ballotKey === formBallot.current?.key) {
+      dropUnmountedErrors(fmethods, election.questions)
+      return
+    }
+    const replacing = formBallot.current !== undefined
     formBallot.current = { id: election.id, key: ballotKey }
+    pendingVote.current = undefined
 
     // A mounted uncontrolled memo input keeps its DOM text unless the reset names its path.
+    // The first ballot keeps the memo defaults; a replaced one blanks them.
     const memo = fmethods.getValues('memo')
     fmethods.reset({
       ...election.questions.reduce((acc, _question, index) => ({ ...acc, [index]: '' }), {}),
-      ...(memo !== undefined && { memo: Object.fromEntries(Object.keys(memo).map((key) => [key, ''])) }),
+      ...(memo !== undefined && {
+        memo: replacing ? Object.fromEntries(Object.keys(memo).map((key) => [key, ''])) : memo,
+      }),
     })
+  }
+
+  useBallotEffect(() => {
+    if (formBallot.current !== undefined) syncBallot()
+  }, [ballotKey, election, fmethods])
+  // Passive, not layout: until useForm's mount effect runs, getValues reads only the defaults,
+  // which would drop the memo defaults registered during render.
+  useEffect(() => {
+    if (formBallot.current === undefined) syncBallot()
   }, [ballotKey, election, fmethods])
 
   return (

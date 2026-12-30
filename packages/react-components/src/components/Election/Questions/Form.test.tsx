@@ -3,6 +3,7 @@ import type { ReactElement, ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { makeProcess } from '../../../test-utils'
 import type { QuestionsConfirmationProps } from './Confirmation'
+import { Controller, type UseFormReturn } from 'react-hook-form'
 
 // Election + a spy vote() come from the (mocked) providers; confirm() is forced true,
 // or held open until `gate` resolves.
@@ -12,9 +13,16 @@ const state = vi.hoisted(() => ({
   confirmResult: true,
   confirmed: null as ReactElement<QuestionsConfirmationProps> | null,
   gate: null as Promise<void> | null,
+  voteStatus: undefined as Record<string, string> | undefined,
+  status: 'ONGOING' as string,
 }))
 vi.mock('@vocdoni/react-providers', () => ({
-  useElection: () => ({ election: state.election, vote: state.vote }),
+  useElection: () => ({
+    election: state.election,
+    status: state.status,
+    vote: state.vote,
+    voteStatus: state.voteStatus,
+  }),
 }))
 vi.mock('../../../confirm/useConfirm', () => ({
   useConfirm: () => ({
@@ -51,6 +59,7 @@ function setup(election: ReturnType<typeof makeProcess> | null, confirmResult = 
   state.confirmResult = confirmResult
   state.confirmed = null
   state.gate = null
+  state.voteStatus = undefined
   return renderHook(useQuestionsForm, { wrapper })
 }
 
@@ -539,6 +548,27 @@ describe('a background read while the voter answers', () => {
 
     await expect(cast).resolves.toBe(false)
     expect(state.vote).not.toHaveBeenCalled()
+    expect(hook.result.current.fmethods.getFieldState('root.vote').error).toMatchObject({
+      code: 'ballot_changed',
+      message: 'The ballot changed while you were confirming. Your vote was not cast: check your answers and submit again.',
+    })
+  })
+
+  it('does not show the ballot change when the process changed while confirming', async () => {
+    const election = makeProcess({ questions: twoQuestions })
+    const hook = setup(election)
+    let release = () => {}
+    state.gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const cast = hook.result.current.vote({ '0': '1', '1': '0' })
+    state.election = { ...election, id: 'proc-2' }
+    hook.rerender()
+    release()
+
+    await expect(cast).resolves.toBe(false)
+    expect(state.vote).not.toHaveBeenCalled()
+    expect(hook.result.current.fmethods.getFieldState('root.vote').error).toBeUndefined()
   })
 
   it('still casts when only the status changes while the confirmation is open', async () => {
@@ -596,6 +626,158 @@ describe('a background read while the voter answers', () => {
 
       await expect(cast).resolves.toBe(false)
       expect(hook.result.current.fmethods.getFieldState('root.vote').error).toBeDefined()
+    })
+  })
+
+  // Submits through handleSubmit, the way the form does.
+  const submitAll = (result: { current: ReturnType<typeof useQuestionsForm> }) =>
+    act(async () => {
+      await result.current.fmethods.handleSubmit((values) => result.current.vote(values))()
+    })
+
+  // A form mounted with the given fields, read through the provider like a page reads it.
+  let form!: ReturnType<typeof useQuestionsForm>
+  const Mounted = ({ fields }: { fields: (fmethods: UseFormReturn<any>) => ReactNode }) => {
+    form = useQuestionsForm()
+    return <>{fields(form.fmethods)}</>
+  }
+
+  describe('memo defaults on the first ballot', () => {
+    const mounts = {
+      controllerDefault: (fmethods: UseFormReturn<any>) => (
+        <Controller
+          control={fmethods.control}
+          name='memo.0'
+          defaultValue='DEF'
+          render={({ field }) => <input aria-label='memo' {...field} />}
+        />
+      ),
+      registerDomDefault: (fmethods: UseFormReturn<any>) => (
+        <input aria-label='memo' defaultValue='DEF' {...fmethods.register('memo.0')} />
+      ),
+      registerValueOption: (fmethods: UseFormReturn<any>) => (
+        <input aria-label='memo' {...fmethods.register('memo.0', { value: 'DEF' })} />
+      ),
+    }
+
+    it.each([
+      ['a Controller defaultValue, election loaded at mount', 'controllerDefault', 'loaded'],
+      ['a Controller defaultValue, mounted before the election loads', 'controllerDefault', 'before'],
+      ['a register with a DOM defaultValue, mounted before the election loads', 'registerDomDefault', 'before'],
+      ['a register with a value option, mounted before the election loads', 'registerValueOption', 'before'],
+      ['a register with a DOM defaultValue, election loaded at mount', 'registerDomDefault', 'loaded'],
+    ] as const)('casts the memo default of %s', async (_label, mount, when) => {
+      state.vote = vi.fn().mockResolvedValue('vote-id')
+      state.confirmResult = true
+      const election = makeProcess({ questions: twoQuestions })
+      state.election = when === 'loaded' ? election : null
+      const { rerender } = render(<Mounted fields={mounts[mount]} />, { wrapper })
+      if (when === 'before') {
+        state.election = election
+        rerender(<Mounted fields={mounts[mount]} />)
+      }
+      act(() => {
+        form.fmethods.setValue('0', '1')
+        form.fmethods.setValue('1', '0')
+      })
+      await submitAll({ current: form })
+      expect(state.vote).toHaveBeenCalledWith([[1], [0]], ['DEF', undefined])
+    })
+  })
+
+  describe('an error set by hand does not lock the form', () => {
+    it.each([
+      [
+        'unsupported',
+        (e: Election) =>
+          mapQuestion(e, 0, (q) => ({ ...q, type: 'custom', ballotProtocol: undefined as unknown as Question['ballotProtocol'] })),
+      ],
+      ['encode', (e: Election) => e],
+    ] as const)('casts the other question once a read locks the one with an unmounted %s error', async (type, ballot) => {
+      const election = makeProcess({ questions: twoQuestions })
+      const current = ballot(election)
+      const hook = setup(current)
+      act(() => hook.result.current.fmethods.setValue('1', '1'))
+      await submitAll(hook.result)
+      expect(state.vote).not.toHaveBeenCalled()
+      expect(hook.result.current.fmethods.getFieldState('0').error?.type).toBe(type)
+
+      state.election = mapQuestion(current, 0, (q) => ({ ...q, status: 'ENDED' }))
+      hook.rerender()
+      await submitAll(hook.result)
+      expect(state.vote).toHaveBeenCalledWith([[], [1]])
+    })
+
+    it('keeps an encode error on a registered field through a status read', async () => {
+      const election = makeProcess({ questions: twoQuestions })
+      state.vote = vi.fn().mockResolvedValue('vote-id')
+      state.election = election
+      const fields = (fmethods: UseFormReturn<any>) => <input aria-label='q0' {...fmethods.register('0')} />
+      const { rerender } = render(<Mounted fields={fields} />, { wrapper })
+      act(() => form.fmethods.setValue('1', '1'))
+      await submitAll({ current: form })
+      expect(form.fmethods.getFieldState('0').error?.type).toBe('encode')
+
+      state.election = mapQuestion(election, 1, (q) => ({ ...q, status: 'PAUSED' }))
+      rerender(<Mounted fields={fields} />)
+      expect(form.fmethods.getFieldState('0').error?.type).toBe('encode')
+    })
+  })
+
+  describe('a failed cast the provider completes on its own', () => {
+    const partial = (failed: string[], succeeded: string[] = []) => {
+      const error = new Error('Only part of the vote was cast')
+      Object.assign(error, {
+        name: 'PartialVoteError',
+        succeeded: succeeded.map((questionId) => ({ questionId })),
+        failed: failed.map((questionId) => ({ questionId, error: new Error('relay refused') })),
+      })
+      return error
+    }
+
+    const alreadyVoted = () => {
+      const error = new Error('Every question named in `only` has already been voted')
+      Object.assign(error, { name: 'QuestionsAlreadyVotedError', questions: [{ questionId: 'q-0' }, { questionId: 'q-1' }] })
+      return error
+    }
+
+    const castAnswers = (hook: ReturnType<typeof setup>) => {
+      act(() => {
+        hook.result.current.fmethods.setValue('0', '1')
+        hook.result.current.fmethods.setValue('1', '0')
+      })
+      return submitAll(hook.result)
+    }
+
+    it('clears the error once the question it failed on is confirmed', async () => {
+      const hook = setup(makeProcess({ questions: twoQuestions }))
+      state.vote.mockRejectedValue(partial(['q-1'], ['q-0']))
+      await castAnswers(hook)
+      expect(hook.result.current.fmethods.getFieldState('root.vote').error).toBeDefined()
+
+      state.voteStatus = { 'q-1': 'confirmed' }
+      hook.rerender()
+      expect(hook.result.current.fmethods.getFieldState('root.vote').error).toBeUndefined()
+    })
+
+    it('keeps the error while one of the two questions it failed on is still unconfirmed', async () => {
+      const hook = setup(makeProcess({ questions: twoQuestions }))
+      state.vote.mockRejectedValue(partial(['q-0', 'q-1']))
+      await castAnswers(hook)
+
+      state.voteStatus = { 'q-0': 'confirmed' }
+      hook.rerender()
+      expect(hook.result.current.fmethods.getFieldState('root.vote').error).toBeDefined()
+    })
+
+    it('keeps an already-voted error even when the provider confirmed every question', async () => {
+      const hook = setup(makeProcess({ questions: twoQuestions }))
+      state.vote.mockRejectedValue(alreadyVoted())
+      await castAnswers(hook)
+
+      state.voteStatus = { 'q-0': 'confirmed', 'q-1': 'confirmed' }
+      hook.rerender()
+      expect(hook.result.current.fmethods.getFieldState('root.vote').error).toMatchObject({ code: 'already_voted' })
     })
   })
 })

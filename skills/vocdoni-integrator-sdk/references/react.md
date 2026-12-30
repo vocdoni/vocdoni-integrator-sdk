@@ -579,8 +579,9 @@ of. `voteFormError(fmethods.formState.errors)` returns
 cast has failed: `error` is the thrown error itself, and `failed` holds
 `{ questionId, code, error }` (`VoteQuestionFailure`) per failed question of a
 `PartialVoteError`, `[]` for any other error. It clears with the message: when the form's
-`vote` starts, when `handleSubmit` runs (even if field validation then fails), and when the
-`election` object changes. For an error caught from `useElection().vote()`, `voteErrorCode(error)`
+`vote` starts, when `handleSubmit` runs (even if field validation then fails), when the form
+resets (see "When the form resets"), and when the questions it is about are confirmed later
+(e.g. a stored tx re-sent), except for `already_voted`. For an error caught from `useElection().vote()`, `voteErrorCode(error)`
 and `voteErrorFailures(error)` give the same code and list. All are exported from
 `@vocdoni/react-components`, which matches errors by `name`, not `instanceof`, and never
 follows `cause`.
@@ -597,6 +598,7 @@ follows `cause`.
 | `invalid_ballot` | the relay rejected the ballot (`ApiErrorCode.InvalidBallot`, 40187); reads `errors.invalid_ballot` |
 | `not_in_census`, `zero_weight`, `unavailable`, `unknown_election` | a sign refusal with that whole-request reason, or with that as the one reason of its ballots |
 | `outcome_unknown` | `VoteOutcomeUnknownError`, or its message from a `@vocdoni/react-providers` without the class. The vote may have landed: submit again |
+| `ballot_changed` | not thrown: the form's `vote` sets it when the ballot changed while the confirmation was open. Nothing was cast |
 | `unconfirmed` | `UnconfirmedVoteError`. Submitting again does not help |
 | `unknown` | anything else: a pre-flight error, a failed status check, a batch rejected as a unit, a whole-request refusal with another reason |
 
@@ -625,7 +627,7 @@ that drives the cast itself keeps full control of the error.
 order or texts, or a question's `type`, `typeSetup`, `ballotProtocol` or `metadata`. A read
 that only changes status, results, vote counts, dates or encryption keys keeps them. If the
 ballot changes while the confirmation is open, `vote` resolves `false` with nothing cast and
-no `root.vote` error. The reset does not reach a custom slot's local state, and a mounted
+sets `root.vote` with the code `ballot_changed` (no error if the process itself changed). The reset does not reach a custom slot's local state, and a mounted
 uncontrolled input registered under another name keeps its text: clear those in the app.
 
 **Casting a subset from the form.** `useQuestionsForm().vote(values, { only })` treats the

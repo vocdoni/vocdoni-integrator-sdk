@@ -49,6 +49,7 @@ export type VoteErrorCode =
   | 'unknown_election'
   | 'outcome_unknown'
   | 'unconfirmed'
+  | 'ballot_changed'
   | 'unknown'
 
 /** The code of a question that failed inside a `PartialVoteError`. */
