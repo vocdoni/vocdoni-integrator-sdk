@@ -16,7 +16,7 @@
     "dev": "turbo run dev --parallel",
     "changeset": "changeset",
     "version-packages": "changeset version",
-    "release": "pnpm build && changeset publish"
+    "release": "scripts/check-client-header.sh && pnpm build && changeset publish"
   },
   "devDependencies": {
     "@changesets/cli": "^2.27.1",
