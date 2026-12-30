@@ -176,14 +176,15 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
   /**
    * Questions whose signed tx is stored in this tab but not on chain yet,
    * keyed by question id. They are re-sent (the same tx, no new CSP signature)
-   * on connect and by the next `vote()`, and their ballot is fixed: render
-   * them read-only.
+   * on connect and by the next `vote()` while their question is open, never once the
+   * check reads it as closed or canceled. Their ballot is fixed: render them read-only.
    */
   pendingVotes: Record<string, true>
   /**
    * Questions the last `vote()` call skipped, though given a non-empty ballot, because the fresh
    * check read them as not votable now (`votableNow: false`) or the CSP refused to sign them
-   * (with its reason). Reset by the next `vote()` and by {@link clearVoter}.
+   * (with its reason). Also a stored vote it did not re-send because the check read its question as
+   * closed or canceled. Reset by the next `vote()` and by {@link clearVoter}.
    */
   droppedQuestions: DroppedQuestion[]
 
@@ -631,6 +632,18 @@ const NOT_VOTABLE_STATUS = new Map<string, QuestionStatus>([
   ['not_started', 'UPCOMING'],
   ['not_published', 'UPCOMING'],
 ])
+
+/** A reason for a question that never opens again. */
+const isOverReason = (reason: string | undefined) => reason === 'closed' || reason === 'canceled'
+
+/**
+ * The reason a question was ended early, while the process may still run. Read from
+ * `checked`, since `notVotable` has no entry for a stored question.
+ */
+const earlyEndOf = (state: VoterState, questionId: string) => {
+  const q = state.checked.questions.find((c) => c.questionId === questionId)
+  return q?.votableNow === false && isOverReason(q.reason) ? q.reason : undefined
+}
 
 /** The NoOpenQuestionError for `questions`, the ones still waiting in `state`. */
 const noOpenQuestionError = (questions: Question[], state: VoterState, beforeStart: boolean) =>
@@ -1119,10 +1132,10 @@ export function ElectionProvider({
     [],
   )
 
-  /** The stored txs of the open pending questions, in question order. */
+  /** The stored txs of the open pending questions, in question order. One the check reads as over is left out. */
   const pendingItems = (vs: VoterState, processOpen = status === 'ONGOING'): RelayItem[] =>
     (election?.questions ?? []).flatMap((question, i) =>
-      vs.states[question.id] === 'pending' && processOpen && question.status === 'ONGOING'
+      vs.states[question.id] === 'pending' && processOpen && question.status === 'ONGOING' && !earlyEndOf(vs, question.id)
         ? [{ question, i, txPayload: vs.own[question.id].txPayload!, nullifier: vs.own[question.id].nullifier }]
         : [],
     )
@@ -1294,13 +1307,28 @@ export function ElectionProvider({
         stateScopeRef.current = scope
       }
 
+      // The render's latch does not know what this call's own check read: an end
+      // it reads counts, and a check that reads neither end nor open falls back to the latch.
+      const endedIn = (state: VoterState) => state.serverEnd === 'ended' || (state.serverEnd === null && endedByServer)
       // Open, not reported not votable now, and named by `only`: what this call signs.
       const signableIn = (state: VoterState, question: Question) =>
-        state.states[question.id] === 'open' && isOpen(question) && !state.notVotable[question.id] && inSet(question)
+        state.states[question.id] === 'open' &&
+        isOpen(question) &&
+        !state.notVotable[question.id] &&
+        inSet(question) &&
+        !endedIn(state)
+      // A process the server ended takes no stored tx either.
+      const reusable = (state: VoterState) => (endedIn(state) ? [] : pendingItems(state))
+      // The stored txs a re-check no longer re-sends: their 'submitting' status is reset.
+      const unsentOf = (before: RelayItem[], after: RelayItem[]) =>
+        before.filter((r) => !after.some((a) => a.question.id === r.question.id))
       // Reads `vs` when called: a re-check after a refused batch replaces it.
       const signable = (question: Question) => signableIn(vs, question)
       const droppedOf = (state: VoterState): DroppedQuestion[] =>
         election.questions.flatMap((question, i) => {
+          // A stored vote left out counts whatever ballot or `only` the call got: it would have gone out with it.
+          const early = state.states[question.id] === 'pending' && isOpen(question) && earlyEndOf(state, question.id)
+          if (early) return [{ questionId: question.id, reason: early }]
           const entry = state.notVotable[question.id]
           if (!entry || state.states[question.id] !== 'open' || !isOpen(question) || !inSet(question) || !encodedBallots[i]?.length) {
             return []
@@ -1333,7 +1361,15 @@ export function ElectionProvider({
         const waiting = election.questions.filter(
           (q) => inSet(q) && (state.states[q.id] === 'open' || state.states[q.id] === 'pending'),
         )
-        if (waiting.length > 0) return noOpenQuestionError(waiting, state, isBeforeStart(election.startDate))
+        if (waiting.length > 0) {
+          // `notVotable` has no entry for a stored question, so its closed status is set here.
+          const ended = endedIn(state)
+          const settled = waiting.map((q) => {
+            const early = earlyEndOf(state, q.id)
+            return { ...q, status: (early && NOT_VOTABLE_STATUS.get(early)) || (withServerEnd(q.status, ended) ?? q.status) }
+          })
+          return noOpenQuestionError(settled, state, isBeforeStart(election.startDate))
+        }
         const unconfirmed = election.questions.flatMap((q) => {
           const st = state.states[q.id]
           return inSet(q) && (st === 'unconfirmed' || st === 'signed') ? [{ questionId: q.id, status: st }] : []
@@ -1356,7 +1392,7 @@ export function ElectionProvider({
         if (only) throw noWorkError(vs)
         throw new Error('Every question of this process has already been voted')
       }
-      let reused = pendingItems(vs)
+      let reused = reusable(vs)
       let open = election.questions.map((question, i) => ({ question, i })).filter(({ question }) => signable(question))
       if (!staleCast()) setDroppedQuestions(droppedOf(vs))
       // With `only`, a pending question outside it is re-sent only along with a named one: a call
@@ -1401,7 +1437,7 @@ export function ElectionProvider({
       // otherwise sit at 'signing'/'submitting' with nothing to settle it.
       if (!staleCast()) {
         const handled = election.questions.filter((q) =>
-          stateOf(q) === 'open' ? signable(q) : stateOf(q) !== 'pending' || isOpen(q),
+          stateOf(q) === 'open' ? signable(q) : stateOf(q) !== 'pending' || reused.some((r) => r.question.id === q.id),
         )
         // A pending question outside `only` keeps its status until it goes out with a named one.
         const kept = handled.filter((q) => stateOf(q) === 'pending' && !inSet(q)).map((q) => q.id)
@@ -1440,34 +1476,48 @@ export function ElectionProvider({
           if (!(err instanceof VocdoniApiError && err.status === 401)) throw err
           const refusal = signRefusal(err)
           if (refusal) {
-            // The backend names every refused ballot: drop exactly those and sign the rest once, no
-            // re-check. A whole-request reason (even sent with ballots), or a ballot outside this batch,
-            // stays an error.
+            // The backend names every refused ballot: drop exactly those and sign the rest once. A
+            // whole-request reason (even sent with ballots), or a ballot outside this batch, stays an error.
             const refused = refusedIn(
               open,
               refusal.reason === undefined ? refusal.ballots : undefined,
               !election.census?.anonymous,
             )
             if (!refused || staleCast()) throw err
-            const rest = open.filter(({ question }) => !refused.has(question.id))
+            let rest = open.filter(({ question }) => !refused.has(question.id))
+            const refusedNotVotable = Object.fromEntries([...refused].map(([id, reason]) => [id, { reason }]))
+            let unsent: RelayItem[] = []
+            // The end refused here may be a stored question's: the refusal names only the ballots signed, so
+            // one fresh check says whether a stored tx still goes out. Its failure keeps the 401.
+            if (reused.length > 0 && [...refused.values()].some(isOverReason)) {
+              let next: VoterState
+              try {
+                next = await resolveVoterState(client, election, await session.check(), session.owner, session.authToken!)
+              } catch {
+                throw err
+              }
+              if (next.unverified || staleCast() || rest.some(({ question }) => next.states[question.id] !== 'open')) {
+                throw err
+              }
+              vs = { ...next, notVotable: { ...next.notVotable, ...refusedNotVotable } }
+              const resent = reusable(vs)
+              unsent = unsentOf(reused, resent)
+              reused = resent
+              rest = rest.filter(({ question }) => signable(question))
+              if (!staleCast()) applyVoterState(vs)
+            }
             // Nothing left to sign or re-send: a NoOpenQuestionError, as when the check reads every
             // open question not votable now, only if each reason says why the question is not open.
             if (rest.length + reusedCount() === 0 && ![...refused.values()].every((r) => NOT_VOTABLE_STATUS.has(r))) {
               throw err
             }
-            const removed = open.filter(({ question }) => refused.has(question.id))
-            vs = {
-              ...vs,
-              notVotable: {
-                ...vs.notVotable,
-                ...Object.fromEntries([...refused].map(([id, reason]) => [id, { reason }])),
-              },
-            }
+            vs = { ...vs, notVotable: { ...vs.notVotable, ...refusedNotVotable } }
+            const removed = open.filter((o) => !rest.includes(o))
             open = rest
             setDroppedQuestions(droppedOf(vs))
             setVoteStatus((prev) => {
               const st = { ...prev }
-              for (const { question } of removed) delete st[question.id]
+              for (const { question } of [...removed, ...unsent]) delete st[question.id]
               return st
             })
             if (open.length > 0) {
@@ -1500,14 +1550,16 @@ export function ElectionProvider({
 
             vs = next
             open = nextOpen
-            // Same states as before, so the stored txs to re-send are the same ones.
-            reused = pendingItems(next)
+            // Same states as before, yet a re-check that reads the end re-sends none of the stored txs.
+            const resent = reusable(next)
+            const unsent = unsentOf(reused, resent)
+            reused = resent
             if (!staleCast()) {
               applyVoterState(next)
               setDroppedQuestions(droppedOf(next))
               setVoteStatus((prev) => {
                 const st = { ...prev }
-                for (const { question } of removed) delete st[question.id]
+                for (const { question } of [...removed, ...unsent]) delete st[question.id]
                 return st
               })
             }
@@ -1599,7 +1651,7 @@ export function ElectionProvider({
       return resultVoteId
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [election, session, chainId, client, status, relay, applyVoterState, applyRelayResult],
+    [election, session, chainId, client, status, endedByServer, relay, applyVoterState, applyRelayResult],
   )
 
   // Public vote(): the cast wrapped in the in-flight flag, so UIs can show a

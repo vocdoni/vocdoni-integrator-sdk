@@ -7,7 +7,7 @@ import { useConfirm } from '../../../confirm/useConfirm'
 import { useReactComponentsLocalize } from '../../../i18n/localize'
 import { useElection, type VoteCallOptions } from '@vocdoni/react-providers'
 import { QuestionsConfirmation } from './Confirmation'
-import { describeVoteError } from './vote-error'
+import { CLOSED_REASONS, describeVoteError } from './vote-error'
 
 /**
  * The i18n key of the notice that replaces a question's fields, or undefined
@@ -17,13 +17,20 @@ import { describeVoteError } from './vote-error'
  * questions, so an answer to it would be dropped.
  * Pass `voted` (the voter state's `hasVoted`) to lock a question cast in an
  * earlier session, which this session's `voteStatus` never reads as confirmed.
+ * Pass `check` (the question's `voterQuestions` entry) so a stored vote held back because its question
+ * was closed or canceled early does not read as being sent again.
  * An `ineligible` status locks the question for good: the voter is not in its subset.
  */
 export const lockedQuestionNotice = (
   questionId: string,
   pendingVotes: Record<string, true> | undefined,
   voteStatus: Record<string, string> | undefined,
-  open?: { questionStatus?: string; processStatus?: string | null; voted?: boolean },
+  open?: {
+    questionStatus?: string
+    processStatus?: string | null
+    voted?: boolean
+    check?: { votableNow?: boolean; reason?: string }
+  },
 ): string | undefined => {
   const status = voteStatus?.[questionId]
   if (status === 'confirmed' || open?.voted) return 'vote.disabled.question_voted'
@@ -35,7 +42,11 @@ export const lockedQuestionNotice = (
   const questionStatus = open?.questionStatus === 'READY' ? 'ONGOING' : open?.questionStatus
   if (live && questionStatus !== undefined && questionStatus !== 'ONGOING') return 'vote.disabled.question_not_open'
   // An ended process never re-sends, though the stored tx outlives an end only the voter check reported.
-  if (pendingVotes?.[questionId] && open?.processStatus !== 'ENDED') return 'vote.pending_resend'
+  if (pendingVotes?.[questionId] && open?.processStatus !== 'ENDED') {
+    const { votableNow, reason } = open?.check ?? {}
+    const over = votableNow === false && reason !== undefined && CLOSED_REASONS.includes(reason)
+    return over ? 'vote.disabled.question_not_open' : 'vote.pending_resend'
+  }
   if (status === 'unconfirmed') return 'vote.disabled.unconfirmed'
   if (status === 'signed') return 'vote.disabled.signed'
   return undefined

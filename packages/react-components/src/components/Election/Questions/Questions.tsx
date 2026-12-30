@@ -52,11 +52,13 @@ const QuestionsFormContents = ({ onInvalid }: { onInvalid?: (errors: unknown) =>
   // Answers the last cast skipped as not votable now: not counted, so the voter is told which.
   // Hidden while the vote error shows, which already says the vote failed.
   // A loose useElection mock may omit the field, hence the fallback.
+  const checkOf = (id: string) => voterQuestions?.find((q) => q.questionId === id)
   const dropped = new Map((droppedQuestions ?? []).map((d) => [d.questionId, d.reason]))
   const droppedNotices = voteError
     ? []
     : questions.flatMap((question, index) => {
-        if (!dropped.has(question.id)) return []
+        // A stored vote left out may still turn up on chain from an earlier relay.
+        if (!dropped.has(question.id) || checkOf(question.id)?.hasVoted) return []
         const reason = dropped.get(question.id)
         const closed = reason !== undefined && CLOSED_REASONS.includes(reason)
         const key = closed ? 'errors.vote_dropped_question' : 'errors.vote_dropped_question_not_votable'
@@ -76,10 +78,12 @@ const QuestionsFormContents = ({ onInvalid }: { onInvalid?: (errors: unknown) =>
       {questions.map((question, index) => {
         // A question already voted, ineligible, signed (its stored tx is being
         // re-sent, or nothing in this tab can send it) or not open is read-only.
+        const check = checkOf(question.id)
         const notice = lockedQuestionNotice(question.id, pendingVotes, voteStatus, {
           questionStatus: question.status,
           processStatus: status,
-          voted: voterQuestions?.some((q) => q.questionId === question.id && q.hasVoted),
+          voted: check?.hasVoted,
+          check,
         })
         return notice ? (
           <QuestionsError key={index} error={t(notice)} variant='field' data-question-id={question.id} />

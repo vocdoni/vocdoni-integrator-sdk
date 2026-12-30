@@ -52,7 +52,12 @@ type Q = {
  * question's wire status. `endDate` defaults to the mock's past date: a
  * `canVote: false` reads ineligible only while the process runs.
  */
-function useTwoQuestions(anonymous = false, statuses: [string, string] = ['READY', 'READY'], endDate = mockProcess.endDate) {
+function useTwoQuestions(
+  anonymous = false,
+  statuses: [string, string] = ['READY', 'READY'],
+  endDate = mockProcess.endDate,
+  extra: Array<{ id: string; upstreamId: string }> = [],
+) {
   server.use(
     http.get('http://localhost/processes/:id', ({ params }) =>
       HttpResponse.json({
@@ -63,6 +68,7 @@ function useTwoQuestions(anonymous = false, statuses: [string, string] = ['READY
         questions: [
           { ...mockProcess.questions[0], id: 'q-0', upstreamId: UPSTREAM_A, status: statuses[0] },
           { ...mockProcess.questions[0], id: 'q-1', upstreamId: UPSTREAM_B, status: statuses[1] },
+          ...extra.map((e) => ({ ...mockProcess.questions[0], ...e, status: 'ONGOING' })),
         ],
       }),
     ),
@@ -4081,6 +4087,327 @@ describe('ElectionProvider — voter check reasons, server end, zero weight and 
     const settled = calls.count
     await act(() => sleep(100))
     expect(calls.count).toBe(settled)
+  })
+
+  /** q-0 stored signed with its connect re-send failed, and the process still reads ONGOING. */
+  async function storedSignedRelayFailed(
+    anonymous: boolean,
+    later: (txs: string[]) => object = (txs) => jobOf(txs.map(() => 'failed')),
+    extra: Array<{ id: string; upstreamId: string }> = [],
+  ) {
+    useTwoQuestions(anonymous, ['ONGOING', 'ONGOING'], FUTURE_END, extra)
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { hasSigned: true }),
+      q('q-1', UPSTREAM_B),
+      ...extra.map((e) => q(e.id, e.upstreamId)),
+    ])
+    if (anonymous) mockVerify(() => [])
+    else mockSignInfo(() => [{ questionId: 'q-0', nullifier: NULLIFIER }])
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    const records = mockSignAndRelay((txs) => (records.batches.length === 1 ? jobOf(txs.map(() => 'failed')) : later(txs)))
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.voteStatus['q-0']).toBe('failed'))
+    await waitFor(() => expect(result.current.voting).toBe(false))
+    expect(records.batches).toEqual([['cafebabe']])
+    return { result, ...records }
+  }
+
+  it.each([
+    ['a plain', false],
+    ['an anonymous', true],
+  ])('%s census: the vote() whose check first reads the end sends nothing and throws NoOpenQuestionError', async (_, anonymous) => {
+    const { result, batches, signCalls } = await storedSignedRelayFailed(anonymous)
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { hasSigned: true, canVote: false, votableNow: false, reason: 'closed' }),
+      q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'closed' }),
+    ])
+
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect((err as NoOpenQuestionError).questions.map((e) => [e.questionId, e.status])).toEqual([
+      ['q-0', 'ENDED'],
+      ['q-1', 'ENDED'],
+    ])
+    expect(batches).toHaveLength(1)
+    expect(signCalls.count).toBe(0)
+    expect(listPendingVotes(UPSTREAM_A)).toHaveLength(1)
+    await waitFor(() => expect(result.current.voting).toBe(false))
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+  })
+
+  it('a 401 without data whose re-check reads the end sends none of the stored txs and throws NoOpenQuestionError', async () => {
+    const { result, batches } = await storedSignedRelayFailed(false)
+    let closed = false
+    mockCheck(() =>
+      closed
+        ? [
+            q('q-0', UPSTREAM_A, { hasSigned: true, canVote: false, votableNow: false, reason: 'closed' }),
+            q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'closed' }),
+          ]
+        : [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)],
+    )
+    refuseWith('sign-batch', undefined, 1, { onRefuse: () => (closed = true) })
+
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect((err as NoOpenQuestionError).questions.map((e) => [e.questionId, e.status])).toEqual([
+      ['q-0', 'ENDED'],
+      ['q-1', 'ENDED'],
+    ])
+    expect(batches).toHaveLength(1)
+    expect(listPendingVotes(UPSTREAM_A)).toHaveLength(1)
+    await waitFor(() => expect(result.current.voting).toBe(false))
+  })
+
+  it('a check that reads neither end nor open after connect read the end sends nothing: the latch keeps the stored tx unsent', async () => {
+    useTwoQuestions(false, ['ONGOING', 'ONGOING'], FUTURE_END)
+    mockCheck(closedAll)
+    mockSignInfo(() => [{ questionId: 'q-0', nullifier: NULLIFIER }])
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    const { batches } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'failed')))
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+    expect(batches).toHaveLength(0)
+
+    // Neither a closed nor an open reason on any question: only the latch says the process ended.
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true, canVote: false }), q('q-1', UPSTREAM_B, { canVote: false })])
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect((err as NoOpenQuestionError).questions.find((e) => e.questionId === 'q-0')?.status).toBe('ENDED')
+    expect(batches).toHaveLength(0)
+    await waitFor(() => expect(result.current.voting).toBe(false))
+  })
+
+  it.each([
+    ['a plain', false],
+    ['an anonymous', true],
+  ])('%s census: a closing check that also reports the stored vote as cast keeps it recognised and sends nothing', async (_, anonymous) => {
+    const { result, batches } = await storedSignedRelayFailed(anonymous)
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { hasVoted: true, hasSigned: true, canVote: false, votableNow: false, reason: 'closed' }),
+      q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'closed' }),
+    ])
+
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect((err as NoOpenQuestionError).questions.map((e) => e.questionId)).toEqual(['q-1'])
+    expect(batches).toHaveLength(1)
+    await waitFor(() => expect(result.current.pendingVotes).toEqual({}))
+    expect(result.current.voterQuestions.find((v) => v.questionId === 'q-0')?.hasVoted).toBe(true)
+    expect(result.current.voteIds['q-0']).toBe(NULLIFIER)
+    // An anonymous census keeps the nullifier of a confirmed vote, without its tx.
+    expect(listPendingVotes(UPSTREAM_A).filter((e) => e.txPayload)).toEqual([])
+  })
+
+  it('a closing check that reports the stored vote as cast and q-1 not_eligible: every question is done', async () => {
+    const { result, batches } = await storedSignedRelayFailed(false)
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { hasVoted: true, hasSigned: true, canVote: false, votableNow: false, reason: 'closed' }),
+      q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'not_eligible' }),
+    ])
+
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(err.message).toBe('Every question of this process has already been voted')
+    await waitFor(() => expect(result.current.hasVoted).toBe(true))
+    expect(batches).toHaveLength(1)
+  })
+
+  it('a stored question the check reads as closed early is not re-sent: with the other one over too, vote() throws NoOpenQuestionError', async () => {
+    const { result, batches } = await storedSignedRelayFailed(false)
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { hasSigned: true, votableNow: false, reason: 'closed' }),
+      q('q-1', UPSTREAM_B, { votableNow: false, reason: 'closed' }),
+    ])
+
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect((err as NoOpenQuestionError).questions.map((e) => [e.questionId, e.status])).toEqual([
+      ['q-0', 'ENDED'],
+      ['q-1', 'ENDED'],
+    ])
+    expect(batches).toHaveLength(1)
+    expect(listPendingVotes(UPSTREAM_A)).toHaveLength(1)
+    expect(['submitting', 'confirming']).not.toContain(result.current.voteStatus['q-0'])
+    await waitFor(() => expect(result.current.voting).toBe(false))
+  })
+
+  it('only the stored question the check reads as closed early is left out: the open one is signed and relayed alone', async () => {
+    const { result, batches, signed } = await storedSignedRelayFailed(false, (txs) => jobOf(txs.map(() => 'completed')))
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true, votableNow: false, reason: 'closed' }), q('q-1', UPSTREAM_B)])
+
+    await act(async () => {
+      await result.current.vote([[0], [1]])
+    })
+    expect(signed.map((b) => b.upstreamId)).toEqual([UPSTREAM_B])
+    expect(batches).toHaveLength(2)
+    expect(batches[1]).toHaveLength(1)
+    expect(batches[1]).not.toEqual(['cafebabe'])
+    expect(listPendingVotes(UPSTREAM_A).map((e) => e.txPayload)).toEqual(['cafebabe'])
+    expect(['submitting', 'confirming']).not.toContain(result.current.voteStatus['q-0'])
+    expect(result.current.droppedQuestions).toEqual([{ questionId: 'q-0', reason: 'closed' }])
+    await waitFor(() => expect(result.current.voting).toBe(false))
+  })
+
+  it('a stored question closed early and outside `only` is reported as dropped too, whatever its ballot', async () => {
+    const { result, batches } = await storedSignedRelayFailed(false, (txs) => jobOf(txs.map(() => 'completed')))
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true, votableNow: false, reason: 'canceled' }), q('q-1', UPSTREAM_B)])
+
+    await act(async () => {
+      await result.current.vote([[], [1]], undefined, { only: ['q-1'] })
+    })
+    expect(batches[1]).toHaveLength(1)
+    expect(batches[1]).not.toEqual(['cafebabe'])
+    expect(result.current.droppedQuestions).toEqual([{ questionId: 'q-0', reason: 'canceled' }])
+  })
+
+  it('a stored question the check still reads as open is re-sent when the other one is closed early', async () => {
+    const { result, batches } = await storedSignedRelayFailed(false, (txs) => jobOf(txs.map(() => 'completed')))
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B, { votableNow: false, reason: 'closed' })])
+
+    await act(async () => {
+      await result.current.vote([[0], [1]])
+    })
+    expect(batches).toHaveLength(2)
+    expect(batches[1]).toEqual(['cafebabe'])
+    await waitFor(() => expect(result.current.voting).toBe(false))
+  })
+
+  it('a refused "closed" with a stored tx pending: a re-check that reads the end sends no stored tx and throws NoOpenQuestionError', async () => {
+    const { result, batches } = await storedSignedRelayFailed(false)
+    let closed = false
+    mockCheck(() =>
+      closed
+        ? [
+            q('q-0', UPSTREAM_A, { hasSigned: true, canVote: false, votableNow: false, reason: 'closed' }),
+            q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'closed' }),
+          ]
+        : [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)],
+    )
+    refuseWith('sign-batch', { ballots: [{ index: 0, upstreamId: UPSTREAM_B, reason: 'closed' }] }, 1, {
+      onRefuse: () => (closed = true),
+    })
+
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect((err as NoOpenQuestionError).questions.map((e) => [e.questionId, e.status])).toEqual([
+      ['q-0', 'ENDED'],
+      ['q-1', 'ENDED'],
+    ])
+    expect(batches).toHaveLength(1)
+    await waitFor(() => expect(result.current.voting).toBe(false))
+  })
+
+  it('a refused "canceled" with a stored tx pending: a re-check that reads the cancel sends no stored tx', async () => {
+    const { result, batches } = await storedSignedRelayFailed(false)
+    let over = {}
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true, ...over }), q('q-1', UPSTREAM_B, over)])
+    refuseWith('sign-batch', { ballots: [{ index: 0, upstreamId: UPSTREAM_B, reason: 'canceled' }] }, 1, {
+      onRefuse: () => (over = { votableNow: false, reason: 'canceled' }),
+    })
+
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect((err as NoOpenQuestionError).questions.map((e) => [e.questionId, e.status])).toEqual([
+      ['q-0', 'CANCELED'],
+      ['q-1', 'CANCELED'],
+    ])
+    expect(batches).toHaveLength(1)
+  })
+
+  it.each([false, true])('connect re-sends only the stored vote whose question is still open (anonymous: %s)', async (anonymous) => {
+    const OTHER = '5b'.repeat(32)
+    useTwoQuestions(anonymous, ['ONGOING', 'ONGOING'], FUTURE_END)
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { hasSigned: true, votableNow: false, reason: 'closed' }),
+      q('q-1', UPSTREAM_B, { hasSigned: true }),
+    ])
+    if (anonymous) mockVerify(() => [])
+    else
+      mockSignInfo(() => [
+        { questionId: 'q-0', nullifier: NULLIFIER },
+        { questionId: 'q-1', nullifier: OTHER },
+      ])
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    savePendingVote(UPSTREAM_B, { owner: OWNER, nullifier: '0x' + OTHER, txPayload: 'deadbeef', savedAt: 1 })
+    const { batches } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'completed')))
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.voteStatus).toEqual({ 'q-1': 'confirmed' }))
+    expect(batches).toEqual([['deadbeef']])
+    expect(result.current.pendingVotes).toEqual({ 'q-0': true })
+    expect(listPendingVotes(UPSTREAM_A).map((e) => e.txPayload)).toEqual(['cafebabe'])
+  })
+
+  it('a refused "closed" with a stored tx pending: a re-check that still reads the stored question open re-sends it', async () => {
+    const { result, batches } = await storedSignedRelayFailed(false, (txs) => jobOf(txs.map(() => 'completed')))
+    let closed = false
+    mockCheck(() =>
+      closed
+        ? [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B, { votableNow: false, reason: 'closed' })]
+        : [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)],
+    )
+    refuseWith('sign-batch', { ballots: [{ index: 0, upstreamId: UPSTREAM_B, reason: 'closed' }] }, 1, {
+      onRefuse: () => (closed = true),
+    })
+
+    await act(async () => {
+      await result.current.vote([[0], [1]])
+    })
+    expect(batches).toHaveLength(2)
+    expect(batches[1]).toEqual(['cafebabe'])
+    await waitFor(() => expect(result.current.voting).toBe(false))
+  })
+
+  it('a refused "closed" with a stored tx pending: when the re-check fails, the original 401 is thrown and nothing is re-sent', async () => {
+    const { result, batches } = await storedSignedRelayFailed(false)
+    let closed = false
+    mockCheck(
+      () => [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)],
+      () => closed,
+    )
+    refuseWith('sign-batch', { ballots: [{ index: 0, upstreamId: UPSTREAM_B, reason: 'closed' }] }, 1, {
+      onRefuse: () => (closed = true),
+    })
+
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(VocdoniApiError)
+    expect((err as VocdoniApiError).status).toBe(401)
+    expect(batches).toHaveLength(1)
+    await waitFor(() => expect(result.current.voting).toBe(false))
+  })
+
+  it('a refused "closed" whose re-check also closes a question left to sign: that one is not stuck at signing', async () => {
+    const UPSTREAM_C = 'cc'.repeat(32)
+    const { result, batches, signCalls } = await storedSignedRelayFailed(false, (txs) => jobOf(txs.map(() => 'completed')), [
+      { id: 'q-2', upstreamId: UPSTREAM_C },
+    ])
+    let closed = false
+    const over = () => (closed ? { votableNow: false, reason: 'closed' } : {})
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { hasSigned: true }),
+      q('q-1', UPSTREAM_B, over()),
+      q('q-2', UPSTREAM_C, over()),
+    ])
+    refuseWith('sign-batch', { ballots: [{ index: 0, upstreamId: UPSTREAM_B, reason: 'closed' }] }, 1, {
+      onRefuse: () => (closed = true),
+    })
+
+    await act(async () => {
+      await result.current.vote([[0], [1], [1]])
+    })
+    expect(signCalls.count).toBe(0)
+    expect(batches).toEqual([['cafebabe'], ['cafebabe']])
+    expect(result.current.voteStatus).toEqual({ 'q-0': 'confirmed' })
+    expect(result.current.droppedQuestions).toEqual([
+      { questionId: 'q-1', reason: 'closed' },
+      { questionId: 'q-2', reason: 'closed' },
+    ])
   })
 
   it('re-identifying on an auth-only census starts from no voter state: a 401 check after a zero-weight one reads not loaded', async () => {

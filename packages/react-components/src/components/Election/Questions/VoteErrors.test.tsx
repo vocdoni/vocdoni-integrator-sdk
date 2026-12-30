@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
   confirmed: null as ReactElement | null,
   pendingVotes: {} as Record<string, true>,
   voteStatus: {} as Record<string, string>,
-  voterQuestions: [] as Array<{ questionId: string; hasVoted: boolean }>,
+  voterQuestions: [] as Array<{ questionId: string; hasVoted: boolean; votableNow?: boolean; reason?: string }>,
   droppedQuestions: [] as Array<{ questionId: string; reason?: string }>,
   status: 'ONGOING',
 }))
@@ -527,6 +527,27 @@ describe('an answer the last vote did not count (not votable now)', () => {
     expect(notice).toHaveAttribute('data-variant', 'form')
     expect(notice).toHaveAttribute('data-question-id', state.election.questions[1].id)
     expect(screen.queryByText(/question 1 was not counted/)).toBeNull()
+  })
+
+  it('does not say a stored vote is being sent again when the check reads its question as over', () => {
+    state.election = makeProcess({ questions: twoQuestions })
+    const [stored, dropped] = state.election.questions
+    state.pendingVotes = { [stored.id]: true, [dropped.id]: true }
+    state.voterQuestions = [{ questionId: dropped.id, hasVoted: false, votableNow: false, reason: 'closed' }]
+    renderWithComponents(<ElectionQuestions />)
+
+    const resending = screen.getAllByText('Your vote for this question is being sent again.')
+    expect(resending.map((n) => n.getAttribute('data-question-id'))).toEqual([stored.id])
+    expect(screen.getByText('This question is not open for voting right now.')).toHaveAttribute('data-question-id', dropped.id)
+  })
+
+  it('shows no dropped notice for a stored vote that is on chain after all', () => {
+    state.election = makeProcess({ questions: twoQuestions })
+    const { id } = state.election.questions[1]
+    state.droppedQuestions = [{ questionId: id, reason: 'closed' }]
+    state.voterQuestions = [{ questionId: id, hasVoted: true, votableNow: false, reason: 'closed' }]
+    renderWithComponents(<ElectionQuestions />)
+    expect(screen.queryByText(/was not counted/)).toBeNull()
   })
 
   it('lists every dropped question in question order', () => {
