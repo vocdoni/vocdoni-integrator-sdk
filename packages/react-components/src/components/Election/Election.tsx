@@ -20,7 +20,8 @@ const ElectionBody = () => {
   const { error, election } = useElection()
   const { HR } = useComponents()
 
-  if (error) {
+  // A failed background read must not unmount the form: it holds the answers in progress.
+  if (error && !election) {
     return <p>{error.message}</p>
   }
 

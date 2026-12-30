@@ -145,7 +145,8 @@ const {
                  //   chainId; null when neither resolves (an unknown chain)
   results,       // VotingProcessResultsResponse | null — per-question results
   loading,       // boolean
-  error,         // Error | null
+  error,         // Error | null — also set when a background refetch fails while `election` stays
+                 //   loaded: replace the form only on `error && !election`, or the answers are lost
   // voter auth session (also available standalone via useElectionAuth())
   authToken,     // string | null — verified CSP token; null until authenticated
   connected,     // boolean — true once the voter holds a verified authToken
