@@ -166,6 +166,7 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
     voterQuestions,
     authToken,
     challengePending,
+    voterChanges,
   } = useElection()
   const t = useReactComponentsLocalize()
   const ballotKey = useMemo(() => (election ? ballotSignature(election) : undefined), [election])
@@ -174,7 +175,10 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
   // The questions the shown vote error is about, until the provider confirms them all.
   const pendingVote = useRef<{ questionIds: string[]; code: VoteErrorCode } | undefined>(undefined)
   // The session the form's values were typed under, and how many sessions have ended since the mount.
-  const formVoter = useRef<{ token?: string | null; pending: boolean; ended: number }>({ pending: false, ended: 0 })
+  const formVoter = useRef<{ token?: string | null; pending: boolean; voterChanges?: number; ended: number }>({
+    pending: false,
+    ended: 0,
+  })
   // The ended count as of this render: a submit validated under an earlier session casts nothing.
   const [session, setSession] = useState(0)
   // The provider's latest state: a cancel must see the prompt open now, not the one of an old render.
@@ -394,14 +398,16 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
     const previous = formVoter.current
     const tokenEnded = !!previous.token && previous.token !== authToken
     const challengeEnded = previous.pending && !challengePending && !authToken
-    formVoter.current = { ...previous, token: authToken, pending: !!challengePending }
-    if (!tokenEnded && !challengeEnded) return
+    const voterChanged =
+      voterChanges !== undefined && previous.voterChanges !== undefined && voterChanges !== previous.voterChanges
+    formVoter.current = { ...previous, token: authToken, pending: !!challengePending, voterChanges }
+    if (!tokenEnded && !challengeEnded && !voterChanged) return
     endSession()
     if (formBallot.current === undefined) return
     // Without its key the ballot reads as replaced, now or when the election is back.
     formBallot.current = { id: formBallot.current.id }
     syncBallot()
-  }, [authToken, challengePending])
+  }, [authToken, challengePending, voterChanges])
 
   useBallotEffect(() => {
     if (formBallot.current !== undefined) syncBallot()

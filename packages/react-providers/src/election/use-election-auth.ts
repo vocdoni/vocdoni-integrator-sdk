@@ -64,6 +64,11 @@ export interface ElectionAuthContextValue {
    * False again once connected, and after {@link clear}.
    */
   challengePending: boolean
+  /**
+   * Counts the identifications of another voter over a session, pending or connected. The same
+   * `voterRef` or {@link auth0} data leaves it; without either (no Web Crypto), every repeat counts.
+   */
+  voterChanges: number
   /** Census weight (decoded), populated after auth/check. */
   weight: number | null
   /**
@@ -157,6 +162,9 @@ export function useVoterSession(
   const [pendingToken, setPendingToken] = useState<string | null>(null)
   const [authToken, setAuthToken] = useState<string | null>(null)
   const [weight, setWeight] = useState<number | null>(null)
+  const [voterChanges, setVoterChanges] = useState(0)
+  // The last identified owner. Undefined means no session yet: that is not a null owner.
+  const identified = useRef<{ owner: string | null } | undefined>(undefined)
   // The process the auth callbacks below belong to. A request that settles after a process change is for the previous one.
   const currentId = useRef(id)
   useEffect(() => {
@@ -179,6 +187,12 @@ export function useVoterSession(
       if (!res.authToken) throw new Error('Process auth step 0 did not return a token')
       const owner = res.voterRef ?? (await ownerHash(participant))
       if (currentId.current !== id) return {}
+      // An unknown owner counts as another voter: the same person is the same non-null hash.
+      const previous = identified.current
+      identified.current = { owner }
+      if (previous !== undefined && (previous.owner === null || owner === null || previous.owner !== owner)) {
+        setVoterChanges((count) => count + 1)
+      }
       // A new identification replaces the session: drop the previous voter's
       // token first, so no render (and no ElectionProvider check or re-send)
       // sees the new owner paired with the old voter's token. The session stays
@@ -294,6 +308,7 @@ export function useVoterSession(
   )
 
   const clear = useCallback(() => {
+    identified.current = undefined
     setOwner(null)
     setPendingToken(null)
     setAuthToken(null)
@@ -306,6 +321,7 @@ export function useVoterSession(
       authToken,
       connected: !!authToken,
       challengePending: !!pendingToken && !authToken,
+      voterChanges,
       weight,
       auth0,
       auth1,
@@ -315,7 +331,7 @@ export function useVoterSession(
       signBatch,
       clear,
     }),
-    [owner, authToken, pendingToken, weight, auth0, auth1, resend, check, sign, signBatch, clear],
+    [owner, authToken, pendingToken, weight, voterChanges, auth0, auth1, resend, check, sign, signBatch, clear],
   )
 }
 

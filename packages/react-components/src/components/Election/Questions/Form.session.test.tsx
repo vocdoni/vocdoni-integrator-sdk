@@ -57,7 +57,7 @@ beforeEach(() => {
   server.use(
     http.post('http://localhost/processes/:processId/auth/0', async ({ request }) => {
       const { memberNumber } = (await request.json()) as { memberNumber: string }
-      return HttpResponse.json({ authToken: `step0-${memberNumber}` })
+      return HttpResponse.json({ authToken: `step0-${memberNumber}`, voterRef: `ref-${memberNumber}` })
     }),
   )
 })
@@ -426,5 +426,57 @@ describe('a submit that is still validating when the voter leaves', () => {
     await settle()
 
     expect(await screen.findByRole('dialog')).toBeTruthy()
+  })
+})
+
+// Another voter identifying over a pending code, as the app's identify form does.
+describe('another voter identifying over a pending 2FA code', () => {
+  it('empties the form before the code is entered, and still after it', async () => {
+    const { result } = await mount()
+    await identify(result, '5')
+    answer(result)
+
+    await identify(result, '7')
+    expectEmpty(result)
+
+    await act(async () => {
+      await result.current.election.auth1(['123456'])
+    })
+    await waitFor(() => expect(result.current.election.authToken).toBe('confirmed-step0-7'))
+    expectEmpty(result)
+  })
+
+  it('keeps the answers when the same member identifies again, and after the code', async () => {
+    const { result } = await mount()
+    await identify(result, '5')
+    answer(result)
+
+    await identify(result, '5')
+    expectKept(result)
+
+    await act(async () => {
+      await result.current.election.auth1(['123456'])
+    })
+    await waitFor(() => expect(result.current.election.authToken).toBe('confirmed-step0-5'))
+    expectKept(result)
+  })
+
+  it('does not confirm a submit still validating when the other voter identifies', async () => {
+    let signed = 0
+    server.use(
+      http.post('http://localhost/processes/:processId/sign-batch', () => {
+        signed += 1
+        return HttpResponse.json({ signatures: [] })
+      }),
+    )
+    const { result } = await mount()
+    await identify(result, '5')
+    const settle = validatingSubmit(result)
+
+    await identify(result, '7')
+    await settle()
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(signed).toBe(0)
   })
 })

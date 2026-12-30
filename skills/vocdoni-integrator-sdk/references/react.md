@@ -150,6 +150,7 @@ const {
   authToken,     // string | null — verified CSP token; null until authenticated
   connected,     // boolean — true once the voter holds a verified authToken
   challengePending, // boolean — true after a 2FA auth0() until auth1() confirms it (or clear() drops it)
+  voterChanges,  // number — counts auth0() calls over a session with another `voterRef` or other data
   weight,        // number | null — census weight (decoded from hex)
   auth0,         // (participant: AuthRequest) => Promise<void>
   auth1,         // (solution: string | string[]) => Promise<void> — confirm 2FA OTP
@@ -294,7 +295,7 @@ await auth1('123456')
 // connected === true
 ```
 
-`useElectionAuth()` returns just the session slice (`authToken`, `connected`, `challengePending`, `weight`, `auth0`, `auth1`, `resend`, `check`, `sign`, `signBatch`, `clear`) from its own context — auth-only widgets (identify forms, OTP inputs, logout buttons) using it don't re-render when election data or results update. Its `clear()` is equivalent to `clearVoter()`: clearing the session also resets the vote state.
+`useElectionAuth()` returns just the session slice (`authToken`, `connected`, `challengePending`, `voterChanges`, `weight`, `auth0`, `auth1`, `resend`, `check`, `sign`, `signBatch`, `clear`) from its own context — auth-only widgets (identify forms, OTP inputs, logout buttons) using it don't re-render when election data or results update. Its `clear()` is equivalent to `clearVoter()`: clearing the session also resets the vote state.
 
 `vote(encodedBallots, memos?)` takes one pre-encoded `number[]` per question (plus optional per-question memo strings — free-text notes like an open "Other" answer, max 256 UTF-8 bytes each, validated pre-flight; ⚠️ memos ride the envelope in cleartext even for secret questions), casts a separate Vochain vote for each, and returns the first nullifier cast by the call. In `react-components`, registering reserved `memo.{index}` fields (`memo.0`, `memo.1`, …) in the questions form collects memos automatically.
 
@@ -631,12 +632,14 @@ encryption keys keeps them. If the ballot changes while the confirmation is open
 process itself changed). The session ends when `authToken` goes away or is replaced (`clearVoter()`,
 `useElectionAuth().clear()`, a new `auth0` over a live session), also for the same voter signing in
 again: the form cannot tell who holds the new token. `clear()` while a 2FA code is pending ends it
-too; the built-in Start over does not call it, so it keeps the answers. A confirmation open at that
-moment is closed and `vote` resolves `false` with nothing cast and no error. A form that unmounts
-with its confirmation open closes it the same way. Answers picked with no session are kept through
-the first login. An expired token changes nothing until the app clears the session. The reset does
-not reach a custom slot's local state, and a mounted uncontrolled input registered under another
-name keeps its text: clear those in the app.
+too. Another person identifying with `auth0()`, over a pending code or a live session, ends it as
+well. Over a pending code, the same `voterRef` or the same `auth0()` data keeps the answers; other
+data, or no `voterRef` and no Web Crypto, counts as another person (see `voterChanges`). The built-in Start over does not call `clear()`, so it keeps the answers until another
+person identifies. A confirmation open at that moment is closed and `vote` resolves `false` with
+nothing cast and no error. A form that unmounts with its confirmation open closes it the same way.
+Answers picked with no session are kept through the first login. An expired token changes nothing
+until the app clears the session. The reset does not reach a custom slot's local state, and a
+mounted uncontrolled input registered under another name keeps its text: clear those in the app.
 
 **Casting a subset from the form.** `useQuestionsForm().vote(values, { only })` treats the
 questions outside `only` like locked ones: no unsupported check, left out of the
