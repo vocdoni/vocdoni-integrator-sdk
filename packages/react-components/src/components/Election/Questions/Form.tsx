@@ -1,4 +1,4 @@
-import type { VotingProcessQuestion, VotingProcessResponse } from '@vocdoni/api-types'
+import type { ProcessQuestionStatus, VotingProcessQuestion, VotingProcessResponse } from '@vocdoni/api-types'
 import { encodeQuestionSelections, hasUncastableChoices, tryInferQuestionBallotType } from '@vocdoni/ballot'
 import {
   BaseSyntheticEvent,
@@ -92,6 +92,15 @@ const ballotSignature = (election: VotingProcessResponse): string =>
     }
   )
 
+/** Recorded on chain: this session's status says so, or a later read of the voter's questions does. */
+const isRecorded = (
+  questionId: string,
+  voteStatus: Record<string, string> | undefined,
+  voterQuestions: ProcessQuestionStatus[] | undefined
+) =>
+  voteStatus?.[questionId] === 'confirmed' ||
+  voterQuestions?.some((q) => q.questionId === questionId && q.hasVoted) === true
+
 /** The `root.vote` error of a ballot that changed under the voter during the confirmation. */
 const ballotChangedError = (t: VoteErrorTranslate): VoteFormError => ({
   type: 'vote',
@@ -176,16 +185,21 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
     // A locked question renders no fields; the provider ignores its ballot
     // (a pending one re-sends its stored tx, the others are never signed).
     // A question outside `only` is not cast either, so it is handled the same way.
-    const locked = election.questions.flatMap((question, index) =>
-      (only !== undefined && !only.includes(question.id)) ||
+    const notices = election.questions.map((question) =>
       lockedQuestionNotice(question.id, pendingVotes, voteStatus, {
         questionStatus: question.status,
         processStatus: status,
-        voted: voterQuestions?.some((q) => q.questionId === question.id && q.hasVoted),
+        voted: isRecorded(question.id, voteStatus, voterQuestions),
       })
-        ? [index]
-        : []
     )
+    const locked = election.questions.flatMap((question, index) =>
+      (only !== undefined && !only.includes(question.id)) || notices[index] ? [index] : []
+    )
+    // The questions this cast sends: in `only` (or all), and not locked or locked only by a pending re-send.
+    const sent = election.questions.flatMap((question, index) => {
+      const inScope = only === undefined || only.includes(question.id)
+      return inScope && (!locked.includes(index) || notices[index] === 'vote.pending_resend') ? [question.id] : []
+    })
 
     // A question with no derivable ballot type has no encoding, so no ballot including it
     // can be built. The default field (UnsupportedQuestion) already fails validation, so
@@ -296,10 +310,7 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
       if (formBallot.current?.id !== election.id) return false
       fmethods.setError('root.vote', formError)
       // The provider may complete these questions by itself, which would leave the error stale.
-      const covered = only ?? election.questions.map((q) => q.id)
-      const questionIds = formError.failed.length
-        ? formError.failed.map((f) => f.questionId)
-        : covered.filter((id) => voteStatus?.[id] !== 'confirmed')
+      const questionIds = formError.failed.length ? formError.failed.map((f) => f.questionId) : sent
       pendingVote.current = questionIds.length ? { questionIds, code: formError.code } : undefined
       return false
     }
@@ -309,7 +320,7 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
   useEffect(() => {
     const pending = pendingVote.current
     if (!pending || pending.code === 'already_voted') return
-    if (!pending.questionIds.every((id) => voteStatus?.[id] === 'confirmed')) return
+    if (!pending.questionIds.every((id) => isRecorded(id, voteStatus, voterQuestions))) return
     pendingVote.current = undefined
     fmethods.clearErrors('root.vote')
   })

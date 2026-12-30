@@ -15,6 +15,8 @@ const state = vi.hoisted(() => ({
   gate: null as Promise<void> | null,
   voteStatus: undefined as Record<string, string> | undefined,
   status: 'ONGOING' as string,
+  voterQuestions: undefined as Array<{ questionId: string; hasVoted: boolean }> | undefined,
+  pendingVotes: undefined as Record<string, true> | undefined,
 }))
 vi.mock('@vocdoni/react-providers', () => ({
   useElection: () => ({
@@ -22,6 +24,8 @@ vi.mock('@vocdoni/react-providers', () => ({
     status: state.status,
     vote: state.vote,
     voteStatus: state.voteStatus,
+    voterQuestions: state.voterQuestions,
+    pendingVotes: state.pendingVotes,
   }),
 }))
 vi.mock('../../../confirm/useConfirm', () => ({
@@ -60,6 +64,8 @@ function setup(election: ReturnType<typeof makeProcess> | null, confirmResult = 
   state.confirmed = null
   state.gate = null
   state.voteStatus = undefined
+  state.voterQuestions = undefined
+  state.pendingVotes = undefined
   return renderHook(useQuestionsForm, { wrapper })
 }
 
@@ -778,6 +784,76 @@ describe('a background read while the voter answers', () => {
       state.voteStatus = { 'q-0': 'confirmed', 'q-1': 'confirmed' }
       hook.rerender()
       expect(hook.result.current.fmethods.getFieldState('root.vote').error).toMatchObject({ code: 'already_voted' })
+    })
+
+    // Sets the provider's state, then rerenders so the next vote() sees it.
+    const withState = (hook: ReturnType<typeof setup>, next: Partial<Pick<typeof state, 'voteStatus' | 'voterQuestions' | 'pendingVotes'>>) => {
+      Object.assign(state, next)
+      hook.rerender()
+    }
+    const castVote = (hook: ReturnType<typeof setup>, values: Record<string, string>, options?: { only: string[] }) =>
+      act(() => hook.result.current.vote(values, options))
+    const errorOf = (hook: ReturnType<typeof setup>) => hook.result.current.fmethods.getFieldState('root.vote').error
+
+    it('clears the error once a later read records the question the outcome was unknown for', async () => {
+      const hook = setup(makeProcess({ questions: twoQuestions }))
+      state.vote.mockRejectedValue(new Error('could not confirm the vote on chain yet'))
+      await castVote(hook, { '0': '1' }, { only: ['q-0'] })
+      expect(errorOf(hook)).toMatchObject({ code: 'outcome_unknown' })
+
+      withState(hook, { voteStatus: { 'q-0': 'failed' }, voterQuestions: [{ questionId: 'q-0', hasVoted: true }] })
+      expect(errorOf(hook)).toBeUndefined()
+    })
+
+    it('clears the error once the open question is confirmed, when the other one is ENDED', async () => {
+      const election = mapQuestion(makeProcess({ questions: twoQuestions }), 1, (q) => ({ ...q, status: 'ENDED' }))
+      const hook = setup(election)
+      state.vote.mockRejectedValue(new Error('relay refused'))
+      await castVote(hook, { '0': '1', '1': '0' })
+      expect(errorOf(hook)).toBeDefined()
+
+      withState(hook, { voteStatus: { 'q-0': 'confirmed' } })
+      expect(errorOf(hook)).toBeUndefined()
+    })
+
+    it('clears the error once the open question is confirmed, when the other one is ineligible', async () => {
+      const hook = setup(makeProcess({ questions: twoQuestions }))
+      withState(hook, { voteStatus: { 'q-1': 'ineligible' } })
+      state.vote.mockRejectedValue(new Error('relay refused'))
+      await castVote(hook, { '0': '1', '1': '0' })
+      expect(errorOf(hook)).toBeDefined()
+
+      withState(hook, { voteStatus: { 'q-0': 'confirmed', 'q-1': 'ineligible' } })
+      expect(errorOf(hook)).toBeUndefined()
+    })
+
+    it('clears the error once the provider confirms the pending re-sends it failed on', async () => {
+      const hook = setup(makeProcess({ questions: twoQuestions }))
+      withState(hook, { pendingVotes: { 'q-0': true, 'q-1': true } })
+      state.vote.mockRejectedValue(new Error('relay refused'))
+      await castVote(hook, { '0': '1', '1': '0' })
+      expect(errorOf(hook)).toBeDefined()
+
+      withState(hook, { voteStatus: { 'q-0': 'confirmed', 'q-1': 'confirmed' } })
+      expect(errorOf(hook)).toBeUndefined()
+    })
+
+    it('keeps the error while one of the two open questions it sent is not recorded', async () => {
+      const hook = setup(makeProcess({ questions: twoQuestions }))
+      state.vote.mockRejectedValue(new Error('relay refused'))
+      await castVote(hook, { '0': '1', '1': '0' })
+
+      withState(hook, { voteStatus: { 'q-0': 'confirmed' } })
+      expect(errorOf(hook)).toBeDefined()
+    })
+
+    it('keeps an already-voted error even when every question is recorded', async () => {
+      const hook = setup(makeProcess({ questions: twoQuestions }))
+      state.vote.mockRejectedValue(alreadyVoted())
+      await castVote(hook, { '0': '1', '1': '0' })
+
+      withState(hook, { voterQuestions: [{ questionId: 'q-0', hasVoted: true }, { questionId: 'q-1', hasVoted: true }] })
+      expect(errorOf(hook)).toMatchObject({ code: 'already_voted' })
     })
   })
 })
