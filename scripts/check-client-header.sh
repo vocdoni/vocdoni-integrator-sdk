@@ -5,9 +5,11 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# --retry-max-time also gives up on a long Retry-After, which would hold the release job.
+RETRY=(--retry 3 --retry-all-errors --retry-max-time 60)
 version=$(node -p 'require("./packages/api-client/package.json").version')
 
-status=$(curl -sS -o /dev/null -w '%{http_code}' --retry 3 --max-time 20 \
+status=$(curl -sS -o /dev/null -w '%{http_code}' "${RETRY[@]}" --max-time 20 \
   "https://registry.npmjs.org/@vocdoni%2fapi-client/$version") || status=000
 case $status in
   200)
@@ -25,7 +27,7 @@ failed=0
 # LTS and TRY answer on a vocdoni.io and a vocdoni.net name, each with its own edge rules.
 for host in api.vocdoni.io saas-api-lts.vocdoni.net api-try.vocdoni.io saas-api-try.vocdoni.net saas-api-stg.vocdoni.net; do
   url="https://$host/info"
-  answer=$(curl -sS -o /dev/null --retry 3 --max-time 20 -X OPTIONS "$url" \
+  answer=$(curl -sS -o /dev/null "${RETRY[@]}" --max-time 20 -X OPTIONS "$url" \
     -w '%{http_code}|%header{access-control-allow-origin}|%header{access-control-allow-headers}' \
     -H 'Origin: https://example.com' \
     -H 'Access-Control-Request-Method: GET' \
