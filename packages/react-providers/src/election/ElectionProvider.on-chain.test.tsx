@@ -4302,6 +4302,48 @@ describe('ElectionProvider — voter check reasons, server end, zero weight and 
     await waitFor(() => expect(result.current.voting).toBe(false))
   })
 
+  it('a refused "canceled" with a stored tx pending: a re-check that reads the cancel sends no stored tx', async () => {
+    const { result, batches } = await storedSignedRelayFailed(false)
+    let over = {}
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true, ...over }), q('q-1', UPSTREAM_B, over)])
+    refuseWith('sign-batch', { ballots: [{ index: 0, upstreamId: UPSTREAM_B, reason: 'canceled' }] }, 1, {
+      onRefuse: () => (over = { votableNow: false, reason: 'canceled' }),
+    })
+
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect((err as NoOpenQuestionError).questions.map((e) => [e.questionId, e.status])).toEqual([
+      ['q-0', 'CANCELED'],
+      ['q-1', 'CANCELED'],
+    ])
+    expect(batches).toHaveLength(1)
+  })
+
+  it.each([false, true])('connect re-sends only the stored vote whose question is still open (anonymous: %s)', async (anonymous) => {
+    const OTHER = '5b'.repeat(32)
+    useTwoQuestions(anonymous, ['ONGOING', 'ONGOING'], FUTURE_END)
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { hasSigned: true, votableNow: false, reason: 'closed' }),
+      q('q-1', UPSTREAM_B, { hasSigned: true }),
+    ])
+    if (anonymous) mockVerify(() => [])
+    else
+      mockSignInfo(() => [
+        { questionId: 'q-0', nullifier: NULLIFIER },
+        { questionId: 'q-1', nullifier: OTHER },
+      ])
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    savePendingVote(UPSTREAM_B, { owner: OWNER, nullifier: '0x' + OTHER, txPayload: 'deadbeef', savedAt: 1 })
+    const { batches } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'completed')))
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.voteStatus).toEqual({ 'q-1': 'confirmed' }))
+    expect(batches).toEqual([['deadbeef']])
+    expect(result.current.pendingVotes).toEqual({ 'q-0': true })
+    expect(listPendingVotes(UPSTREAM_A).map((e) => e.txPayload)).toEqual(['cafebabe'])
+  })
+
   it('a refused "closed" with a stored tx pending: a re-check that still reads the stored question open re-sends it', async () => {
     const { result, batches } = await storedSignedRelayFailed(false, (txs) => jobOf(txs.map(() => 'completed')))
     let closed = false

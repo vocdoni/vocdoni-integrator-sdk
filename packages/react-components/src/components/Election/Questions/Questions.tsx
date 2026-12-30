@@ -52,11 +52,17 @@ const QuestionsFormContents = ({ onInvalid }: { onInvalid?: (errors: unknown) =>
   // Answers the last cast skipped as not votable now: not counted, so the voter is told which.
   // Hidden while the vote error shows, which already says the vote failed.
   // A loose useElection mock may omit the field, hence the fallback.
+  const checkOf = (id: string) => voterQuestions?.find((q) => q.questionId === id)
+  const isOver = (id: string) => {
+    const check = checkOf(id)
+    return check?.votableNow === false && check.reason !== undefined && CLOSED_REASONS.includes(check.reason)
+  }
   const dropped = new Map((droppedQuestions ?? []).map((d) => [d.questionId, d.reason]))
   const droppedNotices = voteError
     ? []
     : questions.flatMap((question, index) => {
-        if (!dropped.has(question.id)) return []
+        // A stored vote left out may still turn up on chain from an earlier relay.
+        if (!dropped.has(question.id) || checkOf(question.id)?.hasVoted) return []
         const reason = dropped.get(question.id)
         const closed = reason !== undefined && CLOSED_REASONS.includes(reason)
         const key = closed ? 'errors.vote_dropped_question' : 'errors.vote_dropped_question_not_votable'
@@ -79,11 +85,10 @@ const QuestionsFormContents = ({ onInvalid }: { onInvalid?: (errors: unknown) =>
         const locked = lockedQuestionNotice(question.id, pendingVotes, voteStatus, {
           questionStatus: question.status,
           processStatus: status,
-          voted: voterQuestions?.some((q) => q.questionId === question.id && q.hasVoted),
+          voted: checkOf(question.id)?.hasVoted,
         })
-        // The last cast left its stored vote out, so it is not being sent again.
-        const notice =
-          locked === 'vote.pending_resend' && dropped.has(question.id) ? 'vote.disabled.question_not_open' : locked
+        // A stored vote is never re-sent to a question the voter check reads as over.
+        const notice = locked === 'vote.pending_resend' && isOver(question.id) ? 'vote.disabled.question_not_open' : locked
         return notice ? (
           <QuestionsError key={index} error={t(notice)} variant='field' data-question-id={question.id} />
         ) : (

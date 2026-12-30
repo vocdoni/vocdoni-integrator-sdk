@@ -633,6 +633,18 @@ const NOT_VOTABLE_STATUS = new Map<string, QuestionStatus>([
   ['not_published', 'UPCOMING'],
 ])
 
+/** A reason for a question that never opens again. */
+const isOverReason = (reason: string | undefined) => reason === 'closed' || reason === 'canceled'
+
+/**
+ * The reason a question was ended early, while the process may still run. Read from
+ * `checked`, since `notVotable` has no entry for a stored question.
+ */
+const earlyEndOf = (state: VoterState, questionId: string) => {
+  const q = state.checked.questions.find((c) => c.questionId === questionId)
+  return q?.votableNow === false && isOverReason(q.reason) ? q.reason : undefined
+}
+
 /** The NoOpenQuestionError for `questions`, the ones still waiting in `state`. */
 const noOpenQuestionError = (questions: Question[], state: VoterState, beforeStart: boolean) =>
   new NoOpenQuestionError(
@@ -1120,10 +1132,10 @@ export function ElectionProvider({
     [],
   )
 
-  /** The stored txs of the open pending questions, in question order. */
+  /** The stored txs of the open pending questions, in question order. One the check reads as over is left out. */
   const pendingItems = (vs: VoterState, processOpen = status === 'ONGOING'): RelayItem[] =>
     (election?.questions ?? []).flatMap((question, i) =>
-      vs.states[question.id] === 'pending' && processOpen && question.status === 'ONGOING'
+      vs.states[question.id] === 'pending' && processOpen && question.status === 'ONGOING' && !earlyEndOf(vs, question.id)
         ? [{ question, i, txPayload: vs.own[question.id].txPayload!, nullifier: vs.own[question.id].nullifier }]
         : [],
     )
@@ -1305,15 +1317,8 @@ export function ElectionProvider({
         !state.notVotable[question.id] &&
         inSet(question) &&
         !endedIn(state)
-      // Set when the organizer ended this question early: the process may still run. Read from
-      // `checked`, since `notVotable` has no entry for a stored question.
-      const earlyEndOf = (state: VoterState, questionId: string) => {
-        const check = state.checked.questions.find((q) => q.questionId === questionId)
-        return check?.votableNow === false && (check.reason === 'closed' || check.reason === 'canceled') ? check.reason : undefined
-      }
-      // A process the server ended takes no stored tx either, and neither does a question it closed early.
-      const reusable = (state: VoterState) =>
-        endedIn(state) ? [] : pendingItems(state).filter(({ question }) => earlyEndOf(state, question.id) === undefined)
+      // A process the server ended takes no stored tx either.
+      const reusable = (state: VoterState) => (endedIn(state) ? [] : pendingItems(state))
       // The stored txs a re-check no longer re-sends: their 'submitting' status is reset.
       const unsentOf = (before: RelayItem[], after: RelayItem[]) =>
         before.filter((r) => !after.some((a) => a.question.id === r.question.id))
@@ -1482,9 +1487,9 @@ export function ElectionProvider({
             let rest = open.filter(({ question }) => !refused.has(question.id))
             const refusedNotVotable = Object.fromEntries([...refused].map(([id, reason]) => [id, { reason }]))
             let unsent: RelayItem[] = []
-            // A refused 'closed' may be a stored question's: the refusal names only the ballots signed, so
+            // The end refused here may be a stored question's: the refusal names only the ballots signed, so
             // one fresh check says whether a stored tx still goes out. Its failure keeps the 401.
-            if (reused.length > 0 && [...refused.values()].includes('closed')) {
+            if (reused.length > 0 && [...refused.values()].some(isOverReason)) {
               let next: VoterState
               try {
                 next = await resolveVoterState(client, election, await session.check(), session.owner, session.authToken!)

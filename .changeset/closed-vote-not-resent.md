@@ -3,4 +3,4 @@
 '@vocdoni/react-components': patch
 ---
 
-`vote()` no longer re-sends a stored vote once the process has ended: when its own voter check reads the end first, or a sign refusal of `closed` comes with a stored vote and a fresh check reads it as ended, it throws `NoOpenQuestionError` with the questions `ENDED`. A stored question the check reads as closed or canceled early is left out on its own and listed in `droppedQuestions`, while the others go on; the questions form no longer says that vote is being sent again (#220).
+`vote()` no longer re-sends a stored vote once its voter check, or a fresh check after a sign refusal of `closed` or `canceled`, reads that the process has ended: it throws `NoOpenQuestionError` with the questions `ENDED`. A stored vote whose question was closed or canceled early is left out on its own, on connect too; `vote()` lists it in `droppedQuestions`, and the questions form no longer says it is being sent again (#220).
