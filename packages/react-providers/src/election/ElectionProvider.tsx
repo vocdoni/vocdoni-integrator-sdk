@@ -169,7 +169,8 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
   voterError: Error | null
   /**
    * Reads the voter check again and applies it; never signs or re-sends a stored tx. While
-   * another read is running, it checks once more afterwards. No-op when disconnected.
+   * another read runs, it checks once more after it. During a {@link vote} or a re-send it
+   * sends nothing, and checks a few seconds after that settles. No-op when disconnected.
    */
   refreshVoter(): void
   /**

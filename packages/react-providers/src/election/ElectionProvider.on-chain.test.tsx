@@ -4404,54 +4404,52 @@ describe('ElectionProvider — refreshVoter() and the check are read-only', () =
     expect(result.current.voterQuestions).toHaveLength(0)
   })
 
-  it('a check answered before a cast leaves the stored vote in place when it lands, and a later check still runs', async () => {
+  it('a check answered before vote() does not blank the stored vote when it lands after the relay failed', async () => {
     useTwoQuestions(false, ['ONGOING', 'ONGOING'], FUTURE_END)
     let signed = false
-    let checks = 0
-    let holdCall = 0
     let release = () => {}
     const held = new Promise<void>((resolve) => (release = resolve))
+    let holdNext = false
     server.use(
       http.post('http://localhost/processes/:processId/check', async () => {
-        const n = ++checks
-        // Answers what the server knew when the check arrived: before the cast signs.
-        const body = {
+        // The answer is read now and delivered late, as a slow response would be.
+        const answer = {
           belongsToProcess: true,
           weight: MOCK_WEIGHT_HEX,
           questions: [q('q-0', UPSTREAM_A, { hasSigned: signed }), q('q-1', UPSTREAM_B)],
         }
-        if (n === holdCall) await held
-        return HttpResponse.json(body)
+        if (holdNext) {
+          holdNext = false
+          await held
+        }
+        return HttpResponse.json(answer)
       }),
     )
     mockSignInfo(() => (signed ? [{ questionId: 'q-0', nullifier: strip0x(ownNullifier(UPSTREAM_A) ?? '') }] : []))
     mockSignAndRelay()
     const posts = relayUnavailable()
+    // Marks the question signed, then falls through to the signing handler.
+    server.use(
+      http.post('http://localhost/processes/:processId/sign-batch', () => {
+        signed = true
+      }),
+    )
 
     const { result } = renderHook(useVoter, { wrapper })
     await connect(result)
-    holdCall = checks + 1
+    holdNext = true
     act(() => result.current.refreshVoter())
-    await waitFor(() => expect(checks).toBe(2))
-
+    await waitFor(() => expect(holdNext).toBe(false))
     await expect(result.current.vote([[0], [1]], undefined, { only: ['q-0'] })).rejects.toThrow()
-    expect(posts.count).toBe(1)
-
-    // The server now reports the signed tx: a fresh read marks it pending.
-    signed = true
-    await act(async () => result.current.refreshVoter())
     await waitFor(() => expect(result.current.pendingVotes['q-0']).toBe(true))
-    const status = result.current.voteStatus['q-0']
+    expect(result.current.voteStatus['q-0']).toBe('failed')
 
-    // The answer computed before the cast lands last: it must not clear the stored tx.
     release()
     await act(() => sleep(100))
+    expect(listPendingVotes(UPSTREAM_A)).toHaveLength(1)
     expect(result.current.pendingVotes['q-0']).toBe(true)
-    expect(result.current.voteStatus['q-0']).toBe(status)
-
-    // A check after the cast still runs.
-    await act(async () => result.current.refreshVoter())
-    await waitFor(() => expect(checks).toBe(5))
+    expect(result.current.voteStatus['q-0']).toBe('failed')
+    expect(posts.count).toBe(1)
   })
 
   it('a voter check that ends while a relay is in flight applies nothing', async () => {

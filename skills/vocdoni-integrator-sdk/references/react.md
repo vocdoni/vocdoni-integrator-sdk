@@ -334,7 +334,9 @@ focus listener or retry of its own:
 | on `refreshVoter()` | no |
 
 The last three only read: they never sign or relay. `refreshVoter()` called while one of
-them is running checks once more after it, and does nothing when disconnected. The provider
+them is running checks once more after it, and does nothing when disconnected. During a `vote()`
+or a re-send none of the three sends a request: a fresh check follows within about six seconds of
+it settling, unless `vote()`'s own check already covered it. The provider
 does not retry after a 401 or a 4xx other than 408 and 429, nor while the tab is hidden or
 offline; the next focus, reconnect or `refreshVoter()` still checks.
 
