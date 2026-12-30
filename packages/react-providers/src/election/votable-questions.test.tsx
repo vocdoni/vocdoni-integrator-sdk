@@ -268,13 +268,14 @@ function storeOwnVote(upstreamId: string, questionId: string, txPayload: string)
 }
 
 /** A two-question process whose statuses the test mutates; the provider re-reads it on `invalidate`. */
-function useLiveProcess(statuses: [string, string]) {
+function useLiveProcess(statuses: [string, string], census = mockProcess.census) {
   server.use(
     http.get('http://localhost/processes/:id', ({ params }) =>
       HttpResponse.json({
         ...mockProcess,
         id: params.id as string,
         endDate: FUTURE,
+        census,
         questions: [
           { ...mockProcess.questions[0], id: 'q-0', upstreamId: UPSTREAM_A, status: statuses[0] },
           { ...mockProcess.questions[0], id: 'q-1', upstreamId: UPSTREAM_B, status: statuses[1] },
@@ -622,5 +623,215 @@ describe('resendable questions through the provider', () => {
     })
     await waitFor(() => expect(result.current.awaiting).toEqual([]))
     expect(result.current.ids).toEqual(['q-0', 'q-1'])
+  })
+  it('an unverified check keeps a stored vote pending and arms a retry, which clears the error once verified', async () => {
+    const statuses = useLiveProcess(['PAUSED', 'READY'])
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)])
+    storeOwnVote(UPSTREAM_A, 'q-0', 'tx-own')
+    let signInfoDown = false
+    server.use(
+      http.post('http://localhost/processes/:processId/sign-info', () =>
+        signInfoDown ? HttpResponse.json({ error: 'down' }, { status: 500 }) : undefined,
+      ),
+    )
+    const { result } = renderHook(useElectionAndIds, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.pendingVotes).toEqual({ 'q-0': true }))
+
+    signInfoDown = true
+    statuses[0] = 'ONGOING'
+    await act(async () => {
+      await invalidateProcess(result.current.queryClient)
+    })
+    await waitFor(() => expect(result.current.voterError?.message).toBe('Could not verify your voting status; try again'))
+    expect(result.current.pendingVotes).toEqual({ 'q-0': true })
+    expect(result.current.resendable).toEqual(['q-0'])
+
+    signInfoDown = false
+    act(() => result.current.refreshVoter())
+    await waitFor(() => expect(result.current.voterError).toBeNull())
+    expect(result.current.pendingVotes).toEqual({ 'q-0': true })
+    expect(result.current.resendable).toEqual(['q-0'])
+  })
+
+  it("a voter check that spans a cast does not overwrite the cast's stored vote", async () => {
+    useLiveProcess(['ONGOING', 'ONGOING'])
+    // The connect check is held until released, and answers from before the cast.
+    let releaseFirst!: () => void
+    const firstHeld = new Promise<void>((resolve) => (releaseFirst = resolve))
+    let checks = 0
+    server.use(
+      http.post('http://localhost/processes/:processId/check', async () => {
+        const first = ++checks === 1
+        if (first) await firstHeld
+        return HttpResponse.json({
+          belongsToProcess: true,
+          weight: MOCK_WEIGHT_HEX,
+          questions: [q('q-0', UPSTREAM_A, { hasSigned: !first && signed.length > 0 }), q('q-1', UPSTREAM_B)],
+        })
+      }),
+      http.post('http://localhost/processes/:processId/sign-info', () =>
+        HttpResponse.json({
+          consumed: signed.map((b) => ({
+            questionId: b.upstreamId === UPSTREAM_A ? 'q-0' : 'q-1',
+            nullifier: strip0x(voteNullifier(b.address, b.upstreamId)),
+            upstreamId: '',
+            at: '2026-01-01T00:00:00Z',
+          })),
+        }),
+      ),
+    )
+    const { signed } = mockSignAndRelay(() => ({ status: 'pending' }))
+    // The relay is refused every time, so the stored vote stays pending.
+    server.use(http.post('http://localhost/votes', () => HttpResponse.json({ error: 'queue full' }, { status: 503 })))
+    const { result } = renderHook(useElectionAndIds, { wrapper })
+    await waitFor(() => expect(result.current.election).not.toBeNull())
+    await act(async () => {
+      await result.current.auth0({ memberNumber: '5' })
+    })
+    await act(async () => {
+      await result.current.auth1(['123456'])
+    })
+    await waitFor(() => expect(checks).toBe(1))
+
+    await act(async () => {
+      await result.current.vote([[0], [0]], undefined, { only: ['q-0'] }).catch(() => {})
+    })
+    expect(result.current.pendingVotes).toEqual({ 'q-0': true })
+    expect(result.current.resendable).toEqual(['q-0'])
+
+    releaseFirst()
+    await waitFor(() => expect(result.current.voterLoaded).toBe(true))
+    await waitFor(() => expect(result.current.voting).toBe(false))
+    expect(result.current.pendingVotes).toEqual({ 'q-0': true })
+    expect(result.current.resendable).toEqual(['q-0'])
+    expect(result.current.ids).toEqual(['q-1'])
+  })
+  it("a cast that fails after another voter identified writes nothing into that voter's state", async () => {
+    const statuses = useLiveProcess(['PAUSED', 'READY'], { ...mockProcess.census, twoFaFields: [] })
+    let voterB = false
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: !voterB }), q('q-1', UPSTREAM_B)])
+    storeOwnVote(UPSTREAM_A, 'q-0', 'tx-own')
+    server.use(http.post('http://localhost/votes', () => HttpResponse.json({ error: 'queue full' }, { status: 503 })))
+    // A's signing is held until the test releases it, then the CSP refuses it.
+    let releaseSign!: () => void
+    const signHeld = new Promise<void>((resolve) => (releaseSign = resolve))
+    let signRequests = 0
+    server.use(
+      http.post('http://localhost/processes/:processId/sign-batch', async () => {
+        signRequests++
+        await signHeld
+        return HttpResponse.json({ error: 'csp down' }, { status: 500 })
+      }),
+    )
+    const { result } = renderHook(useElectionAndIds, { wrapper })
+    await waitFor(() => expect(result.current.election).not.toBeNull())
+    await act(async () => {
+      await result.current.auth0({ memberNumber: '5' })
+    })
+    await waitFor(() => expect(result.current.isInCensus).toBe(true))
+    await waitFor(() => expect(result.current.pendingVotes).toEqual({ 'q-0': true }))
+
+    statuses[0] = 'ONGOING'
+    await act(async () => {
+      await invalidateProcess(result.current.queryClient)
+    })
+    await waitFor(() => expect(result.current.voteStatus['q-0']).toBe('failed'))
+    await waitFor(() => expect(result.current.voting).toBe(false))
+
+    let cast!: Promise<unknown>
+    act(() => {
+      cast = result.current.vote([[0], [0]]).catch((e) => e)
+    })
+    await waitFor(() => expect(signRequests).toBe(1))
+
+    voterB = true
+    await act(async () => {
+      await result.current.auth0({ memberNumber: '6' })
+    })
+    await waitFor(() => expect(result.current.voterLoaded).toBe(true))
+    expect(result.current.ids).toEqual(['q-0', 'q-1'])
+
+    releaseSign()
+    await act(async () => {
+      await cast
+    })
+    expect(result.current.pendingVotes).toEqual({})
+    expect(result.current.ids).toEqual(['q-0', 'q-1'])
+    expect(result.current.resendable).toEqual([])
+  })
+  it('a check that started during a cast, and answers after it failed, does not wipe the stored vote', async () => {
+    const statuses = useLiveProcess(['READY', 'READY'])
+    // The check that starts after q-1 changes is held; it answers from before the cast.
+    let holdCheck = false
+    let releaseCheck!: () => void
+    const checkHeld = new Promise<void>((resolve) => (releaseCheck = resolve))
+    let checkRequests = 0
+    server.use(
+      http.post('http://localhost/processes/:processId/check', async () => {
+        const held = holdCheck
+        if (held) {
+          checkRequests++
+          // Only the check that started during the cast is held; the re-run after it answers fresh.
+          holdCheck = false
+          await checkHeld
+        }
+        return HttpResponse.json({
+          belongsToProcess: true,
+          weight: MOCK_WEIGHT_HEX,
+          questions: [q('q-0', UPSTREAM_A, { hasSigned: !held && signed.length > 0 }), q('q-1', UPSTREAM_B)],
+        })
+      }),
+      http.post('http://localhost/processes/:processId/sign-info', () =>
+        HttpResponse.json({
+          consumed: signed.map((b) => ({
+            questionId: 'q-0',
+            nullifier: strip0x(voteNullifier(b.address, b.upstreamId)),
+            upstreamId: '',
+            at: '2026-01-01T00:00:00Z',
+          })),
+        }),
+      ),
+    )
+    const { signed } = mockSignAndRelay(() => ({ status: 'pending' }))
+    // The cast's signing is held, then goes through; its relay is refused.
+    let releaseSign!: () => void
+    const signHeld = new Promise<void>((resolve) => (releaseSign = resolve))
+    let signRequests = 0
+    server.use(
+      http.post('http://localhost/processes/:processId/sign-batch', async () => {
+        signRequests++
+        await signHeld
+        return undefined
+      }),
+      http.post('http://localhost/votes', () => HttpResponse.json({ error: 'queue full' }, { status: 503 })),
+    )
+    const { result } = renderHook(useElectionAndIds, { wrapper })
+    await connect(result)
+
+    let cast!: Promise<unknown>
+    act(() => {
+      cast = result.current.vote([[0], [0]], undefined, { only: ['q-0'] }).catch((e) => e)
+    })
+    await waitFor(() => expect(signRequests).toBe(1))
+
+    holdCheck = true
+    statuses[1] = 'PAUSED'
+    await act(async () => {
+      await invalidateProcess(result.current.queryClient)
+    })
+    await waitFor(() => expect(checkRequests).toBe(1))
+
+    releaseSign()
+    await act(async () => {
+      await cast
+    })
+    expect(result.current.pendingVotes).toEqual({ 'q-0': true })
+
+    releaseCheck()
+    await waitFor(() => expect(result.current.voting).toBe(false))
+    await waitFor(() => expect(result.current.pendingVotes).toEqual({ 'q-0': true }))
+    expect(result.current.resendable).toEqual(['q-0'])
+    expect(result.current.ids).toEqual([])
   })
 })

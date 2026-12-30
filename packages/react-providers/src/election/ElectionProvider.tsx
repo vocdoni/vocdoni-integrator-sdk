@@ -783,6 +783,8 @@ export function ElectionProvider({
   const connectRunRef = useRef(0)
   // Counts the casts and relays started. A read that spans one applies nothing.
   const castSeqRef = useRef(0)
+  // The session scope of the cast or re-send that holds castInFlightRef.
+  const castScopeRef = useRef('')
   // Questions shown `ineligible` to this voter. Kept when a later check stops
   // reading them ineligible: the guard in castVotes needs what the form was shown.
   const shownIneligibleRef = useRef<Set<string>>(new Set())
@@ -811,20 +813,13 @@ export function ElectionProvider({
         throw err
       }
       if (stale()) return false
+      publishCheck(vs, sessionScope)
       if (vs.unverified) {
-        // A failed verify says nothing about the votes: keep what this session applied, and retry.
-        if (stateScopeRef.current !== sessionScope) {
-          applyVoterState(vs)
-          stateScopeRef.current = sessionScope
-        } else {
-          applyCheckFacts(vs)
-        }
+        // A failed verify says nothing about the votes: the session keeps its state, and retries.
         const failure = new Error(COULD_NOT_VERIFY)
         setVoterError(failure)
         throw failure
       }
-      applyVoterState(vs)
-      stateScopeRef.current = sessionScope
       return true
     },
   })
@@ -887,6 +882,22 @@ export function ElectionProvider({
     const first = Object.values(recovered)[0]
     if (first) setVoteId((prev) => prev ?? first)
   }, [applyCheckFacts, succeededVoterCheck])
+
+  /**
+   * Publishes a fresh check for `scope`. An unverified one keeps the state this scope already applied:
+   * only the check's facts apply, so a failed sign-info or verify cannot wipe stored votes.
+   */
+  const publishCheck = useCallback(
+    (vs: VoterState, scope: string) => {
+      if (vs.unverified && stateScopeRef.current === scope) {
+        applyCheckFacts(vs)
+        return
+      }
+      applyVoterState(vs)
+      stateScopeRef.current = scope
+    },
+    [applyCheckFacts, applyVoterState],
+  )
 
   /**
    * Relays `items` in ONE batch and settles each question on on-chain evidence
@@ -1159,6 +1170,7 @@ export function ElectionProvider({
       setVoterError(null)
       // The previous voter's votes are not this one's. What the form shows ineligible stays until the check lands.
       setVoteStatus((prev) => Object.fromEntries(Object.entries(prev).filter(([, st]) => st === 'ineligible')))
+      setPendingVotes({})
       setVoteIds({})
       setVoteId(null)
     }
@@ -1181,14 +1193,30 @@ export function ElectionProvider({
 
     let cancelled = false
     const stale = () => cancelled && connectKeyRef.current !== key
+    const castSeq = castSeqRef.current
+    const castBusy = castInFlightRef.current
     session
       .check()
       .then(async (checked) => {
         if (cancelled) return
         const vs = await resolveVoterState(client, election, checked, session.owner, session.authToken!)
         if (cancelled) return
-        applyVoterState(vs)
-        stateScopeRef.current = scope
+        // A cast that started while the check was out, or was relaying when it began and has settled since,
+        // may postdate the answer: check again once it ends.
+        const predates = castSeqRef.current !== castSeq || (castBusy && !castInFlightRef.current)
+        if (predates) {
+          if (castInFlightRef.current) resyncRef.current = true
+          else setResync((n) => n + 1)
+          return
+        }
+        publishCheck(vs, scope)
+        // A cast of this session still relaying settles after this answer: its outcome is read once it does.
+        if (castInFlightRef.current && castScopeRef.current === scope) resyncRef.current = true
+        if (vs.unverified) {
+          const failure = new Error(COULD_NOT_VERIFY)
+          setVoterError(failure)
+          failedVoterCheck(failure)
+        }
 
         // The gate reads this check's own evidence: the render's status may still hold a latch it has released.
         const latched = !!endedKeyRef.current && endedKeyRef.current === serverEndKey(election)
@@ -1201,6 +1229,7 @@ export function ElectionProvider({
           return
         }
         castSeqRef.current++
+        castScopeRef.current = scope
         castInFlightRef.current = true
         setVoting(true)
         setVoteStatus((prev) => ({ ...prev, ...Object.fromEntries(items.map((it) => [it.question.id, 'submitting'])) }))
@@ -1247,6 +1276,7 @@ export function ElectionProvider({
       // The session this cast belongs to: once it changes, the result is not written.
       const scope = `${session.connected}|${session.authToken}|${session.owner}|${election.id}`
       const staleCast = () => relayConfirmedRef.current.scope !== scope
+      castScopeRef.current = scope
       if (!staleCast()) setDroppedQuestions([])
       if (!chainId) {
         throw new Error('Missing chainId — the process read did not provide one; cannot cast a vote')
