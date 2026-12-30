@@ -6,7 +6,15 @@ import { useRerenderAt } from './use-rerender-at'
 
 export type VotableQuestionsInput = Pick<
   ElectionContextValue,
-  'election' | 'status' | 'voterLoaded' | 'isInCensus' | 'zeroWeight' | 'voterQuestions' | 'voteStatus' | 'pendingVotes'
+  | 'election'
+  | 'status'
+  | 'voterLoaded'
+  | 'isInCensus'
+  | 'zeroWeight'
+  | 'voterQuestions'
+  | 'voteStatus'
+  | 'pendingVotes'
+  | 'voting'
 >
 
 // A question in one of these states already has a vote of this voter, or one that is being sent.
@@ -25,49 +33,67 @@ type Gated = Pick<VotableQuestionsInput, 'election' | 'status' | 'voterLoaded' |
 const isOpenToVoter = (voter: Gated): voter is Gated & { election: VotingProcessResponse } =>
   !!voter.election && voter.status === 'ONGOING' && voter.voterLoaded && voter.isInCensus
 
-/** Ids, in process order, of the open questions that pass `keep`. */
-const openIds = (
+/** The open questions of `election` that pass `keep`, in process order. */
+const openQuestions = (
   election: VotingProcessResponse,
   now: Date,
   keep: (question: VotingProcessQuestion) => boolean,
-): string[] =>
-  election.questions
-    .filter((question) => deriveQuestionState(question, election, now) === 'open' && keep(question))
-    .map((question) => question.id)
+): VotingProcessQuestion[] =>
+  election.questions.filter((question) => deriveQuestionState(question, election, now) === 'open' && keep(question))
+
+// A secret question whose keys are not published yet: vote() refuses the whole call while one is in it.
+const awaitsKeys = (question: VotingProcessQuestion): boolean =>
+  !!question.secretUntilTheEnd && !question.encryptionKeys?.length
 
 /**
- * Ids, in process order, of the questions the voter can vote on now. Empty until `voterLoaded`, and `vote()`
- * rejects an empty `only`. `now` corrects only the scheduled end: the start follows `status`, read on the device clock.
+ * The open questions this voter may cast now, keys aside. votableQuestionIds and awaitingKeysQuestionIds
+ * split this list, so they never overlap.
  */
-export function votableQuestionIds(voter: VotableQuestionsInput, now: Date = new Date()): string[] {
+const castableQuestions = (voter: VotableQuestionsInput, now: Date): VotingProcessQuestion[] => {
   const { zeroWeight, voterQuestions, voteStatus, pendingVotes } = voter
   if (!isOpenToVoter(voter) || zeroWeight) return []
   const voterById = new Map(voterQuestions.map((v) => [v.questionId, v]))
-  return openIds(voter.election, now, (question) => {
+  return openQuestions(voter.election, now, (question) => {
     // A pending question is re-sent with its stored tx, never signed again.
     if (pendingVotes[question.id]) return false
     // voteStatus does not say `confirmed` for a vote recovered on connect; the check does.
     const entry = voterById.get(question.id)
     if (entry?.hasVoted || entry?.canVote === false) return false
-    // vote() rejects the whole call over a secret question whose keys are not published yet.
-    if (question.secretUntilTheEnd && !question.encryptionKeys?.length) return false
     const state = voteStatus[question.id]
     return !(state && SETTLED.has(state))
   })
 }
 
 /**
- * Ids, in process order, of the open questions whose stored vote failed and can be re-sent. Re-sent as stored,
- * so their entry in `encodedBallots` is ignored. Never overlaps {@link votableQuestionIds}.
+ * Ids, in process order, of the questions the voter can vote on now. Empty until `voterLoaded`, and `vote()`
+ * rejects an empty `only`. `now` corrects only the scheduled end: the start follows `status`, read on the device clock.
+ */
+export function votableQuestionIds(voter: VotableQuestionsInput, now: Date = new Date()): string[] {
+  return castableQuestions(voter, now)
+    .filter((question) => !awaitsKeys(question))
+    .map((question) => question.id)
+}
+
+/**
+ * Ids, in process order, of the questions that would be votable but for their unpublished encryption keys.
+ * Empty when nothing waits on keys; the keykeepers publish them asynchronously.
+ */
+export function awaitingKeysQuestionIds(voter: VotableQuestionsInput, now: Date = new Date()): string[] {
+  return castableQuestions(voter, now)
+    .filter(awaitsKeys)
+    .map((question) => question.id)
+}
+
+/**
+ * Ids, in process order, of the open questions with a stored vote that is not on chain and not being sent.
+ * Re-sent as stored, so their entry in `encodedBallots` is ignored. Never overlaps {@link votableQuestionIds}.
  */
 export function resendableQuestionIds(voter: VotableQuestionsInput, now: Date = new Date()): string[] {
-  const { voterQuestions, voteStatus, pendingVotes } = voter
-  if (!isOpenToVoter(voter)) return []
+  const { voterQuestions, pendingVotes, voting } = voter
+  if (!isOpenToVoter(voter) || voting) return []
   const onChain = new Set(voterQuestions.filter((v) => v.hasVoted).map((v) => v.questionId))
-  return openIds(
-    voter.election,
-    now,
-    (question) => pendingVotes[question.id] && voteStatus[question.id] === 'failed' && !onChain.has(question.id),
+  return openQuestions(voter.election, now, (question) => !!pendingVotes[question.id] && !onChain.has(question.id)).map(
+    (question) => question.id,
   )
 }
 
@@ -87,6 +113,13 @@ function useQuestionIds(select: (voter: VotableQuestionsInput, now?: Date) => st
  */
 export function useVotableQuestionIds(now?: Date): string[] {
   return useQuestionIds(votableQuestionIds, now)
+}
+
+/**
+ * {@link awaitingKeysQuestionIds} over the current election. Same timing as {@link useVotableQuestionIds}.
+ */
+export function useAwaitingKeysQuestionIds(now?: Date): string[] {
+  return useQuestionIds(awaitingKeysQuestionIds, now)
 }
 
 /**

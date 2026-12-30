@@ -220,9 +220,10 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
    */
   vote(encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteCallOptions): Promise<string>
   /**
-   * true exactly while a `vote()` call is in flight — from entry until it
-   * settles, whether it resolves or throws. Drive "processing your vote"
-   * overlays and disable submit buttons with it (double-submit guard).
+   * true while a `vote()` call is in flight — from entry until it settles,
+   * whether it resolves or throws — and while the re-send of stored txs on
+   * connect relays. Drive "processing your vote" overlays and disable submit
+   * buttons with it (double-submit guard).
    */
   voting: boolean
   /**
@@ -1209,6 +1210,13 @@ export function ElectionProvider({
         } catch {
           // statuses are already `failed`; the entries stay for the next try
         } finally {
+          // A relay cancelled mid-way writes no final status: its entries are no longer in flight.
+          const sent = new Set(items.map((it) => it.question.id))
+          setVoteStatus((prev) =>
+            Object.fromEntries(
+              Object.entries(prev).filter(([id, st]) => !(sent.has(id) && (st === 'submitting' || st === 'confirming'))),
+            ),
+          )
           castInFlightRef.current = false
           if (resyncRef.current) {
             resyncRef.current = false
@@ -1567,6 +1575,7 @@ export function ElectionProvider({
             savePendingVote(question.upstreamId!, { owner: session.owner, nullifier, txPayload, savedAt: Date.now() })
           }
           fresh.push({ question, i, txPayload, nullifier })
+          if (session.owner && !staleCast()) unsentRef.current.push(question.id)
           if (!staleCast()) setVoteStatus((st) => ({ ...st, [question.id]: 'submitting' }))
         })
       }
@@ -1623,15 +1632,21 @@ export function ElectionProvider({
       }
       castInFlightRef.current = true
       setVoting(true)
+      const scopeAtStart = relayConfirmedRef.current.scope
       try {
         return await castVotes(encodedBallots, memos, options)
       } catch (err) {
         // The cast stopped before the relay (a signing failure, say): its stored votes are not on their way.
-        const unsent = unsentRef.current
-        setVoteStatus((prev) => ({
-          ...prev,
-          ...Object.fromEntries(unsent.filter((id) => prev[id] === 'submitting').map((id) => [id, 'failed' as const])),
-        }))
+        // A cast that outlived its session writes nothing, so one voter's votes never reach another's state.
+        if (relayConfirmedRef.current.scope === scopeAtStart) {
+          const unsent = unsentRef.current
+          setVoteStatus((prev) => ({
+            ...prev,
+            ...Object.fromEntries(unsent.filter((id) => prev[id] === 'submitting').map((id) => [id, 'failed' as const])),
+          }))
+          // Only stored txs are listed in unsentRef, so each one is kept for the next call to re-send.
+          setPendingVotes((prev) => ({ ...prev, ...Object.fromEntries(unsent.map((id) => [id, true as const])) }))
+        }
         throw err
       } finally {
         unsentRef.current = []

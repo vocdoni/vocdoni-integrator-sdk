@@ -106,7 +106,9 @@ export {
 } from '@vocdoni/react-providers'
 
 export {
+  awaitingKeysQuestionIds,
   resendableQuestionIds,
+  useAwaitingKeysQuestionIds,
   useResendableQuestionIds,
   useVotableQuestionIds,
   votableQuestionIds,

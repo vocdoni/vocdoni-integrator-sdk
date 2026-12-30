@@ -46,7 +46,9 @@ export {
 } from './election/ElectionProvider'
 
 export {
+  awaitingKeysQuestionIds,
   resendableQuestionIds,
+  useAwaitingKeysQuestionIds,
   useResendableQuestionIds,
   useVotableQuestionIds,
   votableQuestionIds,
