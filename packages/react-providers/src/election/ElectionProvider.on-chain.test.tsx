@@ -4249,7 +4249,20 @@ describe('ElectionProvider — voter check reasons, server end, zero weight and 
     expect(batches[1]).not.toEqual(['cafebabe'])
     expect(listPendingVotes(UPSTREAM_A).map((e) => e.txPayload)).toEqual(['cafebabe'])
     expect(['submitting', 'confirming']).not.toContain(result.current.voteStatus['q-0'])
+    expect(result.current.droppedQuestions).toEqual([{ questionId: 'q-0', reason: 'closed' }])
     await waitFor(() => expect(result.current.voting).toBe(false))
+  })
+
+  it('a stored question closed early and outside `only` is reported as dropped too, whatever its ballot', async () => {
+    const { result, batches } = await storedSignedRelayFailed(false, (txs) => jobOf(txs.map(() => 'completed')))
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true, votableNow: false, reason: 'canceled' }), q('q-1', UPSTREAM_B)])
+
+    await act(async () => {
+      await result.current.vote([[], [1]], undefined, { only: ['q-1'] })
+    })
+    expect(batches[1]).toHaveLength(1)
+    expect(batches[1]).not.toEqual(['cafebabe'])
+    expect(result.current.droppedQuestions).toEqual([{ questionId: 'q-0', reason: 'canceled' }])
   })
 
   it('a stored question the check still reads as open is re-sent when the other one is closed early', async () => {

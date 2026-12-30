@@ -529,6 +529,19 @@ describe('an answer the last vote did not count (not votable now)', () => {
     expect(screen.queryByText(/question 1 was not counted/)).toBeNull()
   })
 
+  it('does not say a dropped stored vote is being sent again', () => {
+    state.election = makeProcess({ questions: twoQuestions })
+    const [stored, dropped] = state.election.questions
+    state.pendingVotes = { [stored.id]: true, [dropped.id]: true }
+    state.droppedQuestions = [{ questionId: dropped.id, reason: 'closed' }]
+    renderWithComponents(<ElectionQuestions />)
+
+    const resending = screen.getAllByText('Your vote for this question is being sent again.')
+    expect(resending.map((n) => n.getAttribute('data-question-id'))).toEqual([stored.id])
+    expect(screen.getByText('This question is not open for voting right now.')).toHaveAttribute('data-question-id', dropped.id)
+    expect(screen.getByText(/question 2 was not counted/)).toBeInTheDocument()
+  })
+
   it('lists every dropped question in question order', () => {
     state.election = makeProcess({ questions: twoQuestions })
     state.droppedQuestions = [

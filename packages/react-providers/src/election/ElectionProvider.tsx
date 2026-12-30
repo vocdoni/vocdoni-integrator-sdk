@@ -183,7 +183,8 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
   /**
    * Questions the last `vote()` call skipped, though given a non-empty ballot, because the fresh
    * check read them as not votable now (`votableNow: false`) or the CSP refused to sign them
-   * (with its reason). Reset by the next `vote()` and by {@link clearVoter}.
+   * (with its reason). Also a stored vote it did not re-send because the check read its question as
+   * closed or canceled. Reset by the next `vote()` and by {@link clearVoter}.
    */
   droppedQuestions: DroppedQuestion[]
 
@@ -1320,6 +1321,9 @@ export function ElectionProvider({
       const signable = (question: Question) => signableIn(vs, question)
       const droppedOf = (state: VoterState): DroppedQuestion[] =>
         election.questions.flatMap((question, i) => {
+          // A stored vote left out counts whatever ballot or `only` the call got: it would have gone out with it.
+          const early = state.states[question.id] === 'pending' && isOpen(question) && earlyEndOf(state, question.id)
+          if (early) return [{ questionId: question.id, reason: early }]
           const entry = state.notVotable[question.id]
           if (!entry || state.states[question.id] !== 'open' || !isOpen(question) || !inSet(question) || !encodedBallots[i]?.length) {
             return []

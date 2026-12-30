@@ -76,11 +76,14 @@ const QuestionsFormContents = ({ onInvalid }: { onInvalid?: (errors: unknown) =>
       {questions.map((question, index) => {
         // A question already voted, ineligible, signed (its stored tx is being
         // re-sent, or nothing in this tab can send it) or not open is read-only.
-        const notice = lockedQuestionNotice(question.id, pendingVotes, voteStatus, {
+        const locked = lockedQuestionNotice(question.id, pendingVotes, voteStatus, {
           questionStatus: question.status,
           processStatus: status,
           voted: voterQuestions?.some((q) => q.questionId === question.id && q.hasVoted),
         })
+        // The last cast left its stored vote out, so it is not being sent again.
+        const notice =
+          locked === 'vote.pending_resend' && dropped.has(question.id) ? 'vote.disabled.question_not_open' : locked
         return notice ? (
           <QuestionsError key={index} error={t(notice)} variant='field' data-question-id={question.id} />
         ) : (
