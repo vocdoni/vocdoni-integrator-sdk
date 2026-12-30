@@ -345,9 +345,10 @@ already applied stays. `voterError` holds the last failure until any check succe
 check inside `vote()` makes `vote()` throw instead). When the connect check fails, the retry
 that succeeds does not re-send a stored tx: it goes out with the next `vote()`, status change
 or connect. The same holds when a read releases `endedByServer`. If `sign-info` or
-`/votes/verify` fails during a read, `voterError` is a plain `Could not verify your voting
-status` error, the votes already shown stay, and the provider retries. `voterLoaded`, `voterError` and `zeroWeight` reset on disconnect, on `clearVoter()`,
-and when another voter's session replaces the current one.
+`/votes/verify` fails after a check outside `vote()`, `voterError` is a plain `Could not verify
+your voting status` error, the votes already shown stay, and the provider retries. `voterLoaded`,
+`voterError` and `zeroWeight` reset on disconnect, on `clearVoter()`, and when another voter's
+session replaces the current one.
 
 ```tsx
 import { useEffect } from 'react'

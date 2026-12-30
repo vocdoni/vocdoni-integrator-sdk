@@ -808,20 +808,8 @@ export function ElectionProvider({
         throw err
       }
       if (stale()) return false
-      if (vs.unverified) {
-        // A failed verify says nothing about the votes: keep what this session applied, and retry.
-        if (stateScopeRef.current !== sessionScope) {
-          applyVoterState(vs)
-          stateScopeRef.current = sessionScope
-        } else {
-          applyCheckFacts(vs)
-        }
-        const failure = new Error(COULD_NOT_VERIFY)
-        setVoterError(failure)
-        throw failure
-      }
-      applyVoterState(vs)
-      stateScopeRef.current = sessionScope
+      const failure = applyCheck(vs, sessionScope)
+      if (failure) throw failure
       return true
     },
   })
@@ -884,6 +872,18 @@ export function ElectionProvider({
     const first = Object.values(recovered)[0]
     if (first) setVoteId((prev) => prev ?? first)
   }, [applyCheckFacts, succeededVoterCheck])
+
+  /** Applies a check of `scope`'s session. Returns the error to retry on when the votes could not be verified. */
+  const applyCheck = (vs: VoterState, scope: string): Error | null => {
+    // A failed verify says nothing about the votes: keep what this session applied.
+    if (vs.unverified && stateScopeRef.current === scope) applyCheckFacts(vs)
+    else applyVoterState(vs)
+    stateScopeRef.current = scope
+    if (!vs.unverified) return null
+    const failure = new Error(COULD_NOT_VERIFY)
+    setVoterError(failure)
+    return failure
+  }
 
   /**
    * Relays `items` in ONE batch and settles each question on on-chain evidence
@@ -1180,8 +1180,8 @@ export function ElectionProvider({
         if (cancelled) return
         const vs = await resolveVoterState(client, election, checked, session.owner, session.authToken!)
         if (cancelled) return
-        applyVoterState(vs)
-        stateScopeRef.current = scope
+        const failure = applyCheck(vs, scope)
+        if (failure) failedVoterCheck(failure)
 
         // The gate reads this check's own evidence: the render's status may still hold a latch it has released.
         const latched = !!endedKeyRef.current && endedKeyRef.current === serverEndKey(election)
