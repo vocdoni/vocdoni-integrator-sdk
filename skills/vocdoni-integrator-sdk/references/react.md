@@ -395,10 +395,13 @@ The array is empty unless `status` is `ONGOING` (so before the start date and on
 clock: pass server time when you have it. It corrects the scheduled end only: the start follows
 `status`, on the device clock, as in `vote()`. Without `now` the hook also updates by itself at the
 end date; with it, your renders do. The hook returns the same array while the ids do not
-change. A question the last check read as over on its own (`canVote: true`, `votableNow: false`,
-reason `closed` or `canceled`) is in none of the lists here, even if the process read still has it open. Any other
-`votableNow: false` is ignored, as it may have changed: `vote()` runs its own check and lists what it
-skipped in `droppedQuestions`.
+change.
+
+A question the last check read as over on its own (`canVote: true`, `votableNow: false`, reason
+`closed` or `canceled`) is in none of the lists here, even if the process read still has it open.
+One it read as `canVote: false` stays out of all but the resendable list until a check reads it
+`canVote: true`. Any other `votableNow: false` is ignored, as it may have changed: `vote()` runs its
+own check and lists what it skipped in `droppedQuestions`.
 
 ```tsx
 import { useElection, useVotableQuestionIds } from '@vocdoni/react-providers'
@@ -423,7 +426,7 @@ const castVotable = async (answers: Record<string, number[]>) => {
 again. The two lists never overlap. Pass these ids in `only` to send the same signed tx again: no
 new signature, and their entries in `encodedBallots` are ignored, so keep their ballots read-only.
 It is empty while `voting` is true (a `vote()` or the re-send on connect), and in the cases above
-except `zeroWeight`.
+except `zeroWeight`. So while a cast runs, a stored vote that is not part of it is in neither list.
 
 ```tsx
 const { election, vote } = useElection()
