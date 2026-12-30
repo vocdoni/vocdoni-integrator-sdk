@@ -8,3 +8,11 @@ export * from './Questions'
 export * from './Tip'
 export * from './TypeBadge'
 export * from './Voted'
+export {
+  voteErrorCode,
+  voteErrorFailures,
+  voteFormError,
+  type VoteErrorCode,
+  type VoteFormError,
+  type VoteQuestionFailure,
+} from './vote-error'

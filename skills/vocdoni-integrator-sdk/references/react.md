@@ -201,7 +201,7 @@ const {
                  //   open (e.g. between questions of a question-by-question vote), and
                  //   NoEligibleQuestionError (`questions: {questionId}[]`) before signing anything when
                  //   none is on chain and every question left is ineligible (with one on chain the voter
-                 //   is done: the already-voted error); EligibilityChangedError (`questions: {questionId}[]`)
+                 //   is done: ProcessAlreadyVotedError); EligibilityChangedError (`questions: {questionId}[]`)
                  //   before signing anything when eligibility changed since the form showed the question:
                  //   an ineligible one now canVote: true and passed [], or an eligible one now ineligible and passed a ballot
   voting,        // boolean — true while vote() or the re-send on connect is in flight
@@ -257,7 +257,8 @@ where the payload is a fresh `{ certCode, codeVerifier }` on every login). So:
 - a question signed but not on chain with nothing stored reads `unconfirmed`
   (plain census) or `signed` (anonymous), cannot be voted again, and makes
   `vote()` throw `UnconfirmedVoteError` (`questions: {questionId, status}[]`)
-  once nothing else is left;
+  once nothing else is left. Calling `vote()` again does not help, unlike after a
+  `VoteOutcomeUnknownError` (step 4 of the cast, below);
 - entries of another voter in the same tab are never relayed, verified or
   deleted; `clearVoter()` keeps the entries; a process `ENDED`/`RESULTS`/
   `CANCELED` drops them; the store dies with the tab;
@@ -304,7 +305,7 @@ Casting is **phased** so a failure can never half-vote silently:
 1. **Pre-flight** — every question is validated up front (`upstreamId` present). Any problem throws before anything is consumed.
 2. **Resume check** — a fresh `elections.check()` (plus `verifyVotes` for an anonymous census) decides each question: on chain → skipped; pending → its stored tx is reused (only while the question is open; otherwise it waits); `unconfirmed`/`signed` → left alone; `votableNow: false` on an open question → skipped, and listed in `droppedQuestions` when the call passed a non-empty ballot for it (a question with no ballot is skipped silently; a stored tx is still re-sent); `canVote: false` → `ineligible`, skipped (only for a voter in the census, on a question not already voted, pending or signed, and while another question reads `canVote: true` or the process is still running (more than five minutes before its end date, as device clocks drift), since the backend zeroes `canVote` once it is over); otherwise signed below. If that check fails, `vote()` throws `Could not verify your voting status; try again` without signing or relaying anything. Every question this call will sign (open, eligible, not already signed or voted) must have published `encryptionKeys` if it is `secretUntilTheEnd` — cleartext is never cast — so a secret question without them throws here, after the fresh state is applied to `voteStatus`, while an ineligible or already-voted one cannot block. Nothing left to sign: `NoOpenQuestionError` wins while an eligible question is not open yet, `UnconfirmedVoteError` while one is `unconfirmed`/`signed`, and the "already voted" error when every question is on chain or ineligible and at least one is on chain (this wins over `EligibilityChangedError`: a question shown eligible that now reads ineligible with an answer, next to one on chain, gets the already-voted error, nothing signed); otherwise, when no question is on chain and every one left is ineligible, `vote()` throws `NoEligibleQuestionError` here, before anything is signed. Then, if this call would sign or re-send more than 100 questions (the batch relay cap), it throws before signing. A question that read `ineligible` but is eligible now, with an empty ballot `[]`, makes `vote()` throw `EligibilityChangedError` (`questions: {questionId}[]`) before signing anything, and only when the fresh check says the voter can vote it now (`canVote: true`); its `voteStatus` is no longer `ineligible`, so the form shows its fields. A non-empty ballot for it is cast normally. The reverse, a question the form showed eligible that now reads `ineligible` and got a non-empty ballot, throws `EligibilityChangedError` too, before anything is signed, and its `voteStatus` reads `ineligible` from then on; a retry with `[]` (or the same ballot, which is ignored for it) signs only the eligible questions. Before the first fresh state of a session has been applied (a `vote()` sent while connect's check is still pending), nothing was shown yet, so that reverse case is not refused.
 3. **Sign + build** — every open question the voter is eligible for gets an ephemeral signer (an ineligible one is never signed: the CSP refuses the whole batch over a ballot it cannot authorize), then all of them are signed in ONE call (`session.signBatch` → `POST /processes/{id}/sign-batch`) and each tx is built locally. A 401 from the CSP (plain or blind flow, either round) spent no signature. When its `data.ballots` names the refused ballots, `vote()` drops exactly those (matched by `upstreamId`), lists the ones with a ballot in `droppedQuestions` with the CSP's reason, and signs the rest once with new signers, with no re-check; if none is left it relays the stored txs alone. With none stored, it throws `NoOpenQuestionError` (each refused question with its reason) when every reason says the question is not open (`closed`, `canceled`, `paused`, `not_started`, `not_published`), and the refusal otherwise. A ballot with no `upstreamId` maps by its index, except on an anonymous census (a blind-sign index does not match the request), where it is thrown. A whole-request `data.reason` (even sent with `ballots`), a refused ballot outside the batch, or a second refusal throws the error with its `data`. Without `data` (an older backend), or with no well-formed ballot in it, `vote()` re-checks once and signs again, with new signers, only the questions still votable, when they are a strict subset of those it asked for and each dropped one now reads `votableNow: false`. A second refusal, or any other outcome, throws the original error. A CSP signature is **one-shot**, so a question the CSP refuses is collected into `failed` and the questions that *did* sign are still built and relayed — discarding them would strand those questions forever, since a retry uses a fresh address and gets `already_consumed`. If nothing signs at all, the call throws the first signing error and relays nothing (fully retryable). On an anonymous census that one call runs the blind CSP flow instead and the txs carry `ProofCA_Type.ECDSA_BLIND_PIDSALTED` — automatic, nothing to configure. Each built tx is stored (see above) before the relay.
-4. **Batch relay + await** — every tx is relayed in ONE `POST /votes` call (saas-backend#610) that the backend accepts or rejects **as a unit**: a rejection (bad payload, queue full…) relays nothing and throws a plain, fully-retryable error — never a partial vote. On accept, one job covers the batch; its per-envelope outcomes settle one by one and are mirrored into `voteStatus` while pending. A job-reported failure, a missing outcome, a lost relay response or a job wait that times out is verified on chain before it is reported (a lost response or a timeout is polled for up to `voteOptions.reconcile`, default 48 × 2.5 s); a verification that itself fails reports the question `failed` with the error `could not confirm the vote on chain yet` — unknown, not rejected. If some votes land and some fail, `vote()` throws `PartialVoteError` (exported from `@vocdoni/react-providers`) with `succeeded: {questionId, voteId}[]` and `failed: {questionId, error}[]`; `hasVoted` turns true only when every question is on chain or ineligible, and one is on chain. Catch it and offer a retry — the next `vote()` call re-sends the stored txs.
+4. **Batch relay + await** — every tx is relayed in ONE `POST /votes` call (saas-backend#610) that the backend accepts or rejects **as a unit**: a rejection (bad payload, queue full…) relays nothing and throws a plain, fully-retryable error — never a partial vote. On accept, one job covers the batch; its per-envelope outcomes settle one by one and are mirrored into `voteStatus` while pending. A job-reported failure, a missing outcome, a lost relay response or a job wait that times out is verified on chain before it is reported (a lost response or a timeout is polled for up to `voteOptions.reconcile`, default 48 × 2.5 s); a verification that itself fails reports the question `failed` with a `VoteOutcomeUnknownError` (exported from `@vocdoni/react-providers`; its message is `could not confirm the vote on chain yet`) — unknown, not rejected. `vote()` throws it as the whole error, with the relay error as `cause`, when the response was lost or the wait timed out and nothing is known to have landed; in every other case it is a `PartialVoteError.failed[].error`. The stored tx is kept, so the next `vote()` checks the chain again and re-sends it only if it did not land (a session with no `owner` stores nothing: that retry can end in `UnconfirmedVoteError`). If some votes land and some fail, `vote()` throws `PartialVoteError` (exported from `@vocdoni/react-providers`) with `succeeded: {questionId, voteId}[]` and `failed: {questionId, error}[]`; `hasVoted` turns true only when every question is on chain or ineligible, and one is on chain. Catch it and offer a retry — the next `vote()` call re-sends the stored txs.
 
 Drive a per-question spinner off `voteStatus`: `signing` → `submitting` (tx built, batch not yet sent) → `confirming` (enqueued, awaiting the chain) → `confirmed` | `failed`. `unconfirmed` and `signed` are terminal for this tab. A question `vote()` skips because it is not open gets no entry, and so does one the check reads `votableNow: false` (read `droppedQuestions` for its reason). An ineligible question reads `ineligible` from connect, and a question the voter already voted or signed keeps `confirmed`, `unconfirmed` or `signed` whatever its `canVote` says.
 
@@ -534,7 +535,7 @@ envelope's `error` — it is the only account of why a vote did not count. A who
 failure reads `errors.vote_failed` ("Your vote could not be cast: …"), a
 `PartialVoteError` reads `errors.vote_partial` (how many questions were recorded, the
 distinct reasons, and that submitting again retries the rest), a failure with no
-message reads `errors.vote_failed_unknown`, and an unknown outcome (`could not confirm`)
+message reads `errors.vote_failed_unknown`, an unknown outcome (`VoteOutcomeUnknownError`)
 reads `errors.vote_unconfirmed`, and a `NoOpenQuestionError` reads by the questions it
 lists (`questions: {questionId, status}[]`): `errors.vote_no_open_question` for one question
 not open yet, `errors.vote_no_open_questions` for several, and `errors.vote_closed_question` /
@@ -543,6 +544,7 @@ open again. A question the check reads not votable for a reason other than those
 while its process runs keeps its wire status and reads `errors.vote_not_votable_question` / `errors.vote_not_votable_questions` ("cannot be voted right now"), not the not-open wording.
 Before the start date it reads `UPCOMING` instead; a reason that maps to a status (`paused` → `PAUSED`) keeps that status.
 A `QuestionsAlreadyVotedError` reads `errors.vote_already_voted_question` for one question and `errors.vote_already_voted_questions` for several.
+A `ProcessAlreadyVotedError` (a call without `only` once the voter is done) keeps the detail sentence, `errors.vote_failed` with its own message, so its code is `already_voted` while the text is not the already-voted one.
 A `NoEligibleQuestionError` reads `errors.vote_ineligible_question` for one question
 and `errors.vote_ineligible_questions` for several, and an `EligibilityChangedError` reads `errors.vote_eligibility_changed`.
 A sign refusal thrown by `vote()` (read with `signRefusal()`) reads by its reasons: `closed`/`canceled` ballots as closed, `paused`/`not_started`/`not_published`
@@ -571,6 +573,48 @@ is `ineligible` shows `vote.disabled.question_ineligible` in place of its fields
 answer, and is left out of the confirmation; `lockedQuestionNotice` checks voted, then
 ineligible, then not open.
 
+**Branch on the code, not the message.** `root.vote` also carries what the message was made
+of. `voteFormError(fmethods.formState.errors)` returns
+`{ type: 'vote', message, code, error, failed }` (`VoteFormError`), or `undefined` when no
+cast has failed: `error` is the thrown error itself, and `failed` holds
+`{ questionId, code, error }` (`VoteQuestionFailure`) per failed question of a
+`PartialVoteError`, `[]` for any other error. It clears with the message: when the form's
+`vote` starts, when `handleSubmit` runs (even if field validation then fails), and when the
+`election` object changes. For an error caught from `useElection().vote()`, `voteErrorCode(error)`
+and `voteErrorFailures(error)` give the same code and list. All are exported from
+`@vocdoni/react-components`, which matches errors by `name`, not `instanceof`, and never
+follows `cause`.
+
+| `code` (`VoteErrorCode`) | Thrown by `vote()` |
+|---|---|
+| `partial` | `PartialVoteError`; read each failed question's code from `failed` |
+| `closed` | `NoOpenQuestionError` whose questions all ended or were canceled; a sign refusal whose ballots are all `closed`/`canceled` |
+| `not_votable` | any other `NoOpenQuestionError` listing an `ONGOING` question, or a reason other than `closed`, `canceled`, `paused`, `not_started` and `not_published`; a refusal with mixed or unknown ballot reasons |
+| `no_open_question` | any other `NoOpenQuestionError`; a refusal whose ballots are all `paused`/`not_started`/`not_published` |
+| `ineligible` | `NoEligibleQuestionError`; a refusal whose ballots are all `not_eligible` |
+| `already_voted` | `QuestionsAlreadyVotedError`; `ProcessAlreadyVotedError` (a call without `only`: every question on chain or ineligible, and one on chain) |
+| `eligibility_changed` | `EligibilityChangedError` |
+| `invalid_ballot` | the relay rejected the ballot (`ApiErrorCode.InvalidBallot`, 40187); reads `errors.invalid_ballot` |
+| `not_in_census`, `zero_weight`, `unavailable`, `unknown_election` | a sign refusal with that whole-request reason, or with that as the one reason of its ballots |
+| `outcome_unknown` | `VoteOutcomeUnknownError`, or its message from a `@vocdoni/react-providers` without the class. The vote may have landed: submit again |
+| `unconfirmed` | `UnconfirmedVoteError`. Submitting again does not help |
+| `unknown` | anything else: a pre-flight error, a failed status check, a batch rejected as a unit, a whole-request refusal with another reason |
+
+The code `unconfirmed` and the i18n key `errors.vote_unconfirmed` are different things: the
+key is the sentence of `outcome_unknown`, and `unconfirmed` reads `errors.vote_failed`.
+
+```tsx
+const { fmethods } = useQuestionsForm()
+const error = voteFormError(fmethods.formState.errors)
+const mayHaveLanded =
+  error?.code === 'outcome_unknown' || error?.failed.some((f) => f.code === 'outcome_unknown')
+if (mayHaveLanded) {
+  // Offer "check again": the next submit re-checks the chain and re-sends the stored tx.
+} else if (error?.code === 'unconfirmed') {
+  // Nothing to retry from this tab.
+}
+```
+
 Consequently `useQuestionsForm().vote(values)` resolves `false` on a failed cast rather
 than rejecting — same as when the voter cancels the confirmation, and the same contract
 the encode-error branch already used. `useElection().vote()` still throws, so a custom UI
@@ -595,8 +639,8 @@ if (await fmethods.trigger(indexes)) await vote(fmethods.getValues(), { only })
 If every named question lands but the re-send of a pending question outside `only` fails, `vote()`
 throws `PartialVoteError` (`succeeded` holds the named questions, `failed` the outside one) and
 `useQuestionsForm().vote` returns `false` with a `root.vote` error although the named question was cast:
-a step-by-step UI should read `PartialVoteError.succeeded` (or `voteIds`) before deciding not to advance.
-Repeating the same call then throws `QuestionsAlreadyVotedError` and re-sends nothing: the retry must name the failed question (or drop `only`); a connect also re-sends it.
+a step-by-step UI should read `PartialVoteError.succeeded` (`voteFormError(...).error` when the code is `partial`, or `voteIds`) before deciding not to advance.
+Repeating the same call then throws `QuestionsAlreadyVotedError` (code `already_voted`) and re-sends nothing: the retry must name the failed question (or drop `only`); a connect also re-sends it.
 
 Known limit: on an anonymous census a question cast from
 another device reads `signed`, so `hasVoted` stays false on this one even after every

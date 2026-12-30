@@ -19,7 +19,7 @@ import {
 } from '../../../../mocks/handlers'
 import { server } from '../../../../mocks/server'
 import { TestProvider } from '../test-utils'
-import { ElectionProvider, PartialVoteError, useElection } from './ElectionProvider'
+import { ElectionProvider, PartialVoteError, useElection, VoteOutcomeUnknownError } from './ElectionProvider'
 
 function wrapper({ children }: { children: React.ReactNode }) {
   return (
@@ -1269,6 +1269,161 @@ describe('ElectionProvider', () => {
     expect(result.current.election.hasVoted).toBe(false)
     // The window was actually used: pre-flight check + the reconcile polls.
     expect(checkPolls - before).toBe(1 + 3)
+  })
+
+  it('a lost relay whose check fails in the reconcile window throws VoteOutcomeUnknownError; a retry re-sends the stored tx', async () => {
+    // The relay response is lost and the check then fails for the whole window: nothing is
+    // known to have landed, so the outcome is unknown. The retry checks again and re-sends.
+    let relayed = false
+    let checkFails = false
+    const txPayloads: string[] = []
+    server.use(
+      http.post(`http://localhost/votes`, async ({ request }) => {
+        const body = (await request.json()) as { votes: Array<{ txPayload: string }> }
+        txPayloads.push(...body.votes.map((v) => v.txPayload))
+        if (txPayloads.length > body.votes.length) {
+          const jobId = `batch-job-${mockBatchJobs.size}`
+          mockBatchJobs.set(jobId, body.votes.length)
+          return HttpResponse.json({ jobId }, { status: 202 })
+        }
+        relayed = true
+        checkFails = true
+        return HttpResponse.error()
+      }),
+      http.post(`http://localhost/processes/:processId/check`, () => {
+        if (checkFails) return HttpResponse.error()
+        // Once relayed, the CSP-signed question is the voter's own pending entry, which a retry re-sends.
+        return HttpResponse.json({
+          belongsToProcess: true,
+          weight: MOCK_WEIGHT_HEX,
+          questions: mockProcess.questions.map((q) => ({
+            questionId: q.id,
+            upstreamId: q.upstreamId,
+            canVote: true,
+            hasVoted: false,
+            hasSigned: relayed,
+          })),
+        })
+      }),
+    )
+    const signed = captureSignedBallots()
+    server.use(
+      // Once signed, the voter's own nullifier is what a retry checks the stored tx against.
+      http.post(`http://localhost/processes/:processId/sign-info`, () =>
+        HttpResponse.json({
+          consumed: signed.map((b) => ({
+            questionId: 'q-0',
+            upstreamId: b.upstreamId,
+            address: b.address,
+            nullifier: nullifierOf(b),
+            at: '2024-01-01T00:00:00Z',
+          })),
+        }),
+      ),
+    )
+
+    const { result } = renderHook(useVoter, { wrapper: reconcilingWrapper })
+    await waitFor(() => expect(result.current.election.election).not.toBeNull())
+    await connect(result)
+    await waitFor(() => expect(result.current.election.isAbleToVote).toBe(true))
+    let thrown: unknown
+    await act(async () => {
+      thrown = await result.current.election.vote([[0]]).catch((err) => err)
+    })
+
+    expect(thrown).toBeInstanceOf(VoteOutcomeUnknownError)
+    expect((thrown as Error).name).toBe('VoteOutcomeUnknownError')
+    expect((thrown as Error).message).toBe('could not confirm the vote on chain yet')
+    expect((thrown as Error).cause).toBeInstanceOf(Error)
+    expect(result.current.election.pendingVotes).toEqual({ 'q-0': true })
+    const signsAfterFirstCast = signed.length
+
+    checkFails = false
+    let voteId = ''
+    await act(async () => {
+      voteId = await result.current.election.vote([[0]])
+    })
+
+    expect(voteId).not.toBe('')
+    expect(signed.length).toBe(signsAfterFirstCast)
+    expect(txPayloads).toHaveLength(2)
+    expect(txPayloads[1]).toBe(txPayloads[0])
+    expect(result.current.election.voteStatus).toEqual({ 'q-0': 'confirmed' })
+    expect(result.current.election.pendingVotes).toEqual({})
+  })
+
+  it('a partial landing whose check fails afterwards names VoteOutcomeUnknownError on the unlanded question', async () => {
+    const UPSTREAM_A = 'aa'.repeat(32)
+    const UPSTREAM_B = 'bb'.repeat(32)
+    let relayReached = false
+    let polls = 0
+    server.use(
+      http.get(`http://localhost/processes/:id`, ({ params }) =>
+        HttpResponse.json({
+          ...mockProcess,
+          id: params.id as string,
+          questions: [
+            { ...mockProcess.questions[0], id: 'q-0', upstreamId: UPSTREAM_A },
+            { ...mockProcess.questions[0], id: 'q-1', upstreamId: UPSTREAM_B },
+          ],
+        }),
+      ),
+      http.post(`http://localhost/processes/:processId/sign-batch`, async ({ request }) => {
+        const body = (await request.json()) as { ballots: Array<{ upstreamId: string }> }
+        return HttpResponse.json({
+          signatures: body.ballots.map((b) => ({
+            upstreamId: b.upstreamId,
+            signature: MOCK_CSP_SIGNATURE,
+            weight: MOCK_WEIGHT_HEX,
+          })),
+        })
+      }),
+      http.post(`http://localhost/votes`, () => {
+        relayReached = true
+        return HttpResponse.error()
+      }),
+      // The first check after the relay sees q-0 land; every later one fails.
+      http.post(`http://localhost/processes/:processId/check`, () => {
+        if (!relayReached) {
+          return HttpResponse.json({
+            belongsToProcess: true,
+            weight: MOCK_WEIGHT_HEX,
+            questions: [
+              { questionId: 'q-0', upstreamId: UPSTREAM_A, canVote: true, hasVoted: false },
+              { questionId: 'q-1', upstreamId: UPSTREAM_B, canVote: true, hasVoted: false },
+            ],
+          })
+        }
+        polls++
+        if (polls > 1) return HttpResponse.error()
+        return HttpResponse.json({
+          belongsToProcess: true,
+          weight: MOCK_WEIGHT_HEX,
+          questions: [
+            { questionId: 'q-0', upstreamId: UPSTREAM_A, canVote: true, hasVoted: true },
+            { questionId: 'q-1', upstreamId: UPSTREAM_B, canVote: true, hasVoted: false },
+          ],
+        })
+      }),
+    )
+    const signed = captureSignedBallots()
+
+    const { result } = renderHook(useVoter, { wrapper: reconcilingWrapper })
+    await waitFor(() => expect(result.current.election.election).not.toBeNull())
+    await connect(result)
+    await waitFor(() => expect(result.current.election.isAbleToVote).toBe(true))
+
+    let thrown: unknown
+    await act(async () => {
+      thrown = await result.current.election.vote([[0], [1]]).catch((err) => err)
+    })
+
+    expect(thrown).toBeInstanceOf(PartialVoteError)
+    const partial = thrown as PartialVoteError
+    expect(partial.succeeded).toEqual([{ questionId: 'q-0', voteId: nullifierOf(signed[0]) }])
+    expect(partial.failed.map((f) => f.questionId)).toEqual(['q-1'])
+    expect(partial.failed[0].error).toBeInstanceOf(VoteOutcomeUnknownError)
+    expect((partial.failed[0].error as Error).message).toBe('could not confirm the vote on chain yet')
   })
 
   it('reconciles a partially landed batch after a lost relay response into a PartialVoteError', async () => {
