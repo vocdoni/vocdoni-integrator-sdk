@@ -1294,9 +1294,18 @@ export function ElectionProvider({
         stateScopeRef.current = scope
       }
 
+      // The render's latch does not know what this call's own check read: an end
+      // it reads counts, and a check that reads neither end nor open falls back to the latch.
+      const endedIn = (state: VoterState) => state.serverEnd === 'ended' || (state.serverEnd === null && endedByServer)
       // Open, not reported not votable now, and named by `only`: what this call signs.
       const signableIn = (state: VoterState, question: Question) =>
-        state.states[question.id] === 'open' && isOpen(question) && !state.notVotable[question.id] && inSet(question)
+        state.states[question.id] === 'open' &&
+        isOpen(question) &&
+        !state.notVotable[question.id] &&
+        inSet(question) &&
+        !endedIn(state)
+      // A process the server ended takes no stored tx either.
+      const reusable = (state: VoterState) => (endedIn(state) ? [] : pendingItems(state))
       // Reads `vs` when called: a re-check after a refused batch replaces it.
       const signable = (question: Question) => signableIn(vs, question)
       const droppedOf = (state: VoterState): DroppedQuestion[] =>
@@ -1333,7 +1342,12 @@ export function ElectionProvider({
         const waiting = election.questions.filter(
           (q) => inSet(q) && (state.states[q.id] === 'open' || state.states[q.id] === 'pending'),
         )
-        if (waiting.length > 0) return noOpenQuestionError(waiting, state, isBeforeStart(election.startDate))
+        if (waiting.length > 0) {
+          // A stored question has no check reason, so only the end read here makes it ENDED.
+          const ended = endedIn(state)
+          const settled = waiting.map((q) => ({ ...q, status: withServerEnd(q.status, ended) ?? q.status }))
+          return noOpenQuestionError(settled, state, isBeforeStart(election.startDate))
+        }
         const unconfirmed = election.questions.flatMap((q) => {
           const st = state.states[q.id]
           return inSet(q) && (st === 'unconfirmed' || st === 'signed') ? [{ questionId: q.id, status: st }] : []
@@ -1356,7 +1370,7 @@ export function ElectionProvider({
         if (only) throw noWorkError(vs)
         throw new Error('Every question of this process has already been voted')
       }
-      let reused = pendingItems(vs)
+      let reused = reusable(vs)
       let open = election.questions.map((question, i) => ({ question, i })).filter(({ question }) => signable(question))
       if (!staleCast()) setDroppedQuestions(droppedOf(vs))
       // With `only`, a pending question outside it is re-sent only along with a named one: a call
@@ -1501,7 +1515,7 @@ export function ElectionProvider({
             vs = next
             open = nextOpen
             // Same states as before, so the stored txs to re-send are the same ones.
-            reused = pendingItems(next)
+            reused = reusable(next)
             if (!staleCast()) {
               applyVoterState(next)
               setDroppedQuestions(droppedOf(next))
@@ -1599,7 +1613,7 @@ export function ElectionProvider({
       return resultVoteId
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [election, session, chainId, client, status, relay, applyVoterState, applyRelayResult],
+    [election, session, chainId, client, status, endedByServer, relay, applyVoterState, applyRelayResult],
   )
 
   // Public vote(): the cast wrapped in the in-flight flag, so UIs can show a

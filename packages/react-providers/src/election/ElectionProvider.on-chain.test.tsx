@@ -4083,6 +4083,81 @@ describe('ElectionProvider — voter check reasons, server end, zero weight and 
     expect(calls.count).toBe(settled)
   })
 
+  /** q-0 stored signed with its connect re-send failed, and the process still reads ONGOING. */
+  async function storedSignedRelayFailed(anonymous: boolean) {
+    useTwoQuestions(anonymous, ['ONGOING', 'ONGOING'], FUTURE_END)
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)])
+    if (anonymous) mockVerify(() => [])
+    else mockSignInfo(() => [{ questionId: 'q-0', nullifier: NULLIFIER }])
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    const records = mockSignAndRelay((txs) => jobOf(txs.map(() => 'failed')))
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.voteStatus['q-0']).toBe('failed'))
+    await waitFor(() => expect(result.current.voting).toBe(false))
+    expect(records.batches).toEqual([['cafebabe']])
+    return { result, ...records }
+  }
+
+  it.each([
+    ['a plain', false],
+    ['an anonymous', true],
+  ])('%s census: the vote() whose check first reads the end sends nothing and throws NoOpenQuestionError', async (_, anonymous) => {
+    const { result, batches, signCalls } = await storedSignedRelayFailed(anonymous)
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { hasSigned: true, canVote: false, votableNow: false, reason: 'closed' }),
+      q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'closed' }),
+    ])
+
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect((err as NoOpenQuestionError).questions.map((e) => [e.questionId, e.status])).toEqual([
+      ['q-0', 'ENDED'],
+      ['q-1', 'ENDED'],
+    ])
+    expect(batches).toHaveLength(1)
+    expect(signCalls.count).toBe(0)
+    expect(listPendingVotes(UPSTREAM_A)).toHaveLength(1)
+    expect(result.current.voting).toBe(false)
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+  })
+
+  it.each([
+    ['a plain', false],
+    ['an anonymous', true],
+  ])('%s census: a closing check that also reports the stored vote as cast keeps it recognised and sends nothing', async (_, anonymous) => {
+    const { result, batches } = await storedSignedRelayFailed(anonymous)
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { hasVoted: true, hasSigned: true, canVote: false, votableNow: false, reason: 'closed' }),
+      q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'closed' }),
+    ])
+
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect((err as NoOpenQuestionError).questions.map((e) => e.questionId)).toEqual(['q-1'])
+    expect(batches).toHaveLength(1)
+    await waitFor(() => expect(result.current.pendingVotes).toEqual({}))
+    expect(result.current.voterQuestions.find((v) => v.questionId === 'q-0')?.hasVoted).toBe(true)
+    expect(result.current.voteIds['q-0']).toBe(NULLIFIER)
+    // An anonymous census keeps the nullifier of a confirmed vote, without its tx.
+    expect(listPendingVotes(UPSTREAM_A).filter((e) => e.txPayload)).toEqual([])
+  })
+
+  it('a closing check that reports the stored vote as cast and q-1 not_eligible: every question is done', async () => {
+    const { result, batches } = await storedSignedRelayFailed(false)
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { hasVoted: true, hasSigned: true, canVote: false, votableNow: false, reason: 'closed' }),
+      q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'not_eligible' }),
+    ])
+
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(err.message).toBe('Every question of this process has already been voted')
+    await waitFor(() => expect(result.current.hasVoted).toBe(true))
+    expect(batches).toHaveLength(1)
+  })
+
   it('re-identifying on an auth-only census starts from no voter state: a 401 check after a zero-weight one reads not loaded', async () => {
     server.use(
       http.get('http://localhost/processes/:id', ({ params }) =>
