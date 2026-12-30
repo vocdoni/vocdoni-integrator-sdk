@@ -1566,6 +1566,7 @@ export function ElectionProvider({
       authToken: session.authToken,
       connected: session.connected,
       challengePending: session.challengePending,
+      voterChanges: session.voterChanges,
       weight: session.weight,
       auth0: session.auth0,
       auth1: session.auth1,

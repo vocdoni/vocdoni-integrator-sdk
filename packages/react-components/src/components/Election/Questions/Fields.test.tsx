@@ -471,3 +471,45 @@ describe('single-choice with a blank choice', () => {
     expect(marked[0].textContent).toContain('Blank')
   })
 })
+
+describe('a pick across a background read', () => {
+  const twoSingle = [
+    { title: 'Q1', choices: [{ title: 'A', value: 0 }, { title: 'B', value: 1 }] },
+    { title: 'Q2', choices: [{ title: 'C', value: 0 }, { title: 'D', value: 1 }] },
+  ]
+
+  // Radios of both questions in order: Q1's A and B, then Q2's C and D.
+  function renderPicked() {
+    const election = makeProcess({ questions: twoSingle })
+    state.election = election
+    const view = renderWithComponents(<ElectionQuestions />)
+    const radios = () => [...view.container.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+    fireEvent.click(radios()[1])
+    expect(radios()[1].checked).toBe(true)
+    return { election, radios, rerender: () => view.rerender(<ElectionQuestions />) }
+  }
+
+  it('keeps the pick when another question changes status and a vote count moves', () => {
+    const { election, radios, rerender } = renderPicked()
+    state.election = {
+      ...election,
+      questions: election.questions.map((q, i) =>
+        i === 1 ? { ...q, status: 'PAUSED', results: { voteCount: 3 } } : q,
+      ),
+    }
+    rerender()
+    expect(radios()[1].checked).toBe(true)
+  })
+
+  it('clears the pick when a choice title is edited', () => {
+    const { election, radios, rerender } = renderPicked()
+    state.election = {
+      ...election,
+      questions: election.questions.map((q, i) =>
+        i === 0 ? { ...q, choices: [{ ...q.choices[0], title: { default: 'A edited' } }, ...q.choices.slice(1)] } : q,
+      ),
+    }
+    rerender()
+    expect(radios().some((radio) => radio.checked)).toBe(false)
+  })
+})

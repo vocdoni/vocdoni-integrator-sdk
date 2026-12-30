@@ -150,6 +150,7 @@ const {
   authToken,     // string | null — verified CSP token; null until authenticated
   connected,     // boolean — true once the voter holds a verified authToken
   challengePending, // boolean — true after a 2FA auth0() until auth1() confirms it (or clear() drops it)
+  voterChanges,  // number — counts sessions cleared, or taken over by an auth0() with another `voterRef` or other data
   weight,        // number | null — census weight (decoded from hex)
   auth0,         // (participant: AuthRequest) => Promise<void>
   auth1,         // (solution: string | string[]) => Promise<void> — confirm 2FA OTP
@@ -294,7 +295,7 @@ await auth1('123456')
 // connected === true
 ```
 
-`useElectionAuth()` returns just the session slice (`authToken`, `connected`, `challengePending`, `weight`, `auth0`, `auth1`, `resend`, `check`, `sign`, `signBatch`, `clear`) from its own context — auth-only widgets (identify forms, OTP inputs, logout buttons) using it don't re-render when election data or results update. Its `clear()` is equivalent to `clearVoter()`: clearing the session also resets the vote state.
+`useElectionAuth()` returns just the session slice (`authToken`, `connected`, `challengePending`, `voterChanges`, `weight`, `auth0`, `auth1`, `resend`, `check`, `sign`, `signBatch`, `clear`) from its own context — auth-only widgets (identify forms, OTP inputs, logout buttons) using it don't re-render when election data or results update. Its `clear()` is equivalent to `clearVoter()`: clearing the session also resets the vote state.
 
 `vote(encodedBallots, memos?)` takes one pre-encoded `number[]` per question (plus optional per-question memo strings — free-text notes like an open "Other" answer, max 256 UTF-8 bytes each, validated pre-flight; ⚠️ memos ride the envelope in cleartext even for secret questions), casts a separate Vochain vote for each, and returns the first nullifier cast by the call. In `react-components`, registering reserved `memo.{index}` fields (`memo.0`, `memo.1`, …) in the questions form collects memos automatically.
 
@@ -573,17 +574,23 @@ is `ineligible` shows `vote.disabled.question_ineligible` in place of its fields
 answer, and is left out of the confirmation; `lockedQuestionNotice` checks voted, then
 ineligible, then not open.
 
-**Branch on the code, not the message.** `root.vote` also carries what the message was made
-of. `voteFormError(fmethods.formState.errors)` returns
-`{ type: 'vote', message, code, error, failed }` (`VoteFormError`), or `undefined` when no
-cast has failed: `error` is the thrown error itself, and `failed` holds
-`{ questionId, code, error }` (`VoteQuestionFailure`) per failed question of a
-`PartialVoteError`, `[]` for any other error. It clears with the message: when the form's
-`vote` starts, when `handleSubmit` runs (even if field validation then fails), and when the
-`election` object changes. For an error caught from `useElection().vote()`, `voteErrorCode(error)`
-and `voteErrorFailures(error)` give the same code and list. All are exported from
-`@vocdoni/react-components`, which matches errors by `name`, not `instanceof`, and never
-follows `cause`.
+**Branch on the code, not the message.** `root.vote` also carries what the message was made of.
+`voteFormError(fmethods.formState.errors)` returns `undefined` when there is no vote error.
+Otherwise it returns `{ type: 'vote', message, code, error, failed }` (`VoteFormError`):
+`error` is the thrown error itself, except for `ballot_changed`, where nothing was thrown and
+the form builds the error. `failed` holds `{ questionId, code, error }` (`VoteQuestionFailure`)
+per failed question of a `PartialVoteError`, `[]` for any other error. It clears with the
+message: when the form's `vote` starts, when `handleSubmit` runs (even if field validation then
+fails), when the form resets (see "When the form resets"), and when the questions it is about
+are confirmed later (e.g. a stored tx re-sent), except for `already_voted`. It also clears when
+at least one of those questions is recorded and every other one is ended, canceled, in results
+or ineligible (a paused question is not final). For `no_open_question`, `closed` and
+`not_votable`, it clears once a question seen not open after the failure is open (`ONGOING` or
+`READY`) again: an `ONGOING` question right after the failure does not clear it, since the
+backend may still refuse it. For an error caught from `useElection().vote()`,
+`voteErrorCode(error)` and `voteErrorFailures(error)` give the same code and list. All are
+exported from `@vocdoni/react-components`, which matches errors by `name`, not `instanceof`,
+and never follows `cause`.
 
 | `code` (`VoteErrorCode`) | Thrown by `vote()` |
 |---|---|
@@ -597,6 +604,7 @@ follows `cause`.
 | `invalid_ballot` | the relay rejected the ballot (`ApiErrorCode.InvalidBallot`, 40187); reads `errors.invalid_ballot` |
 | `not_in_census`, `zero_weight`, `unavailable`, `unknown_election` | a sign refusal with that whole-request reason, or with that as the one reason of its ballots |
 | `outcome_unknown` | `VoteOutcomeUnknownError`, or its message from a `@vocdoni/react-providers` without the class. The vote may have landed: submit again |
+| `ballot_changed` | not thrown: the form's `vote` sets it when the ballot changed while the confirmation was open. Nothing was cast |
 | `unconfirmed` | `UnconfirmedVoteError`. Submitting again does not help |
 | `unknown` | anything else: a pre-flight error, a failed status check, a batch rejected as a unit, a whole-request refusal with another reason |
 
@@ -619,6 +627,27 @@ Consequently `useQuestionsForm().vote(values)` resolves `false` on a failed cast
 than rejecting — same as when the voter cancels the confirmation, and the same contract
 the encode-error branch already used. `useElection().vote()` still throws, so a custom UI
 that drives the cast itself keeps full control of the error.
+
+**When the form resets.** The form clears the answers, the `memo.{index}` fields and
+`root.vote` only when the process or its ballot changes, or the voter's session ends: a
+question's or a choice's presence, order or texts, or a question's `type`, `typeSetup`,
+`ballotProtocol` or `metadata`. A read that only changes status, results, vote counts, dates or
+encryption keys keeps them. If the ballot changes while the confirmation is open, `vote` resolves
+`false` with nothing cast and sets `root.vote` with the code `ballot_changed` (no error if the
+process itself changed). The session ends when `authToken` goes away or is replaced (`clearVoter()`,
+`useElectionAuth().clear()`, a new `auth0` over a live session), also for the same voter signing in
+again: the form cannot tell who holds the new token. `clear()` while a 2FA code is pending ends it
+too. Another person identifying with `auth0()`, over a pending code or a live session, ends it as
+well. Over a pending code, the same `voterRef` or the same `auth0()` data keeps the answers; other
+data, or no `voterRef` and no Web Crypto, counts as another person (see `voterChanges`). The
+built-in Start over does not call `clear()`, so it keeps the answers until another person
+identifies. A confirmation open at that moment is closed and `vote` resolves `false` with
+nothing cast and no error. A form that unmounts with its confirmation open closes it the same way.
+A form that its own prompt replaces in place (the app shows the prompt instead of the form)
+does not close it: the vote is cast once confirmed.
+Answers picked with no session are kept through the first login. An expired token changes nothing
+until the app clears the session. The reset does not reach a custom slot's local state, and a
+mounted uncontrolled input registered under another name keeps its text: clear those in the app.
 
 **Casting a subset from the form.** `useQuestionsForm().vote(values, { only })` treats the
 questions outside `only` like locked ones: no unsupported check, left out of the

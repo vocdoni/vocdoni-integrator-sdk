@@ -49,6 +49,7 @@
     "vote_refused_unknown_election": "Your ballot names a question that is not part of this vote. Reload the page and try again.",
     "vote_partial": "Only part of your vote was cast: {{ cast }} of {{ total }} questions were recorded. {{ detail }} Submit again to retry the ones that failed.",
     "vote_unconfirmed": "Your vote could not be confirmed yet. It may still be recorded: submit again in a moment to check.",
+    "vote_ballot_changed": "The ballot changed while you were confirming. Your vote was not cast: answer again and submit.",
     "wrong_data_description": "The specified data is not correct",
     "wrong_data_title": "Wrong data"
   },

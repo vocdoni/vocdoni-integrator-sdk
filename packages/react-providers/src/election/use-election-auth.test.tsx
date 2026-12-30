@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockProcess } from '../../../../mocks/handlers'
 import { server } from '../../../../mocks/server'
 import { TestProvider } from '../test-utils'
@@ -481,5 +481,75 @@ describe('useElectionAuth', () => {
         result.current.auth.signBatch([{ electionId: 'aa'.repeat(32), address: '0x' + '11'.repeat(20) }]),
       ).rejects.toThrow(/authenticate/)
     })
+  })
+})
+
+describe('voterChanges', () => {
+  const identify = async (result: { current: ReturnType<typeof useHooks> }, memberNumber: string) => {
+    await act(async () => {
+      await result.current.auth.auth0({ memberNumber })
+    })
+  }
+
+  it('does not move on the first identification, nor on the same member identifying again while pending', async () => {
+    const { result } = renderHook(useHooks, { wrapper })
+    await waitFor(() => expect(result.current.election.election).not.toBeNull())
+
+    await identify(result, '5')
+    expect(result.current.auth.voterChanges).toBe(0)
+
+    await identify(result, '5')
+    expect(result.current.auth.voterChanges).toBe(0)
+  })
+
+  it('moves when another member identifies over a pending code', async () => {
+    const { result } = renderHook(useHooks, { wrapper })
+    await waitFor(() => expect(result.current.election.election).not.toBeNull())
+    await identify(result, '5')
+
+    await identify(result, '6')
+
+    expect(result.current.auth.voterChanges).toBe(1)
+    expect(result.current.election.voterChanges).toBe(1)
+  })
+
+  it('moves when another member identifies over a connected session', async () => {
+    useAuthOnlyCensus()
+    const { result } = renderHook(useHooks, { wrapper })
+    await waitFor(() => expect(result.current.election.election).not.toBeNull())
+    await identify(result, '5')
+    expect(result.current.auth.connected).toBe(true)
+
+    await identify(result, '6')
+
+    expect(result.current.auth.voterChanges).toBe(1)
+  })
+
+  it('moves on every repeat when nothing tells the voters apart', async () => {
+    const { result } = renderHook(useHooks, { wrapper })
+    await waitFor(() => expect(result.current.election.election).not.toBeNull())
+    const subtle = vi.spyOn(globalThis.crypto, 'subtle', 'get').mockReturnValue(undefined as never)
+    try {
+      await identify(result, '5')
+      await identify(result, '5')
+    } finally {
+      subtle.mockRestore()
+    }
+
+    expect(result.current.auth.voterChanges).toBe(1)
+  })
+
+  it('moves once for a clear() and the new member after it, and not for a clear() with no session', async () => {
+    const { result } = renderHook(useHooks, { wrapper })
+    await waitFor(() => expect(result.current.election.election).not.toBeNull())
+    act(() => result.current.auth.clear())
+    expect(result.current.auth.voterChanges).toBe(0)
+    await identify(result, '5')
+
+    act(() => result.current.auth.clear())
+    expect(result.current.auth.voterChanges).toBe(1)
+    await identify(result, '7')
+
+    expect(result.current.auth.voterChanges).toBe(1)
   })
 })
