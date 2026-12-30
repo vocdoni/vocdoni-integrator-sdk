@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   status: 'ONGOING' as string,
   voterQuestions: undefined as Array<{ questionId: string; hasVoted: boolean }> | undefined,
   pendingVotes: undefined as Record<string, true> | undefined,
+  authToken: undefined as string | null | undefined,
 }))
 vi.mock('@vocdoni/react-providers', () => ({
   useElection: () => ({
@@ -26,6 +27,7 @@ vi.mock('@vocdoni/react-providers', () => ({
     voteStatus: state.voteStatus,
     voterQuestions: state.voterQuestions,
     pendingVotes: state.pendingVotes,
+    authToken: state.authToken,
   }),
 }))
 vi.mock('../../../confirm/useConfirm', () => ({
@@ -66,6 +68,7 @@ function setup(election: ReturnType<typeof makeProcess> | null, confirmResult = 
   state.voteStatus = undefined
   state.voterQuestions = undefined
   state.pendingVotes = undefined
+  state.authToken = undefined
   return renderHook(useQuestionsForm, { wrapper })
 }
 
@@ -855,5 +858,129 @@ describe('a background read while the voter answers', () => {
       withState(hook, { voterQuestions: [{ questionId: 'q-0', hasVoted: true }, { questionId: 'q-1', hasVoted: true }] })
       expect(errorOf(hook)).toMatchObject({ code: 'already_voted' })
     })
+  })
+})
+
+// The session is the provider's `authToken`: a token that goes away, or is replaced, is a voter who left.
+describe('a voter session that ends while the form holds answers', () => {
+  const election = () => makeProcess({ questions: twoQuestions })
+
+  // A signed-in voter's answers, a memo and a vote error.
+  const answeredAs = (token: string | null) => {
+    const hook = setup(election())
+    state.authToken = token
+    hook.rerender()
+    act(() => {
+      hook.result.current.fmethods.setValue('0', '1')
+      hook.result.current.fmethods.setValue('1', '0')
+      hook.result.current.fmethods.setValue('memo.0', 'Other: neither')
+      hook.result.current.fmethods.setError('root.vote', { type: 'vote', message: 'Could not cast the vote' })
+    })
+    return hook
+  }
+
+  const session = (hook: ReturnType<typeof setup>, token: string | null) => {
+    state.authToken = token
+    hook.rerender()
+  }
+
+  const expectEmpty = (hook: ReturnType<typeof setup>) => {
+    const { fmethods } = hook.result.current
+    expect(fmethods.getValues('0')).toBe('')
+    expect(fmethods.getValues('1')).toBe('')
+    expect(fmethods.getValues('memo.0')).toBe('')
+    expect(fmethods.getFieldState('root.vote').error).toBeUndefined()
+  }
+
+  const expectKept = (hook: ReturnType<typeof setup>) => {
+    const { fmethods } = hook.result.current
+    expect(fmethods.getValues('0')).toBe('1')
+    expect(fmethods.getValues('memo.0')).toBe('Other: neither')
+    expect(fmethods.getFieldState('root.vote').error?.message).toBe('Could not cast the vote')
+  }
+
+  it('empties the form when the token goes away', () => {
+    const hook = answeredAs('token-a')
+    session(hook, null)
+    expectEmpty(hook)
+  })
+
+  it('empties the form when another token replaces it in the same render', () => {
+    const hook = answeredAs('token-a')
+    session(hook, 'token-b')
+    expectEmpty(hook)
+  })
+
+  it('keeps the answers of a visitor with no session when the first token arrives', () => {
+    const hook = answeredAs(null)
+    session(hook, 'token-a')
+    expectKept(hook)
+  })
+
+  it('keeps the answers while the same token stays, through a status read and a recorded vote', () => {
+    const hook = answeredAs('token-a')
+    state.election = { ...state.election!, questions: state.election!.questions.map((q) => ({ ...q, status: 'PAUSED' })) }
+    state.voteStatus = { 'q-1': 'confirmed' }
+    state.voterQuestions = [{ questionId: 'q-1', hasVoted: true }]
+    hook.rerender()
+    expectKept(hook)
+  })
+
+  it('empties the form when the voter leaves while the election is null and the same process comes back', () => {
+    const hook = answeredAs('token-a')
+    const loaded = state.election
+    state.election = null
+    session(hook, null)
+    state.election = loaded
+    hook.rerender()
+    expectEmpty(hook)
+  })
+
+  it('empties a mounted memo input', () => {
+    state.election = election()
+    state.authToken = 'token-a'
+    let form: ReturnType<typeof useQuestionsForm> | undefined
+    const Harness = () => {
+      form = useQuestionsForm()
+      return <input aria-label='memo' {...form.fmethods.register('memo.0')} />
+    }
+    const { getByLabelText, rerender } = render(<Harness />, { wrapper })
+    const input = getByLabelText('memo') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'Other: neither' } })
+
+    state.authToken = null
+    rerender(<Harness />)
+    expect(input.value).toBe('')
+    expect(form!.fmethods.getValues('memo.0')).toBe('')
+    state.authToken = undefined
+  })
+
+  it('does not cast a confirmation accepted after the voter left, and shows no error', async () => {
+    const hook = answeredAs('token-a')
+    let release = () => {}
+    state.gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const cast = hook.result.current.vote({ '0': '1', '1': '0' })
+    session(hook, 'token-b')
+    release()
+
+    await expect(cast).resolves.toBe(false)
+    expect(state.vote).not.toHaveBeenCalled()
+    expect(hook.result.current.fmethods.getFieldState('root.vote').error).toBeUndefined()
+  })
+
+  it('does not show the next voter the failure of a cast sent before the voter left', async () => {
+    const hook = answeredAs('token-a')
+    const pending: { reject?: (error: Error) => void } = {}
+    state.vote.mockImplementation(() => new Promise((_resolve, rej) => (pending.reject = rej)))
+    const cast = hook.result.current.vote({ '0': '1', '1': '0' })
+    await waitFor(() => expect(state.vote).toHaveBeenCalled())
+
+    session(hook, null)
+    pending.reject?.(new Error('relay refused'))
+
+    await expect(cast).resolves.toBe(false)
+    expect(hook.result.current.fmethods.getFieldState('root.vote').error).toBeUndefined()
   })
 })

@@ -4,11 +4,13 @@ import {
   BaseSyntheticEvent,
   createContext,
   PropsWithChildren,
+  ReactElement,
   useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
 } from 'react'
 import { FieldValues, FormProvider, useForm, UseFormReturn } from 'react-hook-form'
 import { EnsureConfirmProvider } from '../../../confirm/ConfirmProvider'
@@ -153,16 +155,37 @@ export const QuestionsFormProvider = (props: PropsWithChildren<QuestionsFormProv
 
 const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFormProviderProps>) => {
   const fmethods = useForm()
-  const { confirm } = useConfirm()
-  const { election, status, vote: baseVote, pendingVotes, voteStatus, voterQuestions } = useElection()
+  const confirmState = useConfirm()
+  const { confirm } = confirmState
+  const {
+    election,
+    status,
+    vote: baseVote,
+    pendingVotes,
+    voteStatus,
+    voterQuestions,
+    authToken,
+    challengePending,
+  } = useElection()
   const t = useReactComponentsLocalize()
   const ballotKey = useMemo(() => (election ? ballotSignature(election) : undefined), [election])
   // The process and ballot the form's values belong to.
   const formBallot = useRef<{ id: string; key?: string } | undefined>(undefined)
   // The questions the shown vote error is about, until the provider confirms them all.
   const pendingVote = useRef<{ questionIds: string[]; code: VoteErrorCode } | undefined>(undefined)
+  // The session the form's values were typed under, and how many sessions have ended since the mount.
+  const formVoter = useRef<{ token?: string | null; pending: boolean; ended: number }>({ pending: false, ended: 0 })
+  // The ended count as of this render: a submit validated under an earlier session casts nothing.
+  const [session, setSession] = useState(0)
+  // The provider's latest state: a cancel must see the prompt open now, not the one of an old render.
+  const latestConfirm = useRef(confirmState)
+  latestConfirm.current = confirmState
+  // This form's own prompt: a shared ConfirmProvider may show another one over it.
+  const ownPrompt = useRef<ReactElement | undefined>(undefined)
 
   const vote = async (values: FieldValues, options?: VoteCallOptions | BaseSyntheticEvent) => {
+    // Validated under a voter who has since left: its answers are not the next voter's to confirm or cast.
+    if (formVoter.current.ended !== session) return false
     // Outside handleSubmit nothing else clears the last cast's error.
     fmethods.clearErrors('root.vote')
     pendingVote.current = undefined
@@ -218,9 +241,16 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
 
     // Every question locked (e.g. a pending re-send): nothing to summarize, so submit straight away.
     const allLocked = locked.length === election.questions.length
-    if (!allLocked && !(await confirm(<QuestionsConfirmation election={election} answers={values} skip={locked} />))) {
-      return false
+    if (!allLocked) {
+      const prompt = <QuestionsConfirmation election={election} answers={values} skip={locked} />
+      ownPrompt.current = prompt
+      const confirmed = await confirm(prompt).finally(() => {
+        if (ownPrompt.current === prompt) ownPrompt.current = undefined
+      })
+      if (!confirmed) return false
     }
+    // The voter who submitted is gone: these answers are not the next one's to cast, nor to be told about.
+    if (formVoter.current.ended !== session) return false
     // The ballot changed during the confirmation: the answers were reset under the voter, so say so.
     if (formBallot.current?.key !== ballotKey) {
       if (formBallot.current?.id === election.id) fmethods.setError('root.vote', ballotChangedError(t))
@@ -306,8 +336,8 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
         error,
         failed: voteErrorFailures(error),
       }
-      // The form has moved on to another process: this cast's failure is not its to show.
-      if (formBallot.current?.id !== election.id) return false
+      // The form has moved on to another process or voter: this cast's failure is not its to show.
+      if (formBallot.current?.id !== election.id || formVoter.current.ended !== session) return false
       fmethods.setError('root.vote', formError)
       // The provider may complete these questions by itself, which would leave the error stale.
       const questionIds = formError.failed.length ? formError.failed.map((f) => f.questionId) : sent
@@ -345,6 +375,33 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
       }),
     })
   }
+
+  // Ends the session for this form: its own open prompt is closed, and a vote from the ended session casts
+  // nothing.
+  const endSession = () => {
+    formVoter.current.ended += 1
+    setSession(formVoter.current.ended)
+    const { prompt, isOpen, cancel } = latestConfirm.current
+    if (ownPrompt.current !== undefined && prompt === ownPrompt.current && isOpen) cancel?.()
+  }
+
+  // Unmounting ends the session too: an app that drops the form at logout must not keep its prompt open.
+  useEffect(() => () => endSession(), [])
+
+  // A session that ends (logout, another login over it, or a 2FA code abandoned) leaves a form the next
+  // voter must not see. Answers picked with no session are kept: they belong to whoever signs in next.
+  useBallotEffect(() => {
+    const previous = formVoter.current
+    const tokenEnded = !!previous.token && previous.token !== authToken
+    const challengeEnded = previous.pending && !challengePending && !authToken
+    formVoter.current = { ...previous, token: authToken, pending: !!challengePending }
+    if (!tokenEnded && !challengeEnded) return
+    endSession()
+    if (formBallot.current === undefined) return
+    // Without its key the ballot reads as replaced, now or when the election is back.
+    formBallot.current = { id: formBallot.current.id }
+    syncBallot()
+  }, [authToken, challengePending])
 
   useBallotEffect(() => {
     if (formBallot.current !== undefined) syncBallot()

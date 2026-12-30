@@ -623,12 +623,20 @@ the encode-error branch already used. `useElection().vote()` still throws, so a 
 that drives the cast itself keeps full control of the error.
 
 **When the form resets.** The form clears the answers, the `memo.{index}` fields and
-`root.vote` only when the process or its ballot changes: a question's or a choice's presence,
-order or texts, or a question's `type`, `typeSetup`, `ballotProtocol` or `metadata`. A read
-that only changes status, results, vote counts, dates or encryption keys keeps them. If the
-ballot changes while the confirmation is open, `vote` resolves `false` with nothing cast and
-sets `root.vote` with the code `ballot_changed` (no error if the process itself changed). The reset does not reach a custom slot's local state, and a mounted
-uncontrolled input registered under another name keeps its text: clear those in the app.
+`root.vote` only when the process or its ballot changes, or the voter's session ends: a
+question's or a choice's presence, order or texts, or a question's `type`, `typeSetup`,
+`ballotProtocol` or `metadata`. A read that only changes status, results, vote counts, dates or
+encryption keys keeps them. If the ballot changes while the confirmation is open, `vote` resolves
+`false` with nothing cast and sets `root.vote` with the code `ballot_changed` (no error if the
+process itself changed). The session ends when `authToken` goes away or is replaced (`clearVoter()`,
+`useElectionAuth().clear()`, a new `auth0` over a live session), also for the same voter signing in
+again: the form cannot tell who holds the new token. `clear()` while a 2FA code is pending ends it
+too; the built-in Start over does not call it, so it keeps the answers. A confirmation open at that
+moment is closed and `vote` resolves `false` with nothing cast and no error. A form that unmounts
+with its confirmation open closes it the same way. Answers picked with no session are kept through
+the first login. An expired token changes nothing until the app clears the session. The reset does
+not reach a custom slot's local state, and a mounted uncontrolled input registered under another
+name keeps its text: clear those in the app.
 
 **Casting a subset from the form.** `useQuestionsForm().vote(values, { only })` treats the
 questions outside `only` like locked ones: no unsupported check, left out of the
