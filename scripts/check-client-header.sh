@@ -25,15 +25,19 @@ failed=0
 # LTS and TRY answer on a vocdoni.io and a vocdoni.net name, each with its own edge rules.
 for host in api.vocdoni.io saas-api-lts.vocdoni.net api-try.vocdoni.io saas-api-try.vocdoni.net saas-api-stg.vocdoni.net; do
   url="https://$host/info"
-  headers=$(curl -fsS -o /dev/null -D - --max-time 20 -X OPTIONS "$url" \
+  answer=$(curl -sS -o /dev/null --retry 3 --max-time 20 -X OPTIONS "$url" \
+    -w '%{http_code}|%header{access-control-allow-origin}|%header{access-control-allow-headers}' \
     -H 'Origin: https://example.com' \
     -H 'Access-Control-Request-Method: GET' \
-    -H 'Access-Control-Request-Headers: x-vocdoni-client') || headers=""
-  allowed=$(grep -i '^access-control-allow-headers:' <<<"$headers" | cut -d: -f2- | tr -d ' \r' | tr ',' '\n') || allowed=""
-  if grep -ixq 'x-vocdoni-client' <<<"$allowed"; then
+    -H 'Access-Control-Request-Headers: x-vocdoni-client') || answer="000||"
+  IFS='|' read -r code origin allowed <<<"$answer"
+  if [[ $code != 2?? ]]; then
+    echo "::error::$url answered $code to a CORS preflight (000: no answer): see whether the API is up, then run this job again." >&2
+    failed=1
+  elif [[ $origin == '*' || $origin == https://example.com ]] && tr -d ' ' <<<"$allowed" | tr ',' '\n' | grep -ixq 'x-vocdoni-client'; then
     echo "$url allows X-Vocdoni-Client"
   else
-    echo "::error::$url does not allow X-Vocdoni-Client: publishing would break browser clients. Deploy a saas-backend that" \
+    echo "::error::$url does not allow X-Vocdoni-Client from any origin: publishing would break browser clients. Deploy a saas-backend that" \
       "allows it, or fix what rewrites its CORS headers, then run this job again." >&2
     failed=1
   fi
