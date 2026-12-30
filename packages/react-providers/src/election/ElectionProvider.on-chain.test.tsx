@@ -3975,12 +3975,30 @@ describe('ElectionProvider — voter check reasons, server end, zero weight and 
     expect(result.current.voteStatus['q-0']).not.toBe('confirming')
   })
 
-  it('a re-send in flight when refreshVoter() reads the server end: once the job settles, the question is not stuck', async () => {
-    useTwoQuestions(false, ['ONGOING', 'ONGOING'], FUTURE_END)
+  it('a question change that re-runs the connect check during a re-send: the server end does not strand the question', async () => {
     // A pending job must stay in flight past the test's waits; the default 300 ms would fail it first.
+    // The refetch picks up the question change; the wire status stays the same.
+    let q1Status = 'PAUSED'
+    server.use(
+      http.get('http://localhost/processes/:id', ({ params }) =>
+        HttpResponse.json({
+          ...mockProcess,
+          id: params.id as string,
+          endDate: FUTURE_END,
+          questions: [
+            { ...mockProcess.questions[0], id: 'q-0', upstreamId: UPSTREAM_A, status: 'ONGOING' },
+            { ...mockProcess.questions[0], id: 'q-1', upstreamId: UPSTREAM_B, status: q1Status },
+          ],
+        }),
+      ),
+    )
     const LongJobWrapper = ({ children }: { children: React.ReactNode }) => (
       <TestProvider>
-        <ElectionProvider id={mockProcess.id} voteOptions={{ jobTimeoutMs: 60_000, reconcile: { attempts: 3, intervalMs: 20 } }}>
+        <ElectionProvider
+          id={mockProcess.id}
+          queryOptions={{ refetchInterval: 20 }}
+          voteOptions={{ jobTimeoutMs: 60_000, reconcile: { attempts: 3, intervalMs: 20 } }}
+        >
           {children}
         </ElectionProvider>
       </TestProvider>
@@ -3998,13 +4016,48 @@ describe('ElectionProvider — voter check reasons, server end, zero weight and 
     expect(batches).toHaveLength(1)
 
     ended = true
-    act(() => result.current.refreshVoter())
+    q1Status = 'READY'
     await waitFor(() => expect(result.current.endedByServer).toBe(true))
 
     settle = true
     await waitFor(() => expect(result.current.voting).toBe(false))
     expect(result.current.voteStatus['q-0']).not.toBe('submitting')
     expect(result.current.voteStatus['q-0']).not.toBe('confirming')
+  })
+
+  it('refreshVoter() during a pending relay makes no check and applies nothing; once the relay settles, a read runs and sees the server end', async () => {
+    retryDelay.ms = 20
+    useTwoQuestions(false, ['ONGOING', 'ONGOING'], FUTURE_END)
+    const LongJobWrapper = ({ children }: { children: React.ReactNode }) => (
+      <TestProvider>
+        <ElectionProvider id={mockProcess.id} voteOptions={{ jobTimeoutMs: 60_000, reconcile: { attempts: 3, intervalMs: 20 } }}>
+          {children}
+        </ElectionProvider>
+      </TestProvider>
+    )
+    let ended = false
+    const calls = mockCheck(() => (ended ? closedAll() : [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)]))
+    mockSignInfo(() => [{ questionId: 'q-0', nullifier: NULLIFIER }])
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    let settle = false
+    const { batches } = mockSignAndRelay(() => (settle ? jobOf(['failed']) : 'pending'))
+
+    const { result } = renderHook(useVoter, { wrapper: LongJobWrapper })
+    await connect(result)
+    await waitFor(() => expect(['submitting', 'confirming']).toContain(result.current.voteStatus['q-0']))
+    expect(batches).toHaveLength(1)
+
+    const before = calls.count
+    ended = true
+    act(() => result.current.refreshVoter())
+    await act(() => sleep(100))
+    expect(calls.count).toBe(before)
+    expect(result.current.endedByServer).toBe(false)
+
+    settle = true
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+    expect(calls.count).toBeGreaterThan(before)
+    expect(batches).toHaveLength(1)
   })
 
   it('a check applied inside vote() sets the server end, and the latch flip settles', async () => {
@@ -4182,8 +4235,10 @@ describe('ElectionProvider — refreshVoter() and the check are read-only', () =
     let release = () => {}
     const held = new Promise<void>((resolve) => (release = resolve))
     let hold = true
+    let checks = 0
     server.use(
       http.post('http://localhost/processes/:processId/check', async () => {
+        checks++
         if (hold) await held
         return HttpResponse.json({
           belongsToProcess: true,
@@ -4205,6 +4260,7 @@ describe('ElectionProvider — refreshVoter() and the check are read-only', () =
     await waitFor(() => expect(result.current.voterLoaded).toBe(true))
     await act(() => sleep(100))
     expect(batches).toHaveLength(1)
+    expect(checks).toBe(2)
   })
 
   it('a failed connect check is retried by itself; the retry does not re-send, and the next vote() sends the stored vote', async () => {
@@ -4346,5 +4402,120 @@ describe('ElectionProvider — refreshVoter() and the check are read-only', () =
     await act(() => sleep(50))
     expect(result.current.voterLoaded).toBe(false)
     expect(result.current.voterQuestions).toHaveLength(0)
+  })
+
+  it('a check answered before a cast leaves the stored vote in place when it lands, and a later check still runs', async () => {
+    useTwoQuestions(false, ['ONGOING', 'ONGOING'], FUTURE_END)
+    let signed = false
+    let checks = 0
+    let holdCall = 0
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    server.use(
+      http.post('http://localhost/processes/:processId/check', async () => {
+        const n = ++checks
+        // Answers what the server knew when the check arrived: before the cast signs.
+        const body = {
+          belongsToProcess: true,
+          weight: MOCK_WEIGHT_HEX,
+          questions: [q('q-0', UPSTREAM_A, { hasSigned: signed }), q('q-1', UPSTREAM_B)],
+        }
+        if (n === holdCall) await held
+        return HttpResponse.json(body)
+      }),
+    )
+    mockSignInfo(() => (signed ? [{ questionId: 'q-0', nullifier: strip0x(ownNullifier(UPSTREAM_A) ?? '') }] : []))
+    mockSignAndRelay()
+    const posts = relayUnavailable()
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    holdCall = checks + 1
+    act(() => result.current.refreshVoter())
+    await waitFor(() => expect(checks).toBe(2))
+
+    await expect(result.current.vote([[0], [1]], undefined, { only: ['q-0'] })).rejects.toThrow()
+    expect(posts.count).toBe(1)
+
+    // The server now reports the signed tx: a fresh read marks it pending.
+    signed = true
+    await act(async () => result.current.refreshVoter())
+    await waitFor(() => expect(result.current.pendingVotes['q-0']).toBe(true))
+    const status = result.current.voteStatus['q-0']
+
+    // The answer computed before the cast lands last: it must not clear the stored tx.
+    release()
+    await act(() => sleep(100))
+    expect(result.current.pendingVotes['q-0']).toBe(true)
+    expect(result.current.voteStatus['q-0']).toBe(status)
+
+    // A check after the cast still runs.
+    await act(async () => result.current.refreshVoter())
+    await waitFor(() => expect(checks).toBe(5))
+  })
+
+  it('a voter check that ends while a relay is in flight applies nothing', async () => {
+    useTwoQuestions(false, ['ONGOING', 'ONGOING'], FUTURE_END)
+    let checks = 0
+    let holdCall = 0
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    server.use(
+      http.post('http://localhost/processes/:processId/check', async () => {
+        const n = ++checks
+        const body = {
+          belongsToProcess: true,
+          weight: MOCK_WEIGHT_HEX,
+          questions: [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)],
+        }
+        if (n === holdCall) await held
+        return HttpResponse.json(body)
+      }),
+    )
+    mockSignInfo(() => [])
+    let settle = false
+    const { batches } = mockSignAndRelay(() => (settle ? jobOf(['completed']) : 'pending'))
+
+    const { result } = renderHook(useVoter, { wrapper: LongJobWrapper })
+    await connect(result)
+    holdCall = checks + 1
+    act(() => result.current.refreshVoter())
+    await waitFor(() => expect(checks).toBe(2))
+
+    const cast = result.current.vote([[0], [1]], undefined, { only: ['q-0'] })
+    await waitFor(() => expect(batches).toHaveLength(1))
+    const status = result.current.voteStatus['q-0']
+    const pending = result.current.pendingVotes
+
+    release()
+    await act(() => sleep(100))
+    expect(result.current.voteStatus['q-0']).toBe(status)
+    expect(result.current.pendingVotes).toEqual(pending)
+
+    settle = true
+    await cast
+    expect(batches).toHaveLength(1)
+  })
+
+  it('no voter check is requested while a cast is in flight', async () => {
+    useTwoQuestions(false, ['ONGOING', 'ONGOING'], FUTURE_END)
+    const calls = mockCheck(() => [q('q-0', UPSTREAM_A), q('q-1', UPSTREAM_B)])
+    mockSignInfo(() => [])
+    let settle = false
+    const { batches } = mockSignAndRelay(() => (settle ? jobOf(['completed']) : 'pending'))
+
+    const { result } = renderHook(useVoter, { wrapper: LongJobWrapper })
+    await connect(result)
+    const cast = result.current.vote([[0], [1]], undefined, { only: ['q-0'] })
+    await waitFor(() => expect(batches).toHaveLength(1))
+
+    const before = calls.count
+    act(() => result.current.refreshVoter())
+    focusAndReconnect()
+    await act(() => sleep(100))
+    expect(calls.count).toBe(before)
+
+    settle = true
+    await cast
   })
 })

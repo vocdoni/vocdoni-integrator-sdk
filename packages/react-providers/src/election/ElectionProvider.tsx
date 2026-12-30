@@ -775,6 +775,8 @@ export function ElectionProvider({
   const connectKeyRef = useRef('')
   // Counts the connect effect's runs. A read started by an earlier run applies nothing.
   const connectRunRef = useRef(0)
+  // Counts the casts and relays started. A read that spans one applies nothing.
+  const castSeqRef = useRef(0)
   // Questions shown `ineligible` to this voter. Kept when a later check stops
   // reading them ineligible: the guard in castVotes needs what the form was shown.
   const shownIneligibleRef = useRef<Set<string>>(new Set())
@@ -788,17 +790,21 @@ export function ElectionProvider({
     enabled: session.connected && !!election,
     scope: sessionScope,
     read: async () => {
-      if (!election) return false
+      // No request while a cast or relay is in flight: its own state wins.
+      if (!election || castInFlightRef.current) return false
       const run = connectRunRef.current
+      const cast = castSeqRef.current
+      // A cast or relay that starts or ends while the check is out makes the answer stale.
+      const stale = () => connectRunRef.current !== run || castInFlightRef.current || castSeqRef.current !== cast
       let vs: VoterState
       try {
         vs = await resolveVoterState(client, election, await session.check(), session.owner, session.authToken!)
       } catch (err) {
-        if (connectRunRef.current !== run) return false
+        if (stale()) return false
         setVoterError(err instanceof Error ? err : new Error(String(err)))
         throw err
       }
-      if (connectRunRef.current !== run) return false
+      if (stale()) return false
       applyVoterState(vs)
       stateScopeRef.current = sessionScope
       return true
@@ -1163,6 +1169,7 @@ export function ElectionProvider({
           resyncRef.current = true
           return
         }
+        castSeqRef.current++
         castInFlightRef.current = true
         setVoting(true)
         setVoteStatus((prev) => ({ ...prev, ...Object.fromEntries(items.map((it) => [it.question.id, 'submitting'])) }))
@@ -1196,6 +1203,7 @@ export function ElectionProvider({
 
   const castVotes = useCallback(
     async (encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteCallOptions): Promise<string> => {
+      castSeqRef.current++
       if (!election) throw new Error('Election not loaded')
       if (!session.connected) throw new Error('Voter is not authenticated for this election')
       // The session this cast belongs to: once it changes, the result is not written.

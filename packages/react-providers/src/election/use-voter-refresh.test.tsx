@@ -235,4 +235,43 @@ describe('useVoterRefresh', () => {
     await act(async () => old.resolve(true))
     expect(readNew).toHaveBeenCalledTimes(1)
   })
+
+  it('a read that settles nothing runs again at the base delay, without counting a failure', async () => {
+    const read = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
+    const { result } = setup(read)
+    await act(async () => result.current.refresh())
+    expect(read).toHaveBeenCalledTimes(1)
+    await settle(4_999)
+    expect(read).toHaveBeenCalledTimes(1)
+    await settle(1)
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('a retry is not lost when its timer fires during a read that is then superseded', async () => {
+    const superseded = deferred()
+    const read = vi.fn().mockReturnValueOnce(superseded.promise).mockResolvedValue(true)
+    const { result } = setup(read)
+    await act(async () => result.current.refresh())
+    act(() => result.current.failed(failure(500)))
+    await settle(5_000)
+    expect(read).toHaveBeenCalledTimes(1)
+
+    await act(async () => superseded.resolve(false))
+    await settle(5_000)
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('stopping clears the re-run left by a read that settled nothing', async () => {
+    const read = vi.fn().mockResolvedValue(false)
+    const { result, rerender } = renderHook((props: Props) => useVoterRefresh(props), {
+      initialProps: { enabled: true, scope: 'a', read },
+    })
+    await act(async () => result.current.refresh())
+    expect(vi.getTimerCount()).toBe(1)
+
+    rerender({ enabled: false, scope: 'a', read })
+    expect(vi.getTimerCount()).toBe(0)
+    await settle(60_000)
+    expect(read).toHaveBeenCalledTimes(1)
+  })
 })

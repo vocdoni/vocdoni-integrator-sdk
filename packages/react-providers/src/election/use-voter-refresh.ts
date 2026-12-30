@@ -38,16 +38,21 @@ function createVoterRefresh(read: () => Promise<boolean>, factor: number) {
   async function run(): Promise<void> {
     const owner = generation
     reading = true
+    let settledNothing = false
     try {
-      await read()
+      settledNothing = !(await read())
     } catch (error) {
       if (owner === generation) failed(error)
     } finally {
-      if (owner !== generation) return
-      reading = false
-      if (again) {
-        again = false
-        void run()
+      if (owner === generation) {
+        reading = false
+        if (again) {
+          again = false
+          void run()
+        } else if (settledNothing && timer === undefined) {
+          // A read dropped by a cast or a supersession must run again, without counting a failure.
+          arm(checkRetryDelay(1, factor))
+        }
       }
     }
   }
@@ -63,18 +68,22 @@ function createVoterRefresh(read: () => Promise<boolean>, factor: number) {
     else void run()
   }
 
+  function arm(delay: number) {
+    clearTimer()
+    timer = setTimeout(() => {
+      timer = undefined
+      // Hidden or offline: the focus or reconnect listener starts the read instead.
+      if (focusManager.isFocused() && onlineManager.isOnline()) trigger()
+    }, delay)
+  }
+
   function failed(error: unknown) {
     if (!active) return
     clearTimer()
     if (!shouldRetryCheck(error)) return
     failures += 1
     const retryAfterMs = (error as { retryAfterMs?: number } | null)?.retryAfterMs ?? 0
-    const delay = Math.max(checkRetryDelay(failures, factor), retryAfterMs)
-    timer = setTimeout(() => {
-      timer = undefined
-      // Hidden or offline: the focus or reconnect listener starts the read instead.
-      if (focusManager.isFocused() && onlineManager.isOnline()) trigger()
-    }, delay)
+    arm(Math.max(checkRetryDelay(failures, factor), retryAfterMs))
   }
 
   function succeeded() {
