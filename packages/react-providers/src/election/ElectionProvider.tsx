@@ -1304,8 +1304,18 @@ export function ElectionProvider({
         !state.notVotable[question.id] &&
         inSet(question) &&
         !endedIn(state)
-      // A process the server ended takes no stored tx either.
-      const reusable = (state: VoterState) => (endedIn(state) ? [] : pendingItems(state))
+      // Set when the organizer ended this question early: the process may still run. Read from
+      // `checked`, since `notVotable` has no entry for a stored question.
+      const earlyEndOf = (state: VoterState, questionId: string) => {
+        const check = state.checked.questions.find((q) => q.questionId === questionId)
+        return check?.votableNow === false && (check.reason === 'closed' || check.reason === 'canceled') ? check.reason : undefined
+      }
+      // A process the server ended takes no stored tx either, and neither does a question it closed early.
+      const reusable = (state: VoterState) =>
+        endedIn(state) ? [] : pendingItems(state).filter(({ question }) => earlyEndOf(state, question.id) === undefined)
+      // The stored txs a re-check no longer re-sends: their 'submitting' status is reset.
+      const unsentOf = (before: RelayItem[], after: RelayItem[]) =>
+        before.filter((r) => !after.some((a) => a.question.id === r.question.id))
       // Reads `vs` when called: a re-check after a refused batch replaces it.
       const signable = (question: Question) => signableIn(vs, question)
       const droppedOf = (state: VoterState): DroppedQuestion[] =>
@@ -1343,9 +1353,12 @@ export function ElectionProvider({
           (q) => inSet(q) && (state.states[q.id] === 'open' || state.states[q.id] === 'pending'),
         )
         if (waiting.length > 0) {
-          // A stored question has no check reason, so only the end read here makes it ENDED.
+          // `notVotable` has no entry for a stored question, so its closed status is set here.
           const ended = endedIn(state)
-          const settled = waiting.map((q) => ({ ...q, status: withServerEnd(q.status, ended) ?? q.status }))
+          const settled = waiting.map((q) => {
+            const early = earlyEndOf(state, q.id)
+            return { ...q, status: (early && NOT_VOTABLE_STATUS.get(early)) || (withServerEnd(q.status, ended) ?? q.status) }
+          })
           return noOpenQuestionError(settled, state, isBeforeStart(election.startDate))
         }
         const unconfirmed = election.questions.flatMap((q) => {
@@ -1415,7 +1428,7 @@ export function ElectionProvider({
       // otherwise sit at 'signing'/'submitting' with nothing to settle it.
       if (!staleCast()) {
         const handled = election.questions.filter((q) =>
-          stateOf(q) === 'open' ? signable(q) : stateOf(q) !== 'pending' || isOpen(q),
+          stateOf(q) === 'open' ? signable(q) : stateOf(q) !== 'pending' || reused.some((r) => r.question.id === q.id),
         )
         // A pending question outside `only` keeps its status until it goes out with a named one.
         const kept = handled.filter((q) => stateOf(q) === 'pending' && !inSet(q)).map((q) => q.id)
@@ -1454,34 +1467,48 @@ export function ElectionProvider({
           if (!(err instanceof VocdoniApiError && err.status === 401)) throw err
           const refusal = signRefusal(err)
           if (refusal) {
-            // The backend names every refused ballot: drop exactly those and sign the rest once, no
-            // re-check. A whole-request reason (even sent with ballots), or a ballot outside this batch,
-            // stays an error.
+            // The backend names every refused ballot: drop exactly those and sign the rest once. A
+            // whole-request reason (even sent with ballots), or a ballot outside this batch, stays an error.
             const refused = refusedIn(
               open,
               refusal.reason === undefined ? refusal.ballots : undefined,
               !election.census?.anonymous,
             )
             if (!refused || staleCast()) throw err
-            const rest = open.filter(({ question }) => !refused.has(question.id))
+            let rest = open.filter(({ question }) => !refused.has(question.id))
+            const refusedNotVotable = Object.fromEntries([...refused].map(([id, reason]) => [id, { reason }]))
+            let unsent: RelayItem[] = []
+            // A refused 'closed' may be a stored question's: the refusal names only the ballots signed, so
+            // one fresh check says whether a stored tx still goes out. Its failure keeps the 401.
+            if (reused.length > 0 && [...refused.values()].includes('closed')) {
+              let next: VoterState
+              try {
+                next = await resolveVoterState(client, election, await session.check(), session.owner, session.authToken!)
+              } catch {
+                throw err
+              }
+              if (next.unverified || staleCast() || rest.some(({ question }) => next.states[question.id] !== 'open')) {
+                throw err
+              }
+              vs = { ...next, notVotable: { ...next.notVotable, ...refusedNotVotable } }
+              const resent = reusable(vs)
+              unsent = unsentOf(reused, resent)
+              reused = resent
+              rest = rest.filter(({ question }) => signable(question))
+              if (!staleCast()) applyVoterState(vs)
+            }
             // Nothing left to sign or re-send: a NoOpenQuestionError, as when the check reads every
             // open question not votable now, only if each reason says why the question is not open.
             if (rest.length + reusedCount() === 0 && ![...refused.values()].every((r) => NOT_VOTABLE_STATUS.has(r))) {
               throw err
             }
-            const removed = open.filter(({ question }) => refused.has(question.id))
-            vs = {
-              ...vs,
-              notVotable: {
-                ...vs.notVotable,
-                ...Object.fromEntries([...refused].map(([id, reason]) => [id, { reason }])),
-              },
-            }
+            vs = { ...vs, notVotable: { ...vs.notVotable, ...refusedNotVotable } }
+            const removed = open.filter((o) => !rest.includes(o))
             open = rest
             setDroppedQuestions(droppedOf(vs))
             setVoteStatus((prev) => {
               const st = { ...prev }
-              for (const { question } of removed) delete st[question.id]
+              for (const { question } of [...removed, ...unsent]) delete st[question.id]
               return st
             })
             if (open.length > 0) {
@@ -1515,13 +1542,15 @@ export function ElectionProvider({
             vs = next
             open = nextOpen
             // Same states as before, yet a re-check that reads the end re-sends none of the stored txs.
-            reused = reusable(next)
+            const resent = reusable(next)
+            const unsent = unsentOf(reused, resent)
+            reused = resent
             if (!staleCast()) {
               applyVoterState(next)
               setDroppedQuestions(droppedOf(next))
               setVoteStatus((prev) => {
                 const st = { ...prev }
-                for (const { question } of removed) delete st[question.id]
+                for (const { question } of [...removed, ...unsent]) delete st[question.id]
                 return st
               })
             }
