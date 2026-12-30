@@ -139,7 +139,7 @@ import { ElectionProvider, useElection } from '@vocdoni/react-providers'
 const {
   // data
   election,      // VotingProcessResponse | null — full process with questions[]
-  status,        // QuestionStatus | null — derived from all question statuses
+  status,        // QuestionStatus | null — derived from all question statuses; ENDED once endedByServer
   chainId,       // string | null — Vochain chain id votes are signed against
   explorerUrl,   // string | null — explorer base: the explorerUrl prop, else the explorer of
                  //   chainId; null when neither resolves (an unknown chain)
@@ -167,12 +167,26 @@ const {
   isInCensus,    // boolean — true if voter belongs to this process's census
   voterQuestions,// ProcessQuestionStatus[] — per-question canVote/hasVoted/hasSigned/votableNow/reason (empty until connected);
                  //   hasVoted = on chain (an anonymous question verified via /votes/verify reads true);
-                 //   canVote false = in the census but outside this question's eligibility subset
-                 //   (its voteStatus reads 'ineligible'); votableNow false = not votable right now
-                 //   (reason says why), skipped by vote() and not read at connect
-  hasVoted,      // boolean — true once every question is on chain or ineligible, and at least one is on chain.
-                 //   After the process ends the check no longer tells an ineligible question from an unvoted
-                 //   one, so a session opened after the end reads false for such a voter
+                 //   canVote false with reason not_in_census/not_eligible = not this voter's question
+                 //   (its voteStatus reads 'ineligible' while isInCensus); canVote false with reason closed = the process
+                 //   is over; votableNow false = not votable right now (reason says why), skipped by
+                 //   vote() and not read at connect. See "Voter check reasons"
+  hasVoted,      // boolean — true once every question is on chain or ineligible, and at least one is on chain,
+                 //   also for a session opened after the end. A backend that sends no reason cannot tell an
+                 //   ineligible question from an unvoted one after the end, so such a session reads false there
+  endedByServer, // boolean — the voter check said the process is past its end by the server's clock.
+                 //   Kept across logout for this process and end date; dropped when the end date changes
+                 //   or a check reads a question canVote: true
+  zeroWeight,    // boolean — the last check reports the voter's census weight as zero
+                 //   (reason zero_weight). False once any question is voted or signed, and
+                 //   once the process ended
+  voterLoaded,   // boolean — a voter check has been applied for this session. False until then,
+                 //   after clearVoter(), and when another voter's session replaces this one
+  voterError,    // Error | null — why the last voter check outside vote() failed (a
+                 //   VocdoniApiError keeps its status); one inside vote() throws instead.
+                 //   Kept until any check succeeds
+  refreshVoter,  // () => void — reads the voter check again and applies it; never signs or
+                 //   re-sends a stored tx. No-op when disconnected
   pendingVotes,  // Record<questionId, true> — signed txs stored in this tab, not on chain yet;
                  //   re-sent on connect and by the next vote() while the question is open (process
                  //   and question ONGOING), so it waits while paused/upcoming/ended; render those
@@ -208,8 +222,8 @@ const {
   voteStatus,    // Record<questionId, 'signing'|'submitting'|'confirming'|'confirmed'|'failed'
                  //   |'unconfirmed'|'signed'|'ineligible'> — per-question progress of the current/last
                  //   vote() (already-voted → 'confirmed'); 'unconfirmed'/'signed'/'ineligible' also set
-                 //   on connect ('ineligible' only while the process has not ended; in the last five
-                 //   minutes before the end date a voter with no votable question reads none, device clocks drift)
+                 //   on connect ('ineligible' = the check's reason is not_in_census or not_eligible,
+                 //   before and after the end, for a voter in the census; see "Voter check reasons")
   voteIds,       // Record<questionId, string> — EVERY vote id (nullifier) the voter holds
   voteId,        // string | null — DEPRECATED: only ever one of them; read voteIds
   clearVoter,    // () => void — clears the auth session and vote state
@@ -271,6 +285,164 @@ election.questions
   .map((q) => `${q.title.default}: ${voteIds[q.id]}`)
 ```
 
+### Voter check reasons
+
+The provider reads the `reason` the voter check gives for each question. For a voter in the
+census, on a question not already voted, pending or signed:
+
+| Check answer | `voteStatus` | Other effect |
+|---|---|---|
+| `canVote: false`, `not_in_census` or `not_eligible` | `ineligible`, before and after the end, whatever the device clock says | none |
+| `canVote: false`, `closed` | no entry | the server ended the process: `endedByServer`. `vote()` skips it like any `votableNow: false` question |
+| `canVote: false`, no reason (older backend) or an unknown one | `ineligible` only while another question reads `canVote: true`, or while the process status is not `ENDED`, `RESULTS` or `CANCELED` and the device clock is more than five minutes before the end date | none |
+| `canVote: true`, `zero_weight` | no entry | `zeroWeight` is true; `vote()` skips the question |
+| `canVote: true`, any other reason | no entry | `vote()` skips it (`droppedQuestions` / `NoOpenQuestionError`) |
+
+A voter outside the census (`isInCensus` false) gets no `ineligible` entry at all, so a question is
+the voter's to answer when `voterLoaded && isInCensus && voteStatus[id] !== 'ineligible'`.
+
+**`endedByServer`.** A check with any `canVote: false` + `closed` question means the process
+is over by the server's clock, which is the end date plus a one-minute grace, so it turns true
+about a minute after the end date. `status` then reads `ENDED` even if the question statuses
+and the device clock still say it runs (`RESULTS` and `CANCELED` are kept). The check needs a
+voter session, so the provider remembers the answer per process and end date:
+
+- `clearVoter()` and a logout keep it, and so does a session that cannot tell (every question
+  `not_eligible`, a voter outside the census, a backend without `reason`);
+- a check with any `canVote: true` question releases it;
+- a changed end date releases it once the process read shows the new date;
+- it lives in memory: a reload starts from false until the next check.
+
+Once `endedByServer` is true, the connect check and later `vote()` calls do not re-send stored
+signed txs, and `vote()` throws `NoOpenQuestionError`: no question is open, so none is listed in
+`droppedQuestions`. The one `vote()` whose own check first reads the end still re-sends them. They
+are deleted only when the question statuses say the process finished, never on `endedByServer` alone.
+
+**`zeroWeight`** is true when the last check carries `zero_weight` on any question and reads no
+question `hasVoted` or `hasSigned`: a vote or a signature proves the voter had weight. `closed`
+replaces `zero_weight` after the end, so it reads false then.
+
+**The check's lifecycle.** The provider keeps the check fresh by itself, so an app needs no
+focus listener or retry of its own:
+
+| When | Re-sends stored signed txs |
+|---|---|
+| on connect, on a process or question status change, and when the end date moves | yes, while the process and the question are `ONGOING` |
+| inside every `vote()` | yes, under the same condition (with `only`, when it sends a named question) |
+| when the tab becomes visible again and on network reconnect (react-query's `focusManager` and `onlineManager`) | no |
+| after a failed check: 5 s doubling to 60 s, with ±20 % jitter per tab, and no sooner than a `Retry-After` | no |
+| on `refreshVoter()` | no |
+
+The last three only read: they never sign or relay. `refreshVoter()` called while one of
+them is running checks once more after it, and does nothing when disconnected. During a `vote()`
+or a re-send none of the three sends a request: a fresh check follows within about six seconds of
+it settling, unless `vote()`'s own check already covered it. The provider
+does not retry after a 401 or a 4xx other than 408 and 429, nor while the tab is hidden or
+offline; the next focus, reconnect or `refreshVoter()` still checks.
+
+`voterLoaded` says a check has been applied; a failure does not change it, and the state
+already applied stays. `voterError` holds the last failure until any check succeeds (a failed
+check inside `vote()` makes `vote()` throw instead). When the connect check fails, the retry
+that succeeds does not re-send a stored tx: it goes out with the next `vote()`, status change
+or connect. The same holds when a read releases `endedByServer`. If `sign-info` or
+`/votes/verify` fails after a check outside `vote()`, `voterError` is a plain `Could not verify
+your voting status` error, the votes already shown stay, and the provider retries. `voterLoaded`,
+`voterError` and `zeroWeight` reset on disconnect, on `clearVoter()`, and when another voter's
+session replaces the current one.
+
+```tsx
+import { useEffect } from 'react'
+import { VocdoniApiError } from '@vocdoni/api-client'
+import { useElection } from '@vocdoni/react-providers'
+
+// Inside a component below <ElectionProvider>:
+const { connected, voterLoaded, voterError, clearVoter } = useElection()
+
+// A 401 means the session is lost: back to identify.
+useEffect(() => {
+  if (voterError instanceof VocdoniApiError && voterError.status === 401) clearVoter()
+}, [voterError, clearVoter])
+
+const checking = connected && !voterLoaded && !voterError
+```
+
+### Votable questions
+
+`useVotableQuestionIds(now?)` returns the ids, in process order, of the questions this voter can
+vote on now, ready to pass to `vote(…, { only })`. `votableQuestionIds(voter, now?)` is the same
+as a pure function that takes the `useElection()` value (`VotableQuestionsInput`, the fields it
+reads). All three are exported from `@vocdoni/react-providers`, and `@vocdoni/react-components`
+re-exports them. A question is votable when:
+
+- `deriveQuestionState` (from `@vocdoni/api-client`) reads `open`;
+- the voter is eligible for it;
+- it is not a secret question still waiting for its encryption keys (`vote()` would reject the whole call;
+  see "Waiting for the encryption keys" below);
+- the voter has no vote on it on chain, signed, being relayed or in `pendingVotes` (`voteStatus` `signing` still counts
+  as votable: no vote exists yet).
+
+A question whose vote failed with no stored tx (the CSP did not sign it, say) is votable again.
+One that failed after its tx was stored is in `pendingVotes`, so it is not: its ballot is fixed,
+and the stored tx is re-sent on connect and by a `vote()` without `only` or one that names the
+question (see "Retrying a failed vote" below). One limit: a session with no Web Crypto (an insecure context) and no
+`voterRef` stores nothing, so a signed vote that failed to relay stays listed until the next check
+(`refreshVoter()`); voting it again throws `UnconfirmedVoteError`.
+
+The array is empty unless `status` is `ONGOING` (so before the start date and once
+`endedByServer` is true), and also until `voterLoaded`, for a voter outside the census and with
+`zeroWeight`. Before `voterLoaded` an empty array means "not known yet", not "nothing to vote".
+`vote()` throws on an empty `only`, so check the length first. `now` defaults to the device
+clock: pass server time when you have it. It corrects the scheduled end only: the start follows
+`status`, on the device clock, as in `vote()`. Without `now` the hook also updates by itself at the
+end date; with it, your renders do. The hook returns the same array while the ids do not
+change.
+
+A question the last check read as over on its own (`canVote: true`, `votableNow: false`, reason
+`closed` or `canceled`) is in none of the lists here, even if the process read still has it open.
+One it read as `canVote: false` stays out of all but the resendable list until a check reads it
+`canVote: true`. Any other `votableNow: false` is ignored, as it may have changed: `vote()` runs its
+own check and lists what it skipped in `droppedQuestions`.
+
+```tsx
+import { useElection, useVotableQuestionIds } from '@vocdoni/react-providers'
+
+// Inside a component below <ElectionProvider>:
+const { election, vote } = useElection()
+const votable = useVotableQuestionIds()
+
+// answers: encoded ballots by question id. A question may open after the voter answered:
+// send only the answered ones, or the signature is spent on an empty vote.
+const castVotable = async (answers: Record<string, number[]>) => {
+  const only = votable.filter((id) => answers[id]?.length)
+  if (!election || !only.length) return
+  const ballots = election.questions.map((q) => (only.includes(q.id) ? answers[q.id] : []))
+  await vote(ballots, undefined, { only })
+}
+```
+
+**Retrying a stored vote.** `useResendableQuestionIds(now?)`, and the pure
+`resendableQuestionIds(voter, now?)`, return the open questions with a stored vote (in
+`pendingVotes`) that nothing is sending, in process order: its relay failed, or was never tried
+again. The two lists never overlap. Pass these ids in `only` to send the same signed tx again: no
+new signature, and their entries in `encodedBallots` are ignored, so keep their ballots read-only.
+It is empty while `voting` is true (a `vote()` or the re-send on connect), and in the cases above
+except `zeroWeight`. So while a cast runs, a stored vote that is not part of it is in neither list.
+
+```tsx
+const { election, vote } = useElection()
+const resendable = useResendableQuestionIds()
+
+const tryAgain = async () => {
+  if (!election || !resendable.length) return
+  await vote(election.questions.map(() => []), undefined, { only: resendable })
+}
+```
+
+**Waiting for the encryption keys.** `useAwaitingKeysQuestionIds(now?)`, and the pure
+`awaitingKeysQuestionIds(voter, now?)`, return the secret questions that would be votable if their
+encryption keys were published, in process order. Use it to explain the wait. They move to the
+votable list once a process read brings the keys, so keep refetching (`queryOptions`).
+
 ### Voter authentication
 
 For a ready-made UI, `<CspAuth />` from `@vocdoni/react-components` runs this whole flow (fields, one-time code, resend, logout); see "CSP voter identify" below. The calls here are what it uses, for a custom flow.
@@ -297,12 +469,12 @@ await auth1('123456')
 
 `vote(encodedBallots, memos?)` takes one pre-encoded `number[]` per question (plus optional per-question memo strings — free-text notes like an open "Other" answer, max 256 UTF-8 bytes each, validated pre-flight; ⚠️ memos ride the envelope in cleartext even for secret questions), casts a separate Vochain vote for each, and returns the first nullifier cast by the call. In `react-components`, registering reserved `memo.{index}` fields (`memo.0`, `memo.1`, …) in the questions form collects memos automatically.
 
-**Casting a subset.** `vote(encodedBallots, memos, { only: questionIds })` (`VoteCallOptions`, exported from `@vocdoni/react-providers`) signs and relays only the named questions; an open question outside `only` gets no CSP signature, tx, `voteStatus` entry (any previous one is cleared) or `droppedQuestions` entry and stays answerable by a later call, while the others keep reporting their usual status (`hasVoted` stays false until every question is done). `encodedBallots` still has one entry per question: pass `[]` for the others, whose entries and memos are ignored (memos are not even size-checked). `only` must be a non-empty array of this process's question ids, else `vote()` throws before anything is checked or signed; it is copied on entry. A named question that is not signable now (on chain, ineligible, not open, not votable) is handled as without `only`, and when every named one is already on chain `vote()` throws `QuestionsAlreadyVotedError` (`questions: {questionId}[]`, exported from `@vocdoni/react-providers`), even if an unrelated question is pending. A pending question (stored tx) outside `only` is re-sent only by a call that sends at least one named question; a call that can send none throws first and re-sends nothing (the next call or a connect re-sends it). The call returns a named question's vote id (the first in question order) and sets `voteId` to it, never a re-sent outside question's; `voteIds` holds every question the call landed. `useQuestionsForm().vote(values, { only })` throws the same invalid-`only` error before opening the confirmation, instead of showing it as `root.vote`. A 401 refusal never widens the set: both the named-refusal and the re-check paths sign only questions in `only`. Without `only`, nothing changes.
+**Casting a subset.** `vote(encodedBallots, memos, { only: questionIds })` (`VoteCallOptions`, exported from `@vocdoni/react-providers`) signs and relays only the named questions; an open question outside `only` gets no CSP signature, tx, `voteStatus` entry (any previous one is cleared) or `droppedQuestions` entry and stays answerable by a later call, while the others keep reporting their usual status (`hasVoted` stays false until every question is done). `encodedBallots` still has one entry per question: pass `[]` for the others, whose entries and memos are ignored (memos are not even size-checked). `only` must be a non-empty array of this process's question ids, else `vote()` throws before anything is checked or signed; it is copied on entry. A named question that is not signable now (on chain, ineligible, not open, not votable) is handled as without `only`, and when every named one is already on chain `vote()` throws `QuestionsAlreadyVotedError` (`questions: {questionId}[]`, exported from `@vocdoni/react-providers`), even if an unrelated question is pending. A pending question (stored tx) outside `only` is re-sent only by a call that sends at least one named question; a call that can send none throws first and re-sends nothing (the next call or a connect re-sends it). The call returns a named question's vote id (the first in question order) and sets `voteId` to it, never a re-sent outside question's; `voteIds` holds every question the call landed. `useQuestionsForm().vote(values, { only })` throws the same invalid-`only` error before opening the confirmation, instead of showing it as `root.vote`. A 401 refusal never widens the set: both the named-refusal and the re-check paths sign only questions in `only`. Without `only`, nothing changes. For the ids this voter can vote on now, use `useVotableQuestionIds()`, and for the stored votes to send again `useResendableQuestionIds()` (see "Votable questions").
 
 Casting is **phased** so a failure can never half-vote silently:
 
 1. **Pre-flight** — every question is validated up front (`upstreamId` present). Any problem throws before anything is consumed.
-2. **Resume check** — a fresh `elections.check()` (plus `verifyVotes` for an anonymous census) decides each question: on chain → skipped; pending → its stored tx is reused (only while the question is open; otherwise it waits); `unconfirmed`/`signed` → left alone; `votableNow: false` on an open question → skipped, and listed in `droppedQuestions` when the call passed a non-empty ballot for it (a question with no ballot is skipped silently; a stored tx is still re-sent); `canVote: false` → `ineligible`, skipped (only for a voter in the census, on a question not already voted, pending or signed, and while another question reads `canVote: true` or the process is still running (more than five minutes before its end date, as device clocks drift), since the backend zeroes `canVote` once it is over); otherwise signed below. If that check fails, `vote()` throws `Could not verify your voting status; try again` without signing or relaying anything. Every question this call will sign (open, eligible, not already signed or voted) must have published `encryptionKeys` if it is `secretUntilTheEnd` — cleartext is never cast — so a secret question without them throws here, after the fresh state is applied to `voteStatus`, while an ineligible or already-voted one cannot block. Nothing left to sign: `NoOpenQuestionError` wins while an eligible question is not open yet, `UnconfirmedVoteError` while one is `unconfirmed`/`signed`, and the "already voted" error when every question is on chain or ineligible and at least one is on chain (this wins over `EligibilityChangedError`: a question shown eligible that now reads ineligible with an answer, next to one on chain, gets the already-voted error, nothing signed); otherwise, when no question is on chain and every one left is ineligible, `vote()` throws `NoEligibleQuestionError` here, before anything is signed. Then, if this call would sign or re-send more than 100 questions (the batch relay cap), it throws before signing. A question that read `ineligible` but is eligible now, with an empty ballot `[]`, makes `vote()` throw `EligibilityChangedError` (`questions: {questionId}[]`) before signing anything, and only when the fresh check says the voter can vote it now (`canVote: true`); its `voteStatus` is no longer `ineligible`, so the form shows its fields. A non-empty ballot for it is cast normally. The reverse, a question the form showed eligible that now reads `ineligible` and got a non-empty ballot, throws `EligibilityChangedError` too, before anything is signed, and its `voteStatus` reads `ineligible` from then on; a retry with `[]` (or the same ballot, which is ignored for it) signs only the eligible questions. Before the first fresh state of a session has been applied (a `vote()` sent while connect's check is still pending), nothing was shown yet, so that reverse case is not refused.
+2. **Resume check** — a fresh `elections.check()` (plus `verifyVotes` for an anonymous census) decides each question: on chain → skipped; pending → its stored tx is reused (only while the question is open; otherwise it waits); `unconfirmed`/`signed` → left alone; `votableNow: false` on an open question → skipped, and listed in `droppedQuestions` when the call passed a non-empty ballot for it (a question with no ballot is skipped silently; a stored tx is still re-sent); `canVote: false` → skipped: `ineligible` when its reason is `not_in_census` or `not_eligible`, not votable now when it is `closed` (the process is over: listed in `droppedQuestions` with reason `closed` when the call passed a ballot for it, until `endedByServer` turns `status` `ENDED` and nothing is open), and by the older-backend rule when it has none (see "Voter check reasons"; only for a voter in the census, on a question not already voted, pending or signed); otherwise signed below. If that check fails, `vote()` throws `Could not verify your voting status; try again` without signing or relaying anything. Every question this call will sign (open, eligible, not already signed or voted) must have published `encryptionKeys` if it is `secretUntilTheEnd` — cleartext is never cast — so a secret question without them throws here, after the fresh state is applied to `voteStatus`, while an ineligible or already-voted one cannot block. Nothing left to sign: `NoOpenQuestionError` wins while an eligible question is not open yet, `UnconfirmedVoteError` while one is `unconfirmed`/`signed`, and the "already voted" error when every question is on chain or ineligible and at least one is on chain (this wins over `EligibilityChangedError`: a question shown eligible that now reads ineligible with an answer, next to one on chain, gets the already-voted error, nothing signed); otherwise, when no question is on chain and every one left is ineligible, `vote()` throws `NoEligibleQuestionError` here, before anything is signed. Then, if this call would sign or re-send more than 100 questions (the batch relay cap), it throws before signing. A question that read `ineligible` but is eligible now, with an empty ballot `[]`, makes `vote()` throw `EligibilityChangedError` (`questions: {questionId}[]`) before signing anything, and only when the fresh check says the voter can vote it now (`canVote: true`); its `voteStatus` is no longer `ineligible`, so the form shows its fields. A non-empty ballot for it is cast normally. The reverse, a question the form showed eligible that now reads `ineligible` and got a non-empty ballot, throws `EligibilityChangedError` too, before anything is signed, and its `voteStatus` reads `ineligible` from then on; a retry with `[]` (or the same ballot, which is ignored for it) signs only the eligible questions. Before the first fresh state of a session has been applied (a `vote()` sent while connect's check is still pending), nothing was shown yet, so that reverse case is not refused.
 3. **Sign + build** — every open question the voter is eligible for gets an ephemeral signer (an ineligible one is never signed: the CSP refuses the whole batch over a ballot it cannot authorize), then all of them are signed in ONE call (`session.signBatch` → `POST /processes/{id}/sign-batch`) and each tx is built locally. A 401 from the CSP (plain or blind flow, either round) spent no signature. When its `data.ballots` names the refused ballots, `vote()` drops exactly those (matched by `upstreamId`), lists the ones with a ballot in `droppedQuestions` with the CSP's reason, and signs the rest once with new signers, with no re-check; if none is left it relays the stored txs alone. With none stored, it throws `NoOpenQuestionError` (each refused question with its reason) when every reason says the question is not open (`closed`, `canceled`, `paused`, `not_started`, `not_published`), and the refusal otherwise. A ballot with no `upstreamId` maps by its index, except on an anonymous census (a blind-sign index does not match the request), where it is thrown. A whole-request `data.reason` (even sent with `ballots`), a refused ballot outside the batch, or a second refusal throws the error with its `data`. Without `data` (an older backend), or with no well-formed ballot in it, `vote()` re-checks once and signs again, with new signers, only the questions still votable, when they are a strict subset of those it asked for and each dropped one now reads `votableNow: false`. A second refusal, or any other outcome, throws the original error. A CSP signature is **one-shot**, so a question the CSP refuses is collected into `failed` and the questions that *did* sign are still built and relayed — discarding them would strand those questions forever, since a retry uses a fresh address and gets `already_consumed`. If nothing signs at all, the call throws the first signing error and relays nothing (fully retryable). On an anonymous census that one call runs the blind CSP flow instead and the txs carry `ProofCA_Type.ECDSA_BLIND_PIDSALTED` — automatic, nothing to configure. Each built tx is stored (see above) before the relay.
 4. **Batch relay + await** — every tx is relayed in ONE `POST /votes` call (saas-backend#610) that the backend accepts or rejects **as a unit**: a rejection (bad payload, queue full…) relays nothing and throws a plain, fully-retryable error — never a partial vote. On accept, one job covers the batch; its per-envelope outcomes settle one by one and are mirrored into `voteStatus` while pending. A job-reported failure, a missing outcome, a lost relay response or a job wait that times out is verified on chain before it is reported (a lost response or a timeout is polled for up to `voteOptions.reconcile`, default 48 × 2.5 s); a verification that itself fails reports the question `failed` with the error `could not confirm the vote on chain yet` — unknown, not rejected. If some votes land and some fail, `vote()` throws `PartialVoteError` (exported from `@vocdoni/react-providers`) with `succeeded: {questionId, voteId}[]` and `failed: {questionId, error}[]`; `hasVoted` turns true only when every question is on chain or ineligible, and one is on chain. Catch it and offer a retry — the next `vote()` call re-sends the stored txs.
 
@@ -333,6 +505,10 @@ from `@vocdoni/api-client`:
 - All same status → that status
 - All `ENDED` or `RESULTS` → `ENDED`
 - Otherwise → `PROCESS_UNKNOWN`
+
+On top of that, `status` reads `ENDED` while `endedByServer` is true (see "Voter check
+reasons"), unless the computed status is already `ENDED`, `RESULTS` or `CANCELED`. The device
+clock is never read to end a process.
 
 The wire status `READY` (a live question) is normalized to `ONGOING` on every
 client read — and defensively inside `computeProcessStatus` too, so raw SSR
@@ -417,7 +593,7 @@ Key election components (all from `@vocdoni/react-components`):
 | `<ElectionSchedule />` | Start/end dates (end is `endedAt ?? endDate`, so an early-ended vote shows when it really stopped; a custom slot gets only `text`, so compute it with `resolveEndDate(election)`, re-exported from `@vocdoni/react-components`) |
 | `<ElectionStatusBadge />` | Status chip (ONGOING, PAUSED, ENDED…) |
 | `<ElectionQuestions />` | Full question + choices form (calls `vote()` on submit); renders a failed cast as a form-level `QuestionsError` |
-| `<VoteButton />` | Submit button; auto-disabled when `!isAbleToVote`, when `status !== 'ONGOING'`, or while a vote is in flight. Passes the slot a `tooltip` naming why it is disabled ("Voting opens on Sep 29, 2026, 9:00 AM", "Voting not open yet" without a start date, "Voting is paused", "Voting has ended", "Voting was canceled", "You have already voted", "Identify first to vote", "You are not eligible to vote in this process", "You are not eligible to vote on any question." (`vote.disabled.ineligible`: in the census, eligible for no question), and — when a question is `unconfirmed` or `signed` — `vote.disabled.unconfirmed` / `vote.disabled.signed`; in a question-by-question vote where the voter has no open question left and the remaining ones the voter can vote (`canVote`) are paused or upcoming (process `ONGOING`, or `PROCESS_UNKNOWN` between two questions), `vote.disabled.waiting_question` once the voter has voted a question, `vote.disabled.waiting_question_none` otherwise) — the default slot renders it as the button's `title`, which is a minimal reference only — a disabled button takes no keyboard focus and touch devices never reveal `title`, so a production slot should render the reason as visible helper text tied to the button with `aria-describedby`. A consumer-passed `disabled` carries no tooltip. Strings live under `vote.disabled.*` in the `react-components` i18n namespace; `vote.disabled.upcoming_date_format` is the date-fns pattern of the dated one. |
+| `<VoteButton />` | Submit button; auto-disabled when `!isAbleToVote`, when `status !== 'ONGOING'` (so also once `endedByServer` turns it `ENDED`), or while a vote is in flight. Passes the slot a `tooltip` naming why it is disabled ("Voting opens on Sep 29, 2026, 9:00 AM", "Voting not open yet" without a start date, "Voting is paused", "Voting has ended", "Voting was canceled", "You have already voted", "Identify first to vote", "You are not eligible to vote in this process", "You are not eligible to vote on any question." (`vote.disabled.ineligible`: in the census, eligible for no question), and — when a question is `unconfirmed` or `signed` — `vote.disabled.unconfirmed` / `vote.disabled.signed`; in a question-by-question vote where the voter has no open question left and the remaining ones the voter can vote (`canVote`) are paused or upcoming (process `ONGOING`, or `PROCESS_UNKNOWN` between two questions), `vote.disabled.waiting_question` once the voter has voted a question, `vote.disabled.waiting_question_none` otherwise) — the default slot renders it as the button's `title`, which is a minimal reference only — a disabled button takes no keyboard focus and touch devices never reveal `title`, so a production slot should render the reason as visible helper text tied to the button with `aria-describedby`. A consumer-passed `disabled` carries no tooltip. Strings live under `vote.disabled.*` in the `react-components` i18n namespace; `vote.disabled.upcoming_date_format` is the date-fns pattern of the dated one. |
 | `<VoteWeight />` | Voter's census weight |
 | `<ElectionResults />` | Results histogram; respects `secretUntilTheEnd`; renders the abstain row only when it is meaningful |
 | `<Voted />` | The voter's vote ids — one line per voted question, each linked to the explorer |

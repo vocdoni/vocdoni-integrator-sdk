@@ -46,6 +46,16 @@ export {
 } from './election/ElectionProvider'
 
 export {
+  awaitingKeysQuestionIds,
+  resendableQuestionIds,
+  useAwaitingKeysQuestionIds,
+  useResendableQuestionIds,
+  useVotableQuestionIds,
+  votableQuestionIds,
+  type VotableQuestionsInput,
+} from './election/votable-questions'
+
+export {
   useElectionAuth,
   type ElectionAuthContextValue,
   type ElectionSignBatchBallot,
