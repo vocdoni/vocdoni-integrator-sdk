@@ -1,4 +1,4 @@
-import type { VotingProcessQuestion, VotingProcessResponse } from '@vocdoni/api-types'
+import type { ProcessQuestionStatus, VotingProcessQuestion, VotingProcessResponse } from '@vocdoni/api-types'
 import { deriveQuestionState } from '@vocdoni/api-client'
 import { useMemo } from 'react'
 import { useElection, type ElectionContextValue, type QuestionVoteStatus } from './ElectionProvider'
@@ -26,6 +26,11 @@ const SETTLED: ReadonlySet<QuestionVoteStatus> = new Set<QuestionVoteStatus>([
   'signed',
   'ineligible',
 ])
+
+// The check can know a question is over before the process read does. Both reasons are final, so a past check
+// still holds; any other `votableNow: false` (paused, say) may have changed since.
+const isOverByCheck = (entry: ProcessQuestionStatus | undefined): boolean =>
+  entry?.votableNow === false && (entry.reason === 'closed' || entry.reason === 'canceled')
 
 type Gated = Pick<VotableQuestionsInput, 'election' | 'status' | 'voterLoaded' | 'isInCensus'>
 
@@ -58,7 +63,7 @@ const castableQuestions = (voter: VotableQuestionsInput, now: Date): VotingProce
     if (pendingVotes[question.id]) return false
     // voteStatus does not say `confirmed` for a vote recovered on connect; the check does.
     const entry = voterById.get(question.id)
-    if (entry?.hasVoted || entry?.canVote === false) return false
+    if (entry?.hasVoted || entry?.canVote === false || isOverByCheck(entry)) return false
     const state = voteStatus[question.id]
     return !(state && SETTLED.has(state))
   })
@@ -91,8 +96,8 @@ export function awaitingKeysQuestionIds(voter: VotableQuestionsInput, now: Date 
 export function resendableQuestionIds(voter: VotableQuestionsInput, now: Date = new Date()): string[] {
   const { voterQuestions, pendingVotes, voting } = voter
   if (!isOpenToVoter(voter) || voting) return []
-  const onChain = new Set(voterQuestions.filter((v) => v.hasVoted).map((v) => v.questionId))
-  return openQuestions(voter.election, now, (question) => !!pendingVotes[question.id] && !onChain.has(question.id)).map(
+  const done = new Set(voterQuestions.filter((v) => v.hasVoted || isOverByCheck(v)).map((v) => v.questionId))
+  return openQuestions(voter.election, now, (question) => !!pendingVotes[question.id] && !done.has(question.id)).map(
     (question) => question.id,
   )
 }

@@ -394,8 +394,10 @@ The array is empty unless `status` is `ONGOING` (so before the start date and on
 clock: pass server time when you have it. It corrects the scheduled end only: the start follows
 `status`, on the device clock, as in `vote()`. Without `now` the hook also updates by itself at the
 end date; with it, your renders do. The hook returns the same array while the ids do not
-change. `votableNow` is not read: `vote()` runs its own check and lists what it skipped in
-`droppedQuestions`.
+change. A question the last check read as over (`votableNow: false` with reason `closed` or
+`canceled`) is in none of the lists here, even if the process read still has it open. Any other
+`votableNow: false` is ignored, as it may have changed: `vote()` runs its own check and lists what it
+skipped in `droppedQuestions`.
 
 ```tsx
 import { useElection, useVotableQuestionIds } from '@vocdoni/react-providers'

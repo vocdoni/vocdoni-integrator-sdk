@@ -103,6 +103,24 @@ describe('resendableQuestionIds', () => {
   })
 })
 
+describe('a question the check reads as over while the process read still has it open', () => {
+  const read = (reason: string, pending: boolean) =>
+    voter([{ id: 'q-0' }, { id: 'q-1' }], {
+      pendingVotes: pending ? { 'q-0': true, 'q-1': true } : {},
+      voterQuestions: [{ questionId: 'q-1', canVote: true, hasVoted: false, votableNow: false, reason }],
+    })
+
+  it.each(['closed', 'canceled'])('is in neither list when the reason is %s', (reason) => {
+    expect(votableQuestionIds(read(reason, false), NOW)).toEqual(['q-0'])
+    expect(resendableQuestionIds(read(reason, true), NOW)).toEqual(['q-0'])
+  })
+
+  it('stays listed for a reason that may have changed since the check', () => {
+    expect(votableQuestionIds(read('paused', false), NOW)).toEqual(['q-0', 'q-1'])
+    expect(resendableQuestionIds(read('paused', true), NOW)).toEqual(['q-0', 'q-1'])
+  })
+})
+
 describe('awaitingKeysQuestionIds', () => {
   it('lists the open secret questions without keys, and keeps them out of the votable list', () => {
     const input = voter([
