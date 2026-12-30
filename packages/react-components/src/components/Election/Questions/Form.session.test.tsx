@@ -1,7 +1,7 @@
 import { act, fireEvent, renderHook, render, screen, waitFor } from '@testing-library/react'
 import { ElectionProvider, useElection, useElectionAuth } from '@vocdoni/react-providers'
 import { http, HttpResponse } from 'msw'
-import { StrictMode, type ReactNode } from 'react'
+import { startTransition, StrictMode, type ReactNode } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { mockProcess } from '../../../../../../mocks/handlers'
@@ -444,6 +444,44 @@ describe('another voter identifying over a pending 2FA code', () => {
     })
     await waitFor(() => expect(result.current.election.authToken).toBe('confirmed-step0-7'))
     expectEmpty(result)
+  })
+
+  // React holds back the state of clear() until the action ends, so the form never renders it.
+  it('empties the form when the app clears the session and identifies in one async transition', async () => {
+    const { result } = await mount()
+    await identify(result, '5')
+    answer(result)
+
+    await act(async () => {
+      startTransition(async () => {
+        result.current.auth.clear()
+        await result.current.auth.auth0({ memberNumber: '7' })
+      })
+    })
+    await waitFor(() => expect(result.current.auth.challengePending).toBe(true))
+
+    expectEmpty(result)
+  })
+
+  it('empties the form while that transition is still running, and keeps what the new voter picks', async () => {
+    const { result } = await mount()
+    await identify(result, '5')
+    answer(result)
+    let finish = () => {}
+    const rest = new Promise<void>((resolve) => (finish = resolve))
+
+    await act(async () => {
+      startTransition(async () => {
+        result.current.auth.clear()
+        await result.current.auth.auth0({ memberNumber: '7' })
+        await rest
+      })
+    })
+    await waitFor(() => expectEmpty(result))
+
+    answer(result)
+    await act(async () => finish())
+    expectKept(result)
   })
 
   it('keeps the answers when the same member identifies again, and after the code', async () => {

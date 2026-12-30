@@ -65,8 +65,8 @@ export interface ElectionAuthContextValue {
    */
   challengePending: boolean
   /**
-   * Counts the identifications of another voter over a session, pending or connected. The same
-   * `voterRef` or {@link auth0} data leaves it; without either (no Web Crypto), every repeat counts.
+   * Counts the sessions, pending or connected, that {@link clear} ended or another voter took over.
+   * The same `voterRef` or {@link auth0} data leaves it; without either (no Web Crypto), a repeat counts.
    */
   voterChanges: number
   /** Census weight (decoded), populated after auth/check. */
@@ -163,6 +163,8 @@ export function useVoterSession(
   const [authToken, setAuthToken] = useState<string | null>(null)
   const [weight, setWeight] = useState<number | null>(null)
   const [voterChanges, setVoterChanges] = useState(0)
+  // The count itself. An async transition holds back clear()'s update, so auth0 sets the total again.
+  const changes = useRef(0)
   // The last identified owner. Undefined means no session yet: that is not a null owner.
   const identified = useRef<{ owner: string | null } | undefined>(undefined)
   // The process the auth callbacks below belong to. A request that settles after a process change is for the previous one.
@@ -191,8 +193,9 @@ export function useVoterSession(
       const previous = identified.current
       identified.current = { owner }
       if (previous !== undefined && (previous.owner === null || owner === null || previous.owner !== owner)) {
-        setVoterChanges((count) => count + 1)
+        changes.current += 1
       }
+      setVoterChanges(changes.current)
       // A new identification replaces the session: drop the previous voter's
       // token first, so no render (and no ElectionProvider check or re-send)
       // sees the new owner paired with the old voter's token. The session stays
@@ -308,6 +311,8 @@ export function useVoterSession(
   )
 
   const clear = useCallback(() => {
+    if (identified.current !== undefined) changes.current += 1
+    setVoterChanges(changes.current)
     identified.current = undefined
     setOwner(null)
     setPendingToken(null)

@@ -539,16 +539,17 @@ describe('voterChanges', () => {
     expect(result.current.auth.voterChanges).toBe(1)
   })
 
-  it('does not move for a new member after clear()', async () => {
+  it('moves once for a clear() and the new member after it, and not for a clear() with no session', async () => {
     const { result } = renderHook(useHooks, { wrapper })
     await waitFor(() => expect(result.current.election.election).not.toBeNull())
+    act(() => result.current.auth.clear())
+    expect(result.current.auth.voterChanges).toBe(0)
     await identify(result, '5')
-    await identify(result, '6')
-    const before = result.current.auth.voterChanges
 
     act(() => result.current.auth.clear())
+    expect(result.current.auth.voterChanges).toBe(1)
     await identify(result, '7')
 
-    expect(result.current.auth.voterChanges).toBe(before)
+    expect(result.current.auth.voterChanges).toBe(1)
   })
 })
