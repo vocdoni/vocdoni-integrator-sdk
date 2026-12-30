@@ -4516,4 +4516,214 @@ describe('ElectionProvider — refreshVoter() and the check are read-only', () =
     settle = true
     await cast
   })
+
+  const NULLIFIER_B = '6b'.repeat(32)
+  const VERIFY_FAILED = 'Could not verify your voting status; try again'
+  const closedBoth = (q0Signed: boolean) => [
+    q('q-0', UPSTREAM_A, { hasSigned: q0Signed, canVote: false, votableNow: false, reason: 'closed' }),
+    q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'closed' }),
+  ]
+
+  it('refreshVoter() after a latched end whose next check reads open re-sends nothing; vote() sends the stored vote', async () => {
+    useTwoQuestions(false, ['ONGOING', 'ONGOING'], FUTURE_END)
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    let ended = true
+    mockCheck(() => (ended ? closedBoth(true) : [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)]))
+    mockSignInfo(() => [{ questionId: 'q-0', nullifier: NULLIFIER }])
+    const { batches } = mockSignAndRelay(() => jobOf(['completed']))
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await signIn(result)
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+    await act(() => sleep(50))
+    expect(batches).toHaveLength(0)
+
+    ended = false
+    await act(async () => result.current.refreshVoter())
+    focusAndReconnect()
+    await waitFor(() => expect(result.current.endedByServer).toBe(false))
+    await act(() => sleep(100))
+    expect(batches).toHaveLength(0)
+    expect(result.current.pendingVotes['q-0']).toBe(true)
+
+    await act(async () => {
+      await result.current.vote([[0], [1]], undefined, { only: ['q-0'] })
+    })
+    expect(batches).toHaveLength(1)
+  })
+
+  it('signing in again while the end is latched re-sends once when the check reads open', async () => {
+    useTwoQuestions(false, ['ONGOING', 'ONGOING'], FUTURE_END)
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    let ended = true
+    mockCheck(() => (ended ? closedBoth(true) : [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)]))
+    mockSignInfo(() => [{ questionId: 'q-0', nullifier: NULLIFIER }])
+    const { batches } = mockSignAndRelay(() => jobOf(['completed']))
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await signIn(result)
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+    act(() => result.current.clearVoter())
+
+    ended = false
+    await signIn(result)
+    await waitFor(() => expect(batches).toHaveLength(1))
+    await act(() => sleep(100))
+    expect(batches).toHaveLength(1)
+  })
+
+  it('an end date moved on the process read re-sends once when the check reads open', async () => {
+    let endDate = FUTURE_END
+    server.use(
+      http.get('http://localhost/processes/:id', ({ params }) =>
+        HttpResponse.json({
+          ...mockProcess,
+          id: params.id as string,
+          endDate,
+          questions: [
+            { ...mockProcess.questions[0], id: 'q-0', upstreamId: UPSTREAM_A, status: 'ONGOING' },
+            { ...mockProcess.questions[0], id: 'q-1', upstreamId: UPSTREAM_B, status: 'ONGOING' },
+          ],
+        }),
+      ),
+    )
+    const RefetchingWrapper = ({ children }: { children: React.ReactNode }) => (
+      <TestProvider>
+        <ElectionProvider id={mockProcess.id} queryOptions={{ refetchInterval: 20 }} voteOptions={{ jobTimeoutMs: 300, reconcile: { attempts: 3, intervalMs: 20 } }}>
+          {children}
+        </ElectionProvider>
+      </TestProvider>
+    )
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    let ended = true
+    mockCheck(() => (ended ? closedBoth(true) : [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)]))
+    mockSignInfo(() => [{ questionId: 'q-0', nullifier: NULLIFIER }])
+    const { batches } = mockSignAndRelay(() => jobOf(['completed']))
+
+    const { result } = renderHook(useVoter, { wrapper: RefetchingWrapper })
+    await signIn(result)
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+    await act(() => sleep(50))
+    expect(batches).toHaveLength(0)
+
+    ended = false
+    endDate = '2099-06-01T00:00:00Z'
+    await waitFor(() => expect(batches).toHaveLength(1))
+    await act(() => sleep(100))
+    expect(batches).toHaveLength(1)
+  })
+
+  it('a focus whose vote verification fails keeps the applied votes, sets voterError, and clears it on the retry', async () => {
+    retryDelay.ms = 20
+    useTwoQuestions(true, ['ONGOING', 'ONGOING'], FUTURE_END)
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    savePendingVote(UPSTREAM_B, { owner: OWNER, nullifier: '0x' + NULLIFIER_B, txPayload: 'cafebabe', savedAt: 1 })
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B, { hasSigned: true })])
+    let failVerify = false
+    mockVerify(() => [NULLIFIER, NULLIFIER_B], () => failVerify)
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await signIn(result)
+    await waitFor(() => expect(result.current.voterLoaded).toBe(true))
+    await waitFor(() => expect(result.current.voterQuestions.map((q) => q.hasVoted)).toEqual([true, true]))
+
+    failVerify = true
+    focusAndReconnect()
+    await waitFor(() => expect(result.current.voterError?.message).toBe(VERIFY_FAILED))
+    expect(result.current.voterQuestions.map((q) => q.hasVoted)).toEqual([true, true])
+
+    failVerify = false
+    await waitFor(() => expect(result.current.voterError).toBeNull())
+    expect(result.current.voterQuestions.map((q) => q.hasVoted)).toEqual([true, true])
+  })
+
+  it('a focus whose sign-info fails keeps a pending vote pending, and sets voterError until the retry', async () => {
+    retryDelay.ms = 20
+    useTwoQuestions(false, ['PAUSED', 'ONGOING'], FUTURE_END)
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true, canVote: false, reason: 'paused' }), q('q-1', UPSTREAM_B)])
+    let failInfo = false
+    server.use(
+      http.post('http://localhost/processes/:processId/sign-info', () =>
+        failInfo
+          ? HttpResponse.json({ error: 'unavailable' }, { status: 503 })
+          : HttpResponse.json({
+              consumed: [{ questionId: 'q-0', nullifier: NULLIFIER, upstreamId: '', at: '2026-01-01T00:00:00Z' }],
+            }),
+      ),
+    )
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await signIn(result)
+    await waitFor(() => expect(result.current.voterLoaded).toBe(true))
+    expect(result.current.pendingVotes['q-0']).toBe(true)
+
+    failInfo = true
+    focusAndReconnect()
+    await waitFor(() => expect(result.current.voterError?.message).toBe(VERIFY_FAILED))
+    expect(result.current.pendingVotes['q-0']).toBe(true)
+    expect(result.current.voteStatus['q-0']).not.toBe('unconfirmed')
+
+    failInfo = false
+    await waitFor(() => expect(result.current.voterError).toBeNull())
+    expect(result.current.pendingVotes['q-0']).toBe(true)
+  })
+
+  it('a focus whose sign-info fails still takes in the server end, and keeps the pending vote', async () => {
+    useTwoQuestions(false, ['PAUSED', 'ONGOING'], FUTURE_END)
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    let ended = false
+    const closed = { canVote: false, votableNow: false, reason: 'closed' }
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { hasSigned: true, ...(ended ? closed : {}) }),
+      q('q-1', UPSTREAM_B, ended ? closed : {}),
+    ])
+    server.use(
+      http.post('http://localhost/processes/:processId/sign-info', () =>
+        ended
+          ? HttpResponse.json({ error: 'unavailable' }, { status: 503 })
+          : HttpResponse.json({
+              consumed: [{ questionId: 'q-0', nullifier: NULLIFIER, upstreamId: '', at: '2026-01-01T00:00:00Z' }],
+            }),
+      ),
+    )
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await signIn(result)
+    await waitFor(() => expect(result.current.pendingVotes['q-0']).toBe(true))
+    expect(result.current.endedByServer).toBe(false)
+
+    ended = true
+    focusAndReconnect()
+    await waitFor(() => expect(result.current.voterError?.message).toBe(VERIFY_FAILED))
+    expect(result.current.endedByServer).toBe(true)
+    expect(result.current.status).toBe('ENDED')
+    expect(result.current.pendingVotes['q-0']).toBe(true)
+  })
+
+  it('a retry that reads the first state while its sign-info fails applies it, and says so', async () => {
+    retryDelay.ms = 20
+    useTwoQuestions(false, ['ONGOING', 'ONGOING'], FUTURE_END)
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    let checks = 0
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)], () => ++checks === 1)
+    let failInfo = true
+    server.use(
+      http.post('http://localhost/processes/:processId/sign-info', () =>
+        failInfo
+          ? HttpResponse.json({ error: 'unavailable' }, { status: 503 })
+          : HttpResponse.json({
+              consumed: [{ questionId: 'q-0', nullifier: NULLIFIER, upstreamId: '', at: '2026-01-01T00:00:00Z' }],
+            }),
+      ),
+    )
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await signIn(result)
+    await waitFor(() => expect(result.current.voterLoaded).toBe(true))
+    expect(result.current.voterError?.message).toBe(VERIFY_FAILED)
+
+    failInfo = false
+    await waitFor(() => expect(result.current.voterError).toBeNull())
+  })
 })

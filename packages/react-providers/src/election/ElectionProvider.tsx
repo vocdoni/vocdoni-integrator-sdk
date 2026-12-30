@@ -736,6 +736,8 @@ export function ElectionProvider({
   const wireStatus = useProcessStatus(election)
   const [endedKey, setEndedKey] = useState<string | null>(null)
   const endedByServer = !!endedKey && endedKey === serverEndKey(election)
+  // The latch as the last applied check left it: the connect effect reads it without the render's copy.
+  const endedKeyRef = useRef<string | null>(null)
   const status = withServerEnd(wireStatus, endedByServer)
   // The CSP authorises a batch as a unit and refuses it whole if any question
   // in it is not open or not eligible, so only those are ever signed or relayed.
@@ -806,11 +808,32 @@ export function ElectionProvider({
         throw err
       }
       if (stale()) return false
+      if (vs.unverified) {
+        // A failed verify says nothing about the votes: keep what this session applied, and retry.
+        if (stateScopeRef.current !== sessionScope) {
+          applyVoterState(vs)
+          stateScopeRef.current = sessionScope
+        } else {
+          applyCheckFacts(vs)
+        }
+        const failure = new Error(COULD_NOT_VERIFY)
+        setVoterError(failure)
+        throw failure
+      }
       applyVoterState(vs)
       stateScopeRef.current = sessionScope
       return true
     },
   })
+
+  /** Publishes what `/check` alone proves, whether or not the votes could be verified. */
+  const applyCheckFacts = useCallback((vs: VoterState) => {
+    if (vs.serverEnd !== null) {
+      endedKeyRef.current = vs.serverEnd === 'ended' ? vs.endKey : null
+      setEndedKey(endedKeyRef.current)
+    }
+    setZeroWeight(vs.zeroWeight)
+  }, [])
 
   /** Publishes a fresh voter state: membership, per-question state, recovered vote ids. */
   const applyVoterState = useCallback((vs: VoterState) => {
@@ -819,9 +842,7 @@ export function ElectionProvider({
     const states = { ...vs.states }
     for (const id of relayConfirmedRef.current.ids) states[id] = 'confirmed'
     for (const [id, st] of Object.entries(states)) if (st === 'ineligible') shownIneligibleRef.current.add(id)
-    if (vs.serverEnd === 'ended') setEndedKey(vs.endKey)
-    else if (vs.serverEnd === 'open') setEndedKey(null)
-    setZeroWeight(vs.zeroWeight)
+    applyCheckFacts(vs)
     setVoterLoaded(true)
     setVoterError(null)
     succeededVoterCheck()
@@ -862,7 +883,7 @@ export function ElectionProvider({
     setVoteIds((prev) => ({ ...recovered, ...prev }))
     const first = Object.values(recovered)[0]
     if (first) setVoteId((prev) => prev ?? first)
-  }, [succeededVoterCheck])
+  }, [applyCheckFacts, succeededVoterCheck])
 
   /**
    * Relays `items` in ONE batch and settles each question on on-chain evidence
@@ -1099,9 +1120,9 @@ export function ElectionProvider({
   )
 
   /** The stored txs of the open pending questions, in question order. */
-  const pendingItems = (vs: VoterState): RelayItem[] =>
+  const pendingItems = (vs: VoterState, processOpen = status === 'ONGOING'): RelayItem[] =>
     (election?.questions ?? []).flatMap((question, i) =>
-      vs.states[question.id] === 'pending' && isOpen(question)
+      vs.states[question.id] === 'pending' && processOpen && question.status === 'ONGOING'
         ? [{ question, i, txPayload: vs.own[question.id].txPayload!, nullifier: vs.own[question.id].nullifier }]
         : [],
     )
@@ -1162,9 +1183,11 @@ export function ElectionProvider({
         applyVoterState(vs)
         stateScopeRef.current = scope
 
-        const items = pendingItems(vs)
+        // The gate reads this check's own evidence: the render's status may still hold a latch it has released.
+        const latched = !!endedKeyRef.current && endedKeyRef.current === serverEndKey(election)
+        const items = pendingItems(vs, withServerEnd(wireStatus, latched) === 'ONGOING')
         // A server end means the process is over: the render's status does not know yet.
-        if (vs.serverEnd === 'ended' || items.length === 0 || status !== 'ONGOING') return
+        if (vs.serverEnd === 'ended' || items.length === 0) return
         // Skipped when a vote() (or the other StrictMode run) already relays.
         if (castInFlightRef.current) {
           resyncRef.current = true
@@ -1200,7 +1223,7 @@ export function ElectionProvider({
       connectRunRef.current++
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.authToken, session.owner, election?.id, status, wireStatus, questionStatuses, resync])
+  }, [session.authToken, session.owner, election?.id, election?.endDate, wireStatus, questionStatuses, resync])
 
   const castVotes = useCallback(
     async (encodedBallots: number[][], memos?: (string | undefined)[], options?: VoteCallOptions): Promise<string> => {

@@ -327,7 +327,7 @@ focus listener or retry of its own:
 
 | When | Re-sends stored signed txs |
 |---|---|
-| on connect, and on a process or question status change | yes, while the process and the question are `ONGOING` |
+| on connect, on a process or question status change, and when the end date moves | yes, while the process and the question are `ONGOING` |
 | inside every `vote()` | yes, under the same condition (with `only`, when it sends a named question) |
 | when the tab becomes visible again and on network reconnect (react-query's `focusManager` and `onlineManager`) | no |
 | after a failed check: 5 s doubling to 60 s, with ±20 % jitter per tab, and no sooner than a `Retry-After` | no |
@@ -344,7 +344,9 @@ offline; the next focus, reconnect or `refreshVoter()` still checks.
 already applied stays. `voterError` holds the last failure until any check succeeds (a failed
 check inside `vote()` makes `vote()` throw instead). When the connect check fails, the retry
 that succeeds does not re-send a stored tx: it goes out with the next `vote()`, status change
-or connect. `voterLoaded`, `voterError` and `zeroWeight` reset on disconnect, on `clearVoter()`,
+or connect. The same holds when a read releases `endedByServer`. If `sign-info` or
+`/votes/verify` fails during a read, `voterError` is a plain `Could not verify your voting
+status` error, the votes already shown stay, and the provider retries. `voterLoaded`, `voterError` and `zeroWeight` reset on disconnect, on `clearVoter()`,
 and when another voter's session replaces the current one.
 
 ```tsx
