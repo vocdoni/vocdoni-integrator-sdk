@@ -553,6 +553,28 @@ describe('resendable questions through the provider', () => {
     expect(result.current.resendable).toEqual(['q-0'])
   })
 
+  it('a stored vote is listed again once an extended end date reopens the process, though the check now fails', async () => {
+    useOpenProcess(mockProcess.census, PAST)
+    mockCheck(() => [
+      q('q-0', UPSTREAM_A, { canVote: false, hasSigned: true, votableNow: false, reason: 'closed' }),
+      q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'closed' }),
+    ])
+    storeOwnVote(UPSTREAM_A, 'q-0', 'tx-own')
+    const { result } = renderHook(useElectionAndIds, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+    expect(result.current.resendable).toEqual([])
+
+    useOpenProcess(mockProcess.census, FUTURE)
+    server.use(http.post('http://localhost/processes/:processId/check', () => HttpResponse.json({ error: 'down' }, { status: 500 })))
+    await act(async () => {
+      await invalidateProcess(result.current.queryClient)
+    })
+    await waitFor(() => expect(result.current.voterError).not.toBeNull())
+    expect(result.current.status).toBe('ONGOING')
+    expect(result.current.resendable).toEqual(['q-0'])
+  })
+
   it('a relay cancelled by a process change leaves no status in flight, and its failed stored vote is listed', async () => {
     const statuses = useLiveProcess(['ONGOING', 'ONGOING'])
     mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)])

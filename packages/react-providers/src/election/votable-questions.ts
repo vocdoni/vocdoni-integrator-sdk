@@ -27,10 +27,10 @@ const SETTLED: ReadonlySet<QuestionVoteStatus> = new Set<QuestionVoteStatus>([
   'ineligible',
 ])
 
-// The check can know a question is over before the process read does. Both reasons are final, so a past check
-// still holds; any other `votableNow: false` (paused, say) may have changed since.
+// The check can know a question is over before the process read does. With `canVote: false`, `closed` is the
+// whole process past its end date: `status` covers it, and an extended date undoes it. Other reasons may change too.
 const isOverByCheck = (entry: ProcessQuestionStatus | undefined): boolean =>
-  entry?.votableNow === false && (entry.reason === 'closed' || entry.reason === 'canceled')
+  entry?.votableNow === false && entry.canVote !== false && (entry.reason === 'closed' || entry.reason === 'canceled')
 
 type Gated = Pick<VotableQuestionsInput, 'election' | 'status' | 'voterLoaded' | 'isInCensus'>
 
