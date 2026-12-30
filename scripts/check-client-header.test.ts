@@ -22,6 +22,7 @@ const APIS = [
 const fakeCurl = `#!/usr/bin/env bash
 for arg in "$@"; do case $arg in https://*) url=$arg ;; esac; done
 echo "$url" >>"$CURL_LOG"
+echo "$*" >>"$CURL_LOG.args"
 case $url in
   https://registry.npmjs.org/*) printf '%s' "$NPM_STATUS" ;;
   https://"$REFUSES"/*)
@@ -56,7 +57,8 @@ describe('check-client-header.sh', () => {
       encoding: 'utf8',
     })
     const urls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []
-    return { status: res.status, stderr: res.stderr, apis: urls.filter((url) => !url.includes('npmjs')) }
+    const args = existsSync(`${log}.args`) ? readFileSync(`${log}.args`, 'utf8').trim().split('\n') : []
+    return { status: res.status, stderr: res.stderr, apis: urls.filter((url) => !url.includes('npmjs')), args }
   }
 
   it('passes without calling any API when the version is on npm', () => {
@@ -67,6 +69,14 @@ describe('check-client-header.sh', () => {
     const res = run({ NPM_STATUS: '404' })
     expect(res.status).toBe(0)
     expect(res.apis).toEqual(APIS.map((host) => `https://${host}/info`))
+    expect(res.args).toHaveLength(APIS.length + 1)
+    for (const args of res.args) expect(args).toContain('--retry 3 --retry-all-errors --retry-max-time 60')
+    for (const args of res.args.slice(1)) {
+      expect(args).toContain('-X OPTIONS')
+      expect(args).toContain('Origin: https://example.com')
+      expect(args).toContain('Access-Control-Request-Method: GET')
+      expect(args).toContain('Access-Control-Request-Headers: x-vocdoni-client')
+    }
   })
 
   it.each([
