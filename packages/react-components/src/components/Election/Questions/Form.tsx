@@ -19,6 +19,7 @@ import { useReactComponentsLocalize } from '../../../i18n/localize'
 import { useElection, type VoteCallOptions } from '@vocdoni/react-providers'
 import { QuestionsConfirmation } from './Confirmation'
 import {
+  CLOSED_STATUSES,
   describeVoteError,
   voteErrorCode,
   voteErrorFailures,
@@ -103,6 +104,39 @@ const isRecorded = (
   voteStatus?.[questionId] === 'confirmed' ||
   voterQuestions?.some((q) => q.questionId === questionId && q.hasVoted) === true
 
+/** The questions a shown vote error waits on, and those seen not open since it was shown. */
+type PendingVote = { questionIds: string[]; code: VoteErrorCode; notOpen: string[] }
+
+const OPEN_STATUSES: string[] = ['ONGOING', 'READY']
+// Codes that say the questions were not open: one of them reopening means the error is out of date.
+const NOT_OPEN_CODES: VoteErrorCode[] = ['no_open_question', 'closed', 'not_votable']
+
+/**
+ * Whether a shown vote error no longer says what is left to cast, and the questions seen not open so far.
+ * ONGOING right after the failure does not clear a not-open code: the backend may still refuse the vote.
+ */
+const staleVoteError = (
+  pending: PendingVote,
+  questions: VotingProcessQuestion[],
+  voteStatus: Record<string, string> | undefined,
+  voterQuestions: ProcessQuestionStatus[] | undefined
+): { stale: boolean; notOpen: string[] } => {
+  const statusOf = (id: string): string | undefined => questions.find((q) => q.id === id)?.status
+  const seenNotOpen = pending.questionIds.filter((id) => {
+    const status = statusOf(id)
+    return status !== undefined && !OPEN_STATUSES.includes(status)
+  })
+  const notOpen = [...new Set([...pending.notOpen, ...seenNotOpen])]
+  const recorded = pending.questionIds.filter((id) => isRecorded(id, voteStatus, voterQuestions))
+  const open = pending.questionIds.filter((id) => !recorded.includes(id))
+  // Cannot be voted on any more: ineligible, or closed for good (a pause may still end).
+  const gone = (id: string) => voteStatus?.[id] === 'ineligible' || CLOSED_STATUSES.includes(statusOf(id) ?? '')
+  const reopened =
+    NOT_OPEN_CODES.includes(pending.code) && notOpen.some((id) => OPEN_STATUSES.includes(statusOf(id) ?? ''))
+  const stale = open.length === 0 || (recorded.length > 0 && open.every(gone)) || reopened
+  return { stale, notOpen }
+}
+
 /** The `root.vote` error of a ballot that changed under the voter during the confirmation. */
 const ballotChangedError = (t: VoteErrorTranslate): VoteFormError => ({
   type: 'vote',
@@ -172,8 +206,8 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
   const ballotKey = useMemo(() => (election ? ballotSignature(election) : undefined), [election])
   // The process and ballot the form's values belong to.
   const formBallot = useRef<{ id: string; key?: string } | undefined>(undefined)
-  // The questions the shown vote error is about, until the provider confirms them all.
-  const pendingVote = useRef<{ questionIds: string[]; code: VoteErrorCode } | undefined>(undefined)
+  // What the shown vote error is about, until it no longer holds.
+  const pendingVote = useRef<PendingVote | undefined>(undefined)
   // The session the form's values were typed under, and how many sessions have ended since the mount.
   const formVoter = useRef<{ token?: string | null; pending: boolean; voterChanges?: number; ended: number }>({
     pending: false,
@@ -344,8 +378,11 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
       if (formBallot.current?.id !== election.id || formVoter.current.ended !== session) return false
       fmethods.setError('root.vote', formError)
       // The provider may complete these questions by itself, which would leave the error stale.
-      const questionIds = formError.failed.length ? formError.failed.map((f) => f.questionId) : sent
-      pendingVote.current = questionIds.length ? { questionIds, code: formError.code } : undefined
+      // Those already recorded when the cast failed are not waited on.
+      const scope = only ?? election.questions.map((q) => q.id)
+      const named = formError.failed.length ? formError.failed.map((f) => f.questionId) : sent.length ? sent : scope
+      const questionIds = named.filter((id) => !isRecorded(id, voteStatus, voterQuestions))
+      pendingVote.current = questionIds.length ? { questionIds, code: formError.code, notOpen: [] } : undefined
       return false
     }
   }
@@ -354,7 +391,9 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
   useEffect(() => {
     const pending = pendingVote.current
     if (!pending || pending.code === 'already_voted') return
-    if (!pending.questionIds.every((id) => isRecorded(id, voteStatus, voterQuestions))) return
+    const { stale, notOpen } = staleVoteError(pending, election?.questions ?? [], voteStatus, voterQuestions)
+    pending.notOpen = notOpen
+    if (!stale) return
     pendingVote.current = undefined
     fmethods.clearErrors('root.vote')
   })
@@ -390,7 +429,15 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
   }
 
   // Unmounting ends the session too: an app that drops the form at logout must not keep its prompt open.
-  useEffect(() => () => endSession(), [])
+  // Not when its own prompt unmounts the form: an app may show that prompt in place of the form.
+  useEffect(
+    () => () => {
+      const { prompt, isOpen } = latestConfirm.current
+      const openingOwnPrompt = ownPrompt.current !== undefined && !(prompt === ownPrompt.current && isOpen)
+      if (!openingOwnPrompt) endSession()
+    },
+    []
+  )
 
   // A session that ends (logout, another login over it, or a 2FA code abandoned) leaves a form the next
   // voter must not see. Answers picked with no session are kept: they belong to whoever signs in next.

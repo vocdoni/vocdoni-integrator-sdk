@@ -559,7 +559,7 @@ describe('a background read while the voter answers', () => {
     expect(state.vote).not.toHaveBeenCalled()
     expect(hook.result.current.fmethods.getFieldState('root.vote').error).toMatchObject({
       code: 'ballot_changed',
-      message: 'The ballot changed while you were confirming. Your vote was not cast: check your answers and submit again.',
+      message: 'The ballot changed while you were confirming. Your vote was not cast: answer again and submit.',
     })
   })
 
@@ -790,7 +790,7 @@ describe('a background read while the voter answers', () => {
     })
 
     // Sets the provider's state, then rerenders so the next vote() sees it.
-    const withState = (hook: ReturnType<typeof setup>, next: Partial<Pick<typeof state, 'voteStatus' | 'voterQuestions' | 'pendingVotes'>>) => {
+    const withState = (hook: ReturnType<typeof setup>, next: Partial<Pick<typeof state, 'status' | 'voteStatus' | 'voterQuestions' | 'pendingVotes'>>) => {
       Object.assign(state, next)
       hook.rerender()
     }
@@ -857,6 +857,100 @@ describe('a background read while the voter answers', () => {
 
       withState(hook, { voterQuestions: [{ questionId: 'q-0', hasVoted: true }, { questionId: 'q-1', hasVoted: true }] })
       expect(errorOf(hook)).toMatchObject({ code: 'already_voted' })
+    })
+
+    const noOpenQuestion = (questions: Array<{ questionId: string; status: string; reason?: string }>) => {
+      const error = new Error('No question is open')
+      Object.assign(error, { name: 'NoOpenQuestionError', questions })
+      return error
+    }
+
+    it('clears no_open_question once a question seen not open is open again', async () => {
+      const election = makeProcess({ questions: twoQuestions })
+      const hook = setup(election)
+      state.vote.mockRejectedValue(noOpenQuestion([{ questionId: 'q-0', status: 'PAUSED', reason: 'paused' }]))
+      await castVote(hook, { '0': '1', '1': '0' })
+      expect(errorOf(hook)).toMatchObject({ code: 'no_open_question' })
+
+      state.election = mapQuestion(election, 0, (q) => ({ ...q, status: 'PAUSED' }))
+      hook.rerender()
+      expect(errorOf(hook)).toBeDefined()
+
+      state.election = election
+      hook.rerender()
+      expect(errorOf(hook)).toBeUndefined()
+    })
+
+    it('keeps not_votable while the question it failed on stays ONGOING, which the backend may still refuse', async () => {
+      const hook = setup(makeProcess({ questions: twoQuestions }))
+      state.vote.mockRejectedValue(noOpenQuestion([{ questionId: 'q-0', status: 'ONGOING' }]))
+      await castVote(hook, { '0': '1', '1': '0' })
+      expect(errorOf(hook)).toMatchObject({ code: 'not_votable' })
+
+      hook.rerender()
+      expect(errorOf(hook)).toBeDefined()
+    })
+
+    it('clears an unconfirmed error of a vote with `only` once the voter’s question reports hasVoted', async () => {
+      const hook = setup(makeProcess({ questions: twoQuestions }))
+      const unconfirmed = new Error('the vote is not confirmed yet')
+      Object.assign(unconfirmed, { name: 'UnconfirmedVoteError' })
+      state.vote.mockRejectedValue(unconfirmed)
+      await castVote(hook, { '0': '1' }, { only: ['q-0'] })
+      expect(errorOf(hook)).toMatchObject({ code: 'unconfirmed' })
+
+      withState(hook, { voterQuestions: [{ questionId: 'q-0', hasVoted: true }] })
+      expect(errorOf(hook)).toBeUndefined()
+    })
+
+    describe('a plain rejection of both questions, then a read that closes the other one', () => {
+      const rejectedBoth = async () => {
+        const election = makeProcess({ questions: twoQuestions })
+        const hook = setup(election)
+        state.vote.mockRejectedValue(new Error('relay refused'))
+        await castVote(hook, { '0': '1', '1': '0' })
+        expect(errorOf(hook)).toBeDefined()
+        return { hook, election }
+      }
+
+      it('clears the error when q-1 is ENDED and q-0 is recorded', async () => {
+        const { hook, election } = await rejectedBoth()
+        state.election = mapQuestion(election, 1, (q) => ({ ...q, status: 'ENDED' }))
+        withState(hook, { voteStatus: { 'q-0': 'confirmed' } })
+        expect(errorOf(hook)).toBeUndefined()
+      })
+
+      it('clears it too when the whole process ended with q-1', async () => {
+        const { hook, election } = await rejectedBoth()
+        state.election = mapQuestion(election, 1, (q) => ({ ...q, status: 'ENDED' }))
+        withState(hook, { status: 'ENDED', voteStatus: { 'q-0': 'confirmed' } })
+        expect(errorOf(hook)).toBeUndefined()
+      })
+
+      it('keeps the error when q-1 is PAUSED and q-0 is recorded, since a pause is not final', async () => {
+        const { hook, election } = await rejectedBoth()
+        state.election = mapQuestion(election, 1, (q) => ({ ...q, status: 'PAUSED' }))
+        withState(hook, { voteStatus: { 'q-0': 'confirmed' } })
+        expect(errorOf(hook)).toBeDefined()
+      })
+
+      it('keeps the error when q-1 is ENDED and q-0 is not recorded', async () => {
+        const { hook, election } = await rejectedBoth()
+        state.election = mapQuestion(election, 1, (q) => ({ ...q, status: 'ENDED' }))
+        hook.rerender()
+        expect(errorOf(hook)).toBeDefined()
+      })
+    })
+
+    it('keeps a partial error whose only failed question is ENDED, even once the other one is recorded', async () => {
+      const election = mapQuestion(makeProcess({ questions: twoQuestions }), 1, (q) => ({ ...q, status: 'ENDED' }))
+      const hook = setup(election)
+      state.vote.mockRejectedValue(partial(['q-1'], ['q-0']))
+      await castVote(hook, { '0': '1', '1': '0' })
+      expect(errorOf(hook)).toMatchObject({ code: 'partial' })
+
+      withState(hook, { voteStatus: { 'q-0': 'confirmed' } })
+      expect(errorOf(hook)).toBeDefined()
     })
   })
 })

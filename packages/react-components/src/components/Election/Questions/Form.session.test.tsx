@@ -251,6 +251,48 @@ describe('a confirmation whose form leaves the screen', () => {
   })
 })
 
+// The app shows its own prompt in place of the form while a confirmation is open, and drops the form.
+const InPlacePrompt = ({ children }: { children: ReactNode }) => {
+  const { isOpen, prompt } = useConfirm()
+  return isOpen ? prompt : children
+}
+
+const inPlaceWrapper = ({ children }: { children: ReactNode }) => (
+  <TestProvider>
+    <ElectionProvider id={mockProcess.id}>
+      <I18nextProvider i18n={testI18n}>
+        <ComponentsProvider components={{ ConfirmShell: () => null }}>
+          <ConfirmProvider>
+            <InPlacePrompt>
+              <QuestionsFormProvider>{children}</QuestionsFormProvider>
+            </InPlacePrompt>
+          </ConfirmProvider>
+        </ComponentsProvider>
+      </I18nextProvider>
+    </ElectionProvider>
+  </TestProvider>
+)
+
+describe('a confirmation that replaces the form in place', () => {
+  it('casts once confirmed, though the form unmounts when its prompt opens', async () => {
+    let signed = 0
+    server.use(
+      http.post('http://localhost/processes/:processId/sign-batch', () => {
+        signed += 1
+        return HttpResponse.json({ signatures: [] })
+      }),
+    )
+    const { result } = await mount(inPlaceWrapper)
+    await login(result, '5')
+    act(() => {
+      void result.current.form.vote({ '0': '1' })
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(signed).toBe(1))
+  })
+})
+
 describe('the form under StrictMode', () => {
   it('still casts a vote after the mount, unmount and mount of its effects', async () => {
     let signed = 0

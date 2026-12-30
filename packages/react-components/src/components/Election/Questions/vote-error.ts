@@ -71,7 +71,7 @@ export type VoteFormError = {
 const COULD_NOT_CONFIRM = 'could not confirm the vote on chain yet'
 
 /** Statuses a question never leaves for an open one again. */
-const CLOSED_STATUSES: string[] = ['ENDED', 'RESULTS', 'CANCELED']
+export const CLOSED_STATUSES: string[] = ['ENDED', 'RESULTS', 'CANCELED']
 
 /** Check reasons for a question that will not open again, or one that is not open yet. */
 export const CLOSED_REASONS: string[] = ['closed', 'canceled']

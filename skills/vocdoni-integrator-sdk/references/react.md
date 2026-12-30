@@ -574,18 +574,23 @@ is `ineligible` shows `vote.disabled.question_ineligible` in place of its fields
 answer, and is left out of the confirmation; `lockedQuestionNotice` checks voted, then
 ineligible, then not open.
 
-**Branch on the code, not the message.** `root.vote` also carries what the message was made
-of. `voteFormError(fmethods.formState.errors)` returns
-`{ type: 'vote', message, code, error, failed }` (`VoteFormError`), or `undefined` when no
-cast has failed: `error` is the thrown error itself, and `failed` holds
-`{ questionId, code, error }` (`VoteQuestionFailure`) per failed question of a
-`PartialVoteError`, `[]` for any other error. It clears with the message: when the form's
-`vote` starts, when `handleSubmit` runs (even if field validation then fails), when the form
-resets (see "When the form resets"), and when the questions it is about are confirmed later
-(e.g. a stored tx re-sent), except for `already_voted`. For an error caught from `useElection().vote()`, `voteErrorCode(error)`
-and `voteErrorFailures(error)` give the same code and list. All are exported from
-`@vocdoni/react-components`, which matches errors by `name`, not `instanceof`, and never
-follows `cause`.
+**Branch on the code, not the message.** `root.vote` also carries what the message was made of.
+`voteFormError(fmethods.formState.errors)` returns `undefined` when there is no vote error.
+Otherwise it returns `{ type: 'vote', message, code, error, failed }` (`VoteFormError`):
+`error` is the thrown error itself, except for `ballot_changed`, where nothing was thrown and
+the form builds the error. `failed` holds `{ questionId, code, error }` (`VoteQuestionFailure`)
+per failed question of a `PartialVoteError`, `[]` for any other error. It clears with the
+message: when the form's `vote` starts, when `handleSubmit` runs (even if field validation then
+fails), when the form resets (see "When the form resets"), and when the questions it is about
+are confirmed later (e.g. a stored tx re-sent), except for `already_voted`. It also clears when
+at least one of those questions is recorded and every other one is ended, canceled, in results
+or ineligible (a paused question is not final). For `no_open_question`, `closed` and
+`not_votable`, it clears once a question seen not open after the failure is open (`ONGOING` or
+`READY`) again: an `ONGOING` question right after the failure does not clear it, since the
+backend may still refuse it. For an error caught from `useElection().vote()`,
+`voteErrorCode(error)` and `voteErrorFailures(error)` give the same code and list. All are
+exported from `@vocdoni/react-components`, which matches errors by `name`, not `instanceof`,
+and never follows `cause`.
 
 | `code` (`VoteErrorCode`) | Thrown by `vote()` |
 |---|---|
@@ -638,6 +643,8 @@ data, or no `voterRef` and no Web Crypto, counts as another person (see `voterCh
 built-in Start over does not call `clear()`, so it keeps the answers until another person
 identifies. A confirmation open at that moment is closed and `vote` resolves `false` with
 nothing cast and no error. A form that unmounts with its confirmation open closes it the same way.
+A form that its own prompt replaces in place (the app shows the prompt instead of the form)
+does not close it: the vote is cast once confirmed.
 Answers picked with no session are kept through the first login. An expired token changes nothing
 until the app clears the session. The reset does not reach a custom slot's local state, and a
 mounted uncontrolled input registered under another name keeps its text: clear those in the app.
