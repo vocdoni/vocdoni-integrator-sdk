@@ -813,13 +813,8 @@ export function ElectionProvider({
         throw err
       }
       if (stale()) return false
-      publishCheck(vs, sessionScope)
-      if (vs.unverified) {
-        // A failed verify says nothing about the votes: the session keeps its state, and retries.
-        const failure = new Error(COULD_NOT_VERIFY)
-        setVoterError(failure)
-        throw failure
-      }
+      const failure = applyCheck(vs, sessionScope)
+      if (failure) throw failure
       return true
     },
   })
@@ -883,21 +878,17 @@ export function ElectionProvider({
     if (first) setVoteId((prev) => prev ?? first)
   }, [applyCheckFacts, succeededVoterCheck])
 
-  /**
-   * Publishes a fresh check for `scope`. An unverified one keeps the state this scope already applied:
-   * only the check's facts apply, so a failed sign-info or verify cannot wipe stored votes.
-   */
-  const publishCheck = useCallback(
-    (vs: VoterState, scope: string) => {
-      if (vs.unverified && stateScopeRef.current === scope) {
-        applyCheckFacts(vs)
-        return
-      }
-      applyVoterState(vs)
-      stateScopeRef.current = scope
-    },
-    [applyCheckFacts, applyVoterState],
-  )
+  /** Applies a check of `scope`'s session. Returns the error to retry on when the votes could not be verified. */
+  const applyCheck = (vs: VoterState, scope: string): Error | null => {
+    // A failed verify says nothing about the votes: keep what this session applied.
+    if (vs.unverified && stateScopeRef.current === scope) applyCheckFacts(vs)
+    else applyVoterState(vs)
+    stateScopeRef.current = scope
+    if (!vs.unverified) return null
+    const failure = new Error(COULD_NOT_VERIFY)
+    setVoterError(failure)
+    return failure
+  }
 
   /**
    * Relays `items` in ONE batch and settles each question on on-chain evidence
@@ -1209,14 +1200,10 @@ export function ElectionProvider({
           else setResync((n) => n + 1)
           return
         }
-        publishCheck(vs, scope)
+        const failure = applyCheck(vs, scope)
+        if (failure) failedVoterCheck(failure)
         // A cast of this session still relaying settles after this answer: its outcome is read once it does.
         if (castInFlightRef.current && castScopeRef.current === scope) resyncRef.current = true
-        if (vs.unverified) {
-          const failure = new Error(COULD_NOT_VERIFY)
-          setVoterError(failure)
-          failedVoterCheck(failure)
-        }
 
         // The gate reads this check's own evidence: the render's status may still hold a latch it has released.
         const latched = !!endedKeyRef.current && endedKeyRef.current === serverEndKey(election)
