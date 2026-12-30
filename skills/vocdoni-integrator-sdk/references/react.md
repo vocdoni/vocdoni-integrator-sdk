@@ -620,6 +620,14 @@ than rejecting — same as when the voter cancels the confirmation, and the same
 the encode-error branch already used. `useElection().vote()` still throws, so a custom UI
 that drives the cast itself keeps full control of the error.
 
+**When the form resets.** The form clears the answers, the `memo.{index}` fields and
+`root.vote` only when the process or its ballot changes: a question's or a choice's presence,
+order or texts, or a question's `type`, `typeSetup`, `ballotProtocol` or `metadata`. A read
+that only changes status, results, vote counts, dates or encryption keys keeps them. If the
+ballot changes while the confirmation is open, `vote` resolves `false` with nothing cast and
+no `root.vote` error. The reset does not reach a custom slot's local state, and a mounted
+uncontrolled input registered under another name keeps its text: clear those in the app.
+
 **Casting a subset from the form.** `useQuestionsForm().vote(values, { only })` treats the
 questions outside `only` like locked ones: no unsupported check, left out of the
 confirmation, sent `[]` and an `undefined` memo, never encoded. It then calls

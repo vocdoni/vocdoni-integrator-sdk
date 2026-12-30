@@ -1,24 +1,27 @@
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
 import type { ReactElement, ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { makeProcess } from '../../../test-utils'
 import type { QuestionsConfirmationProps } from './Confirmation'
 
-// Election + a spy vote() come from the (mocked) providers; confirm() is forced true.
+// Election + a spy vote() come from the (mocked) providers; confirm() is forced true,
+// or held open until `gate` resolves.
 const state = vi.hoisted(() => ({
   election: null as ReturnType<typeof makeProcess> | null,
   vote: vi.fn(),
   confirmResult: true,
   confirmed: null as ReactElement<QuestionsConfirmationProps> | null,
+  gate: null as Promise<void> | null,
 }))
 vi.mock('@vocdoni/react-providers', () => ({
   useElection: () => ({ election: state.election, vote: state.vote }),
 }))
 vi.mock('../../../confirm/useConfirm', () => ({
   useConfirm: () => ({
-    confirm: (node: ReactElement<QuestionsConfirmationProps>) => {
+    confirm: async (node: ReactElement<QuestionsConfirmationProps>) => {
       state.confirmed = node
-      return Promise.resolve(state.confirmResult)
+      if (state.gate) await state.gate
+      return state.confirmResult
     },
   }),
 }))
@@ -47,6 +50,7 @@ function setup(election: ReturnType<typeof makeProcess> | null, confirmResult = 
   state.vote = vi.fn().mockResolvedValue('vote-id')
   state.confirmResult = confirmResult
   state.confirmed = null
+  state.gate = null
   return renderHook(useQuestionsForm, { wrapper })
 }
 
@@ -362,5 +366,236 @@ describe('lockedQuestionNotice', () => {
   it('keeps an ineligible question ineligible over not open', () => {
     const paused = { questionStatus: 'PAUSED', processStatus: 'ONGOING' }
     expect(lockedQuestionNotice('q-1', undefined, { 'q-1': 'ineligible' }, paused)).toBe('vote.disabled.question_ineligible')
+  })
+})
+
+describe('a background read while the voter answers', () => {
+  type Election = ReturnType<typeof makeProcess>
+
+  type Question = Election['questions'][number]
+
+  // Every variant is a fresh object: the previous election is never mutated.
+  const mapQuestion = (election: Election, index: number, edit: (q: Question) => Question): Election => ({
+    ...election,
+    questions: election.questions.map((q, i) => (i === index ? edit(q) : q)),
+  })
+
+  // The voter's answers, a memo and a vote error, as they stand before a read lands.
+  const answered = () => {
+    const hook = setup(makeProcess({ questions: twoQuestions }))
+    act(() => {
+      hook.result.current.fmethods.setValue('0', '1')
+      hook.result.current.fmethods.setValue('1', '0')
+      hook.result.current.fmethods.setValue('memo.0', 'Other: neither')
+      hook.result.current.fmethods.setError('root.vote', { type: 'vote', message: 'Could not cast the vote' })
+    })
+    return hook
+  }
+
+  const expectAnswersKept = (result: { current: ReturnType<typeof useQuestionsForm> }) => {
+    const { fmethods } = result.current
+    expect(fmethods.getValues('0')).toBe('1')
+    expect(fmethods.getValues('1')).toBe('0')
+    expect(fmethods.getValues('memo.0')).toBe('Other: neither')
+    expect(fmethods.getFieldState('root.vote').error?.message).toBe('Could not cast the vote')
+  }
+
+  it('keeps answers, memos and the vote error when a question status changes', () => {
+    const election = makeProcess({ questions: twoQuestions })
+    const hook = answered()
+    state.election = mapQuestion(election, 0, (q) => ({ ...q, status: 'PAUSED' }))
+    hook.rerender()
+    expectAnswersKept(hook.result)
+  })
+
+  it('keeps them when the vote count changes on a question or on the results', () => {
+    const election = makeProcess({ questions: twoQuestions })
+    const hook = answered()
+    state.election = mapQuestion(election, 0, (q) => ({ ...q, results: { voteCount: 4 } }))
+    hook.rerender()
+    expectAnswersKept(hook.result)
+
+    state.election = {
+      ...election,
+      questions: election.questions.map((q) => ({ ...q, results: { voteCount: 5, results: [['1', '0']] } })),
+    }
+    hook.rerender()
+    expectAnswersKept(hook.result)
+  })
+
+  it('keeps them when encryption keys or the end date appear, and when the same content comes with other key order', () => {
+    const election = makeProcess({ questions: twoQuestions })
+    const hook = answered()
+    state.election = {
+      ...election,
+      endedAt: '2024-06-01T00:00:00Z',
+      questions: election.questions.map((q) => ({ ...q, encryptionKeys: [{ index: 0, key: 'ab' }] })),
+    }
+    hook.rerender()
+    expectAnswersKept(hook.result)
+
+    state.election = {
+      ...election,
+      questions: election.questions.map((q) => ({
+        ...q,
+        choices: q.choices.map((c) => Object.fromEntries(Object.entries(c).reverse()) as typeof c),
+      })),
+    }
+    hook.rerender()
+    expectAnswersKept(hook.result)
+  })
+
+  it('keeps them when the election goes null and the same process comes back', () => {
+    const election = makeProcess({ questions: twoQuestions })
+    const hook = answered()
+    state.election = null
+    hook.rerender()
+    state.election = election
+    hook.rerender()
+    expectAnswersKept(hook.result)
+  })
+
+  it('resets when the process changes and the questions stay the same', () => {
+    const election = makeProcess({ questions: twoQuestions })
+    const hook = answered()
+    state.election = { ...election, id: 'proc-2' }
+    hook.rerender()
+    const { fmethods } = hook.result.current
+    expect(fmethods.getValues('0')).toBe('')
+    expect(fmethods.getValues('1')).toBe('')
+    expect(fmethods.getValues('memo.0')).toBe('')
+    expect(fmethods.getFieldState('root.vote').error).toBeUndefined()
+  })
+
+  // The first choice of a question, retitled; the rest of the list is kept.
+  const editedTitle = (q: Question) => [{ ...q.choices[0], title: { default: 'A edited' } }, ...q.choices.slice(1)]
+
+  const ballotEdits: Array<[string, (election: Election) => Election]> = [
+    ['a choice title is edited', (e) => mapQuestion(e, 0, (q) => ({ ...q, choices: editedTitle(q) }))],
+    [
+      'a choice is added',
+      (e) => mapQuestion(e, 0, (q) => ({ ...q, choices: [...q.choices, { title: { default: 'C' }, value: 2 }] })),
+    ],
+    ['a choice is removed', (e) => mapQuestion(e, 0, (q) => ({ ...q, choices: q.choices.slice(0, 1) }))],
+    ['the choices are reordered', (e) => mapQuestion(e, 0, (q) => ({ ...q, choices: [...q.choices].reverse() }))],
+    [
+      'a question is added',
+      (e) => ({ ...e, questions: [...e.questions, { ...e.questions[0], id: 'q-2', title: { default: 'Q3' } }] }),
+    ],
+    ['a question is removed', (e) => ({ ...e, questions: e.questions.slice(1) })],
+    ['the questions are reordered', (e) => ({ ...e, questions: [...e.questions].reverse() })],
+    ['a question title is edited', (e) => mapQuestion(e, 0, (q) => ({ ...q, title: { default: 'Q1 edited' } }))],
+    [
+      'the ballot protocol changes',
+      (e) => mapQuestion(e, 0, (q) => ({ ...q, ballotProtocol: { ...q.ballotProtocol, maxCount: 2 } })),
+    ],
+  ]
+
+  it.each(ballotEdits)('resets when %s', (_label, edit) => {
+    const election = makeProcess({ questions: twoQuestions })
+    const hook = answered()
+    state.election = edit(election)
+    hook.rerender()
+    const { fmethods } = hook.result.current
+    expect(fmethods.getValues('0') ?? '').toBe('')
+    expect(fmethods.getValues('1') ?? '').toBe('')
+    expect(fmethods.getValues('memo.0') ?? '').toBe('')
+  })
+
+  it('a mounted memo input keeps its text on a status change and is emptied on a process change', () => {
+    const election = makeProcess({ questions: twoQuestions })
+    state.election = election
+    let form: ReturnType<typeof useQuestionsForm> | undefined
+    const Harness = () => {
+      form = useQuestionsForm()
+      return <input aria-label='memo' {...form.fmethods.register('memo.0')} />
+    }
+    const { getByLabelText, rerender } = render(<Harness />, { wrapper })
+    const input = getByLabelText('memo') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'Other: neither' } })
+
+    state.election = mapQuestion(election, 0, (q) => ({ ...q, status: 'PAUSED' }))
+    rerender(<Harness />)
+    expect(input.value).toBe('Other: neither')
+    expect(form!.fmethods.getValues('memo.0')).toBe('Other: neither')
+
+    state.election = { ...election, id: 'proc-2' }
+    rerender(<Harness />)
+    expect(input.value).toBe('')
+    expect(form!.fmethods.getValues('memo.0')).toBe('')
+  })
+
+  it('does not cast when the ballot changes while the confirmation is open', async () => {
+    const election = makeProcess({ questions: twoQuestions })
+    const hook = setup(election)
+    let release = () => {}
+    state.gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const cast = hook.result.current.vote({ '0': '1', '1': '0' })
+    state.election = mapQuestion(election, 0, (q) => ({ ...q, choices: editedTitle(q) }))
+    hook.rerender()
+    release()
+
+    await expect(cast).resolves.toBe(false)
+    expect(state.vote).not.toHaveBeenCalled()
+  })
+
+  it('still casts when only the status changes while the confirmation is open', async () => {
+    const election = makeProcess({ questions: twoQuestions })
+    const hook = setup(election)
+    let release = () => {}
+    state.gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const cast = hook.result.current.vote({ '0': '1', '1': '0' })
+    state.election = mapQuestion(election, 0, (q) => ({ ...q, status: 'PAUSED' }))
+    hook.rerender()
+    release()
+
+    await expect(cast).resolves.toBe('vote-id')
+    expect(state.vote).toHaveBeenCalledWith([[1], [0]])
+  })
+
+  // A cast still pending when the form moves on: its rejection must not write into the form that replaced it.
+  describe('a cast that rejects after the form has moved on', () => {
+    const pendingCast = (hook: ReturnType<typeof setup>) => {
+      // Set when baseVote runs, which is after the confirmation, so read it later.
+      const pending: { reject?: (error: Error) => void } = {}
+      state.vote.mockImplementation(() => new Promise((_resolve, rej) => (pending.reject = rej)))
+      const cast = hook.result.current.vote({ '0': '1', '1': '0' })
+      return { cast, reject: (error: Error) => pending.reject?.(error) }
+    }
+
+    it('does not show the error when the process changed meanwhile', async () => {
+      const election = makeProcess({ questions: twoQuestions })
+      const hook = setup(election)
+      const { cast, reject } = pendingCast(hook)
+      await waitFor(() => expect(state.vote).toHaveBeenCalled())
+
+      state.election = { ...election, id: 'proc-2' }
+      hook.rerender()
+      reject(new Error('relay refused'))
+
+      await expect(cast).resolves.toBe(false)
+      expect(hook.result.current.fmethods.getFieldState('root.vote').error).toBeUndefined()
+    })
+
+    it('shows the error when only the ballot was edited meanwhile', async () => {
+      const election = makeProcess({ questions: twoQuestions })
+      const hook = setup(election)
+      const { cast, reject } = pendingCast(hook)
+      await waitFor(() => expect(state.vote).toHaveBeenCalled())
+
+      state.election = mapQuestion(election, 0, (q) => ({
+        ...q,
+        choices: [{ ...q.choices[0], title: { default: 'A edited' } }, ...q.choices.slice(1)],
+      }))
+      hook.rerender()
+      reject(new Error('relay refused'))
+
+      await expect(cast).resolves.toBe(false)
+      expect(hook.result.current.fmethods.getFieldState('root.vote').error).toBeDefined()
+    })
   })
 })

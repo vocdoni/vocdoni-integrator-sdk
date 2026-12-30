@@ -1,6 +1,15 @@
-import type { VotingProcessQuestion } from '@vocdoni/api-types'
+import type { VotingProcessQuestion, VotingProcessResponse } from '@vocdoni/api-types'
 import { encodeQuestionSelections, hasUncastableChoices, tryInferQuestionBallotType } from '@vocdoni/ballot'
-import { BaseSyntheticEvent, createContext, PropsWithChildren, useContext, useEffect } from 'react'
+import {
+  BaseSyntheticEvent,
+  createContext,
+  PropsWithChildren,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react'
 import { FieldValues, FormProvider, useForm, UseFormReturn } from 'react-hook-form'
 import { EnsureConfirmProvider } from '../../../confirm/ConfirmProvider'
 import { useConfirm } from '../../../confirm/useConfirm'
@@ -52,6 +61,34 @@ const refusesBlankChoice = (question: VotingProcessQuestion): boolean => {
   }
 }
 
+// The ballot only: a background read changes the process's other fields on every poll.
+// Sorted keys, so the same content serialised in another order gives the same string.
+const ballotSignature = (election: VotingProcessResponse): string =>
+  JSON.stringify(
+    {
+      id: election.id,
+      questions: (election.questions ?? []).map((q) => ({
+        id: q.id,
+        title: q.title,
+        description: q.description,
+        type: q.type,
+        typeSetup: q.typeSetup,
+        ballotProtocol: q.ballotProtocol,
+        metadata: q.metadata,
+        choices: q.choices,
+      })),
+    },
+    (_key, value: unknown) => {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) return value
+      const record = value as Record<string, unknown>
+      return Object.fromEntries(Object.keys(record).sort().map((key) => [key, record[key]]))
+    }
+  )
+
+// Layout, so a reset lands before the paint that would show the old answers.
+// Server rendering has no layout effects, so it falls back to a passive one.
+const useBallotEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
+
 export type QuestionsFormContextState = {
   fmethods: UseFormReturn<any>
   /** Casts the form's answers. `options.only` casts just those question ids; the rest are not encoded.
@@ -84,6 +121,9 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
   const { confirm } = useConfirm()
   const { election, status, vote: baseVote, pendingVotes, voteStatus, voterQuestions } = useElection()
   const t = useReactComponentsLocalize()
+  const ballotKey = useMemo(() => (election ? ballotSignature(election) : undefined), [election])
+  // The process and ballot the form's values belong to.
+  const formBallot = useRef<{ id: string; key?: string } | undefined>(undefined)
 
   const vote = async (values: FieldValues, options?: VoteCallOptions | BaseSyntheticEvent) => {
     // Outside handleSubmit nothing else clears the last cast's error.
@@ -138,6 +178,8 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
     if (!allLocked && !(await confirm(<QuestionsConfirmation election={election} answers={values} skip={locked} />))) {
       return false
     }
+    // The ballot changed during the confirmation, so the answers no longer belong to it.
+    if (formBallot.current?.key !== ballotKey) return false
 
     // Build per-question raw selections from the form values. NaN entries are dropped:
     // a ranked question's array is the ordering padded with '' (parseInt('') is NaN),
@@ -218,18 +260,23 @@ const QuestionsFormProviderInner = ({ children }: PropsWithChildren<QuestionsFor
         error,
         failed: voteErrorFailures(error),
       }
-      fmethods.setError('root.vote', formError)
+      // The form has moved on to another process: this cast's failure is not its to show.
+      if (formBallot.current?.id === election.id) fmethods.setError('root.vote', formError)
       return false
     }
   }
 
-  useEffect(() => {
-    if (!election || !election.questions) return
+  useBallotEffect(() => {
+    if (!election?.questions || ballotKey === formBallot.current?.key) return
+    formBallot.current = { id: election.id, key: ballotKey }
 
+    // A mounted uncontrolled memo input keeps its DOM text unless the reset names its path.
+    const memo = fmethods.getValues('memo')
     fmethods.reset({
       ...election.questions.reduce((acc, _question, index) => ({ ...acc, [index]: '' }), {}),
+      ...(memo !== undefined && { memo: Object.fromEntries(Object.keys(memo).map((key) => [key, ''])) }),
     })
-  }, [election, fmethods])
+  }, [ballotKey, election, fmethods])
 
   return (
     <FormProvider {...fmethods}>
