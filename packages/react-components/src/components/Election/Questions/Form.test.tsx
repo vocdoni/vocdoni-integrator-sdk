@@ -337,6 +337,19 @@ describe('lockedQuestionNotice', () => {
     expect(notice('ENDED')).toBeUndefined()
   })
 
+  it('does not announce a re-send of a stored vote whose question the check reads as over', () => {
+    const notice = (check?: { votableNow?: boolean; reason?: string }) =>
+      lockedQuestionNotice('q-0', { 'q-0': true }, undefined, { check })
+    expect(notice({ votableNow: false, reason: 'closed' })).toBe('vote.disabled.question_not_open')
+    expect(notice({ votableNow: false, reason: 'canceled' })).toBe('vote.disabled.question_not_open')
+    // These are still re-sent, or say nothing about the question being over.
+    expect(notice({ votableNow: false, reason: 'paused' })).toBe('vote.pending_resend')
+    expect(notice({ votableNow: true })).toBe('vote.pending_resend')
+    expect(notice()).toBe('vote.pending_resend')
+    // Only a stored vote is announced by it.
+    expect(lockedQuestionNotice('q-0', {}, undefined, { check: { votableNow: false, reason: 'closed' } })).toBeUndefined()
+  })
+
   it('locks an open process question whose status is not open', () => {
     expect(lockedQuestionNotice('q-1', undefined, undefined, { questionStatus: 'PAUSED', processStatus: 'ONGOING' })).toBe(
       'vote.disabled.question_not_open',

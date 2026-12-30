@@ -53,10 +53,6 @@ const QuestionsFormContents = ({ onInvalid }: { onInvalid?: (errors: unknown) =>
   // Hidden while the vote error shows, which already says the vote failed.
   // A loose useElection mock may omit the field, hence the fallback.
   const checkOf = (id: string) => voterQuestions?.find((q) => q.questionId === id)
-  const isOver = (id: string) => {
-    const check = checkOf(id)
-    return check?.votableNow === false && check.reason !== undefined && CLOSED_REASONS.includes(check.reason)
-  }
   const dropped = new Map((droppedQuestions ?? []).map((d) => [d.questionId, d.reason]))
   const droppedNotices = voteError
     ? []
@@ -82,13 +78,13 @@ const QuestionsFormContents = ({ onInvalid }: { onInvalid?: (errors: unknown) =>
       {questions.map((question, index) => {
         // A question already voted, ineligible, signed (its stored tx is being
         // re-sent, or nothing in this tab can send it) or not open is read-only.
-        const locked = lockedQuestionNotice(question.id, pendingVotes, voteStatus, {
+        const check = checkOf(question.id)
+        const notice = lockedQuestionNotice(question.id, pendingVotes, voteStatus, {
           questionStatus: question.status,
           processStatus: status,
-          voted: checkOf(question.id)?.hasVoted,
+          voted: check?.hasVoted,
+          check,
         })
-        // A stored vote is never re-sent to a question the voter check reads as over.
-        const notice = locked === 'vote.pending_resend' && isOver(question.id) ? 'vote.disabled.question_not_open' : locked
         return notice ? (
           <QuestionsError key={index} error={t(notice)} variant='field' data-question-id={question.id} />
         ) : (

@@ -267,7 +267,8 @@ where the payload is a fresh `{ certCode, codeVerifier }` on every login). So:
 - a relay that fails or never answers leaves the question `failed` and in
   `pendingVotes`; the next `vote()` — or the next connect in the same tab —
   re-sends the same bytes (no new CSP signature; idempotent on chain) once the
-  process and that question are both `ONGOING`, and waits while either is not.
+  process and that question are both `ONGOING`, and waits while either is not. It is held
+  back once the check reads the question as closed or canceled early.
   A question or process status change during a `vote()` also re-sends, once it settles,
   the stored tx of a question that just failed;
 - a question signed but not on chain with nothing stored reads `unconfirmed`
@@ -331,7 +332,7 @@ focus listener or retry of its own:
 
 | When | Re-sends stored signed txs |
 |---|---|
-| on connect, on a process or question status change, and when the end date moves | yes, while the process and the question are `ONGOING` |
+| on connect, on a process or question status change, and when the end date moves | yes, while the process and the question are `ONGOING` and the check does not read the question as closed or canceled |
 | inside every `vote()` | yes, under the same condition (with `only`, when it sends a named question) |
 | when the tab becomes visible again and on network reconnect (react-query's `focusManager` and `onlineManager`) | no |
 | after a failed check: 5 s doubling to 60 s, with ±20 % jitter per tab, and no sooner than a `Retry-After` | no |
@@ -668,8 +669,10 @@ no answer to submit, and are left out of the confirmation (`QuestionsConfirmatio
 confirm, and submitting re-sends straight away. Each `answersView` item carries `index`
 (its position in `election.questions`) and `questionId`, so a custom slot pairs it with its
 question even across a gap. `lockedQuestionNotice(id, pendingVotes, voteStatus,
-{ questionStatus, processStatus, voted }?)` returns that key: a raw `READY` question status
-counts as `ONGOING`, and an absent one does not lock by status. A question whose `voteStatus`
+{ questionStatus, processStatus, voted, check }?)` returns that key: a raw `READY` question status
+counts as `ONGOING`, and an absent one does not lock by status. Pass the question's `voterQuestions`
+entry as `check`: without it, a stored vote held back because its question was closed or canceled early
+still returns `vote.pending_resend`. A question whose `voteStatus`
 is `ineligible` shows `vote.disabled.question_ineligible` in place of its fields, needs no
 answer, and is left out of the confirmation; `lockedQuestionNotice` checks voted, then
 ineligible, then not open.

@@ -176,8 +176,8 @@ export interface ElectionContextValue extends Omit<ElectionAuthContextValue, 'cl
   /**
    * Questions whose signed tx is stored in this tab but not on chain yet,
    * keyed by question id. They are re-sent (the same tx, no new CSP signature)
-   * on connect and by the next `vote()`, and their ballot is fixed: render
-   * them read-only.
+   * on connect and by the next `vote()` while their question is open, never once the
+   * check reads it as closed or canceled. Their ballot is fixed: render them read-only.
    */
   pendingVotes: Record<string, true>
   /**
