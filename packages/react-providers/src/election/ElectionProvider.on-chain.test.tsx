@@ -4119,8 +4119,53 @@ describe('ElectionProvider — voter check reasons, server end, zero weight and 
     expect(batches).toHaveLength(1)
     expect(signCalls.count).toBe(0)
     expect(listPendingVotes(UPSTREAM_A)).toHaveLength(1)
-    expect(result.current.voting).toBe(false)
+    await waitFor(() => expect(result.current.voting).toBe(false))
     await waitFor(() => expect(result.current.endedByServer).toBe(true))
+  })
+
+  it('a 401 without data whose re-check reads the end sends none of the stored txs and throws NoOpenQuestionError', async () => {
+    const { result, batches } = await storedSignedRelayFailed(false)
+    let closed = false
+    mockCheck(() =>
+      closed
+        ? [
+            q('q-0', UPSTREAM_A, { hasSigned: true, canVote: false, votableNow: false, reason: 'closed' }),
+            q('q-1', UPSTREAM_B, { canVote: false, votableNow: false, reason: 'closed' }),
+          ]
+        : [q('q-0', UPSTREAM_A, { hasSigned: true }), q('q-1', UPSTREAM_B)],
+    )
+    refuseWith('sign-batch', undefined, 1, { onRefuse: () => (closed = true) })
+
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect((err as NoOpenQuestionError).questions.map((e) => [e.questionId, e.status])).toEqual([
+      ['q-0', 'ENDED'],
+      ['q-1', 'ENDED'],
+    ])
+    expect(batches).toHaveLength(1)
+    expect(listPendingVotes(UPSTREAM_A)).toHaveLength(1)
+    await waitFor(() => expect(result.current.voting).toBe(false))
+  })
+
+  it('a check that reads neither end nor open after connect read the end sends nothing: the latch keeps the stored tx unsent', async () => {
+    useTwoQuestions(false, ['ONGOING', 'ONGOING'], FUTURE_END)
+    mockCheck(closedAll)
+    mockSignInfo(() => [{ questionId: 'q-0', nullifier: NULLIFIER }])
+    savePendingVote(UPSTREAM_A, { owner: OWNER, nullifier: '0x' + NULLIFIER, txPayload: 'cafebabe', savedAt: 1 })
+    const { batches } = mockSignAndRelay((txs) => jobOf(txs.map(() => 'failed')))
+
+    const { result } = renderHook(useVoter, { wrapper })
+    await connect(result)
+    await waitFor(() => expect(result.current.endedByServer).toBe(true))
+    expect(batches).toHaveLength(0)
+
+    // Neither a closed nor an open reason on any question: only the latch says the process ended.
+    mockCheck(() => [q('q-0', UPSTREAM_A, { hasSigned: true, canVote: false }), q('q-1', UPSTREAM_B, { canVote: false })])
+    const err = await result.current.vote([[0], [1]]).catch((e) => e)
+    expect(err).toBeInstanceOf(NoOpenQuestionError)
+    expect((err as NoOpenQuestionError).questions.find((e) => e.questionId === 'q-0')?.status).toBe('ENDED')
+    expect(batches).toHaveLength(0)
+    await waitFor(() => expect(result.current.voting).toBe(false))
   })
 
   it.each([

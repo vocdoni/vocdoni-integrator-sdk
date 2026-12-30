@@ -1514,7 +1514,7 @@ export function ElectionProvider({
 
             vs = next
             open = nextOpen
-            // Same states as before, so the stored txs to re-send are the same ones.
+            // Same states as before, yet a re-check that reads the end re-sends none of the stored txs.
             reused = reusable(next)
             if (!staleCast()) {
               applyVoterState(next)
