@@ -1,6 +1,15 @@
 import type { ProcessQuestionStatus, QuestionStatus } from '@vocdoni/api-types'
 import { describe, expect, it } from 'vitest'
-import { isIneligibleQuestion, isZeroWeight, serverEndKey, serverEndOf, withServerEnd } from './voter-check'
+import {
+  checkRetryDelay,
+  isIneligibleQuestion,
+  isZeroWeight,
+  jitterFactor,
+  serverEndKey,
+  serverEndOf,
+  shouldRetryCheck,
+  withServerEnd,
+} from './voter-check'
 
 const REASONS = [
   'not_in_census',
@@ -103,6 +112,55 @@ describe('isZeroWeight', () => {
   it('is false for any other reason or none', () => {
     expect(isZeroWeight({ questions: [question('q-0', { canVote: false, reason: 'not_eligible' })] })).toBe(false)
     expect(isZeroWeight({ questions: [question('q-0')] })).toBe(false)
+  })
+
+  it('is false when a question is voted, even if another reads zero_weight', () => {
+    const questions = [question('q-0', { hasVoted: true }), question('q-1', { canVote: false, reason: 'zero_weight' })]
+    expect(isZeroWeight({ questions })).toBe(false)
+  })
+
+  it('is false when a question is signed, even if another reads zero_weight', () => {
+    const questions = [question('q-0', { hasSigned: true }), question('q-1', { canVote: false, reason: 'zero_weight' })]
+    expect(isZeroWeight({ questions })).toBe(false)
+  })
+})
+
+describe('jitterFactor', () => {
+  it('spans 0.8 to 1.2', () => {
+    expect(jitterFactor(0)).toBeCloseTo(0.8)
+    expect(jitterFactor(0.5)).toBe(1)
+    expect(jitterFactor(1)).toBeCloseTo(1.2)
+  })
+})
+
+describe('checkRetryDelay', () => {
+  it('doubles from 5 s and caps at 60 s', () => {
+    expect([1, 2, 3, 4, 5, 6].map((n) => checkRetryDelay(n))).toEqual([5000, 10000, 20000, 40000, 60000, 60000])
+  })
+
+  it('applies the jitter factor', () => {
+    expect(checkRetryDelay(1, 1.2)).toBe(6000)
+    expect(checkRetryDelay(3, 0.8)).toBe(16000)
+  })
+})
+
+describe('shouldRetryCheck', () => {
+  const failure = (status: number) => Object.assign(new Error('failed'), { status })
+
+  for (const status of [401, 403, 404, 400, 422]) {
+    it(`does not retry a ${status}`, () => {
+      expect(shouldRetryCheck(failure(status))).toBe(false)
+    })
+  }
+
+  for (const status of [408, 429, 500, 503]) {
+    it(`retries a ${status}`, () => {
+      expect(shouldRetryCheck(failure(status))).toBe(true)
+    })
+  }
+
+  it('retries an error without a status (network)', () => {
+    expect(shouldRetryCheck(new TypeError('fetch failed'))).toBe(true)
   })
 })
 

@@ -37,9 +37,27 @@ export function serverEndKey(
   return election ? `${election.id}:${Date.parse(election.endDate ?? '')}` : null
 }
 
-/** The check reports the voter's census weight as zero, so there is nothing to vote. */
+/** The check reports the voter's census weight as zero, so there is nothing to vote. A vote or signature proves weight. */
 export const isZeroWeight = (checked: Pick<ProcessCheckResponse, 'questions'>) =>
-  checked.questions.some((q) => q.reason === 'zero_weight')
+  checked.questions.some((q) => q.reason === 'zero_weight') &&
+  !checked.questions.some((q) => q.hasVoted || q.hasSigned)
+
+/** A factor in [0.8, 1.2] that spreads retries across tabs, so they do not all hit the API at once. */
+export const jitterFactor = (random: number): number => 1 + (random * 2 - 1) * 0.2
+
+/** Backoff for a failed check: 5 s doubling to 60 s, scaled by the tab's jitter factor. */
+export function checkRetryDelay(failures: number, factor = 1): number {
+  const exponent = Math.min(Math.max(failures - 1, 0), 6)
+  return Math.round(Math.min(60_000, 5_000 * 2 ** exponent) * factor)
+}
+
+/** A check that failed for a reason a retry may fix: not a 401 and not a final 4xx (408 and 429 retry). */
+export function shouldRetryCheck(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status
+  if (typeof status !== 'number') return true
+  if (status === 401) return false
+  return status < 400 || status >= 500 || status === 408 || status === 429
+}
 
 const SETTLED = new Set<QuestionStatus>(['ENDED', 'RESULTS', 'CANCELED'])
 

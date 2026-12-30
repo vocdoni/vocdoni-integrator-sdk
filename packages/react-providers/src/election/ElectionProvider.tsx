@@ -51,6 +51,7 @@ import {
   type ElectionAuthContextValue,
 } from './use-election-auth'
 import { useProcessStatus } from './use-process-status'
+import { useVoterRefresh } from './use-voter-refresh'
 import {
   isIneligibleQuestion,
   isZeroWeight,
@@ -766,12 +767,37 @@ export function ElectionProvider({
   // The connect effect's identity. A re-run for a question opening or closing
   // keeps it, so an in-flight re-send still publishes what it confirmed.
   const connectKeyRef = useRef('')
+  // Counts the connect effect's runs. A read started by an earlier run applies nothing.
+  const connectRunRef = useRef(0)
   // Questions shown `ineligible` to this voter. Kept when a later check stops
   // reading them ineligible: the guard in castVotes needs what the form was shown.
   const shownIneligibleRef = useRef<Set<string>>(new Set())
   // The session scope whose voter state was applied last. Until one is, the
   // form has shown nothing for it, so castVotes has no eligibility to compare.
   const stateScopeRef = useRef('')
+
+  const sessionScope = `${session.connected}|${session.authToken}|${session.owner}|${election?.id}`
+  // Read-only: a check that applies a fresh state and never re-sends a stored tx.
+  const { refresh: refreshVoter, failed: failedVoterCheck, succeeded: succeededVoterCheck } = useVoterRefresh({
+    enabled: session.connected && !!election,
+    scope: sessionScope,
+    read: async () => {
+      if (!election) return false
+      const run = connectRunRef.current
+      let vs: VoterState
+      try {
+        vs = await resolveVoterState(client, election, await session.check(), session.owner, session.authToken!)
+      } catch (err) {
+        if (connectRunRef.current !== run) return false
+        setVoterError(err instanceof Error ? err : new Error(String(err)))
+        throw err
+      }
+      if (connectRunRef.current !== run) return false
+      applyVoterState(vs)
+      stateScopeRef.current = sessionScope
+      return true
+    },
+  })
 
   /** Publishes a fresh voter state: membership, per-question state, recovered vote ids. */
   const applyVoterState = useCallback((vs: VoterState) => {
@@ -785,6 +811,7 @@ export function ElectionProvider({
     setZeroWeight(vs.zeroWeight)
     setVoterLoaded(true)
     setVoterError(null)
+    succeededVoterCheck()
     setIsInCensus(checked.belongsToProcess)
     setVoterQuestions(
       checked.questions.map((q) => (states[q.questionId] === 'confirmed' && !q.hasVoted ? { ...q, hasVoted: true } : q)),
@@ -822,7 +849,7 @@ export function ElectionProvider({
     setVoteIds((prev) => ({ ...recovered, ...prev }))
     const first = Object.values(recovered)[0]
     if (first) setVoteId((prev) => prev ?? first)
-  }, [])
+  }, [succeededVoterCheck])
 
   /**
    * Relays `items` in ONE batch and settles each question on on-chain evidence
@@ -1084,6 +1111,7 @@ export function ElectionProvider({
     // Keyed on the wire status: a server end alone must not cancel a relay in flight.
     const key = `${session.connected}|${session.authToken}|${session.owner}|${election?.id}|${wireStatus}`
     connectKeyRef.current = key
+    connectRunRef.current++
     const scope = `${session.connected}|${session.authToken}|${session.owner}|${election?.id}`
     if (relayConfirmedRef.current.scope !== scope) relayConfirmedRef.current = { scope, ids: new Set() }
     // An auth-only census changes the token without a disconnect: a new session starts unloaded.
@@ -1148,10 +1176,14 @@ export function ElectionProvider({
       })
       .catch((err) => {
         // Keeps the last applied state; voterError carries the reason.
-        if (!cancelled) setVoterError(err instanceof Error ? err : new Error(String(err)))
+        if (!cancelled) {
+          setVoterError(err instanceof Error ? err : new Error(String(err)))
+          failedVoterCheck(err)
+        }
       })
     return () => {
       cancelled = true
+      connectRunRef.current++
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.authToken, session.owner, election?.id, status, wireStatus, questionStatuses, resync])
@@ -1577,8 +1609,6 @@ export function ElectionProvider({
     stateScopeRef.current = ''
     session.clear()
   }, [session])
-
-  const refreshVoter = useCallback(() => setResync((n) => n + 1), [])
 
   const isAbleToVote =
     session.connected &&
