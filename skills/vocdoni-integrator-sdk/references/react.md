@@ -50,6 +50,8 @@ import { ClientProvider, useClient } from '@vocdoni/react-providers'
 <ClientProvider
   apiUrl="https://saas-api.vocdoni.net"
   authToken={() => myStore.getJwt()}  // optional; re-evaluated per request
+  // clientHeader={false}  default true; only when a proxy of yours refuses unknown headers
+  onDeprecation={(notice) => report(notice)}  // optional; the default is one console.warn. The first handler is kept
 >
   ...
 </ClientProvider>

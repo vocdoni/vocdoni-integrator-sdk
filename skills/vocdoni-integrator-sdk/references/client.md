@@ -31,6 +31,8 @@ const client = new VocdoniApiClient({
 | `apiUrl` | `string` | Base URL of the SaaS API |
 | `authToken` | `string \| (() => string \| null)` \| async version | Optional; omit for public (voter) flows |
 | `lang` | `string \| (() => string \| null)` \| async version | Optional; appended as a `lang` query param on every request. Drives the language of anything the backend renders for you — above all the 2FA OTP email/SMS from `auth/0` and `auth/resend`. Unset (or resolving to an empty value) sends nothing and lets the backend fall back |
+| `clientHeader` | `boolean` | Default `true`: requests name the SDK in `X-Vocdoni-Client: api-client/<version>`. In a browser or a Cloudflare Worker only those with `Authorization` or a JSON body carry it, so public reads need no extra preflight. Set `false` when a proxy of yours refuses unknown headers |
+| `onDeprecation` | `(notice: { since?: Date; sunset?: Date; link?: string }) => void` | Called when a response carries `Deprecation`, once per `link` and client. The default is one `console.warn`; an error in the handler does not affect the request |
 
 Sub-clients accessed as properties:
 
@@ -48,7 +50,7 @@ client.jobs         // JobsClient
 
 Plus three methods on the client itself:
 
-`client.info()` (`GET /info`, public) → `{ chainId, version, goVersion }`.
+`client.info()` (`GET /info`, public) → `{ chainId, version, commit?, goVersion }`.
 Careful: that `chainId` is the service's CURRENT Vochain chain id, not
 necessarily the one a given process's votes sign against — always prefer the
 process's own `chainId` from the (public) `elections.get()` read.

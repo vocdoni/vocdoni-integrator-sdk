@@ -1985,13 +1985,26 @@ export interface DeleteManagedOrganizationResponse {
  */
 export interface InfoResponse {
   chainId: string
+  /** Release the API runs, `vX.Y.Z`, or `dev` outside one. Empty in older APIs. */
   version: string
+  /** Full commit of that build. Absent in APIs older than the field, empty in a build by hand. */
+  commit?: string
   goVersion: string
   /** Scheduled downtime window, present until it ends (RFC 3339 strings). */
   maintenance?: { from: string; until: string }
 }
 
 // ─── Client config ────────────────────────────────────────────────────────────
+
+/** A deprecation the API announced in a response. Fields it left out or malformed are absent. */
+export interface DeprecationNotice {
+  /** When it was deprecated. */
+  since?: Date
+  /** When it may stop working. */
+  sunset?: Date
+  /** Docs page that says what to change. */
+  link?: string
+}
 
 export interface ApiClientConfig {
   apiUrl: string
@@ -2002,4 +2015,14 @@ export interface ApiClientConfig {
    * Unset or empty values use the backend fallback.
    */
   lang?: string | (() => string | null | undefined) | (() => Promise<string | null | undefined>)
+  /**
+   * Whether requests name this package and version in `X-Vocdoni-Client` (default `true`).
+   * Set it to `false` when a proxy of yours refuses unknown headers.
+   */
+  clientHeader?: boolean
+  /**
+   * Called when a response says that a route or this SDK version is deprecated, once per docs link
+   * and client. The default writes a `console.warn`.
+   */
+  onDeprecation?: (notice: DeprecationNotice) => void
 }
